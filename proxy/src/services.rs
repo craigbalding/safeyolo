@@ -696,6 +696,44 @@ impl Drop for GatewaySnapshot {
     }
 }
 impl GatewaySnapshot {
+    pub(crate) fn tokens(&self) -> &[TokenBinding] {
+        &self.tokens
+    }
+
+    pub(crate) fn contracts(&self) -> &[ContractBinding] {
+        &self.contracts
+    }
+
+    pub(crate) fn delegated_contracts(
+        &self,
+    ) -> &[(ContractBinding, crate::policy::delegation::IssuedAccess)] {
+        &self.delegated_contracts
+    }
+
+    pub(crate) fn token_is_active(
+        &self,
+        policy: &crate::policy::Policy,
+        agent: &str,
+        service: &str,
+        capability: &str,
+    ) -> bool {
+        self.canonical["token_map"]
+            .as_object()
+            .into_iter()
+            .flat_map(|tokens| tokens.values())
+            .any(|entry| {
+                entry["agent"] == agent
+                    && entry["service"] == service
+                    && entry["capability"] == capability
+                    && entry.get("delegated").is_none_or(|encoded| {
+                        encoded.as_str().is_some_and(|encoded| {
+                            serde_json::from_str::<crate::policy::delegation::IssuedAccess>(encoded)
+                                .is_ok_and(|issued| issued.active(policy))
+                        })
+                    })
+            })
+    }
+
     /// Consume the same normalized, expiry-pruned and list-expanded document as
     /// Policy. IAM gateway objects retain their supplied tokens and extra fields;
     /// host-format documents mint exactly once here, including without a registry.

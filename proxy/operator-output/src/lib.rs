@@ -1,5 +1,6 @@
 //! Human views selected by the installed operator executable.
 
+pub mod decision_card;
 pub mod help;
 
 #[cfg(test)]
@@ -18,6 +19,8 @@ pub fn install() {
         policy,
         coord,
         work_timeline,
+        decision_tier1: decision_card::print_tier1,
+        decision_tier2: decision_card::print_tier2,
     });
 }
 

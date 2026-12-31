@@ -8901,7 +8901,120 @@
       "path": "configure support",
       "args": "NAME",
       "purpose": "Set up a named support relationship.",
-      "options": [],
+      "options": [
+        [
+          [
+            "--from"
+          ],
+          "AGENT",
+          "Agent granted support access."
+        ],
+        [
+          [
+            "--from-instance"
+          ],
+          "PATH",
+          "Remote instance directory or public identity file for the support agent."
+        ],
+        [
+          [
+            "--to"
+          ],
+          "AGENTS",
+          "Target agent names, comma-separated or all."
+        ],
+        [
+          [
+            "--preset"
+          ],
+          "PRESET",
+          "Access preset: view, restart, full, or custom."
+        ],
+        [
+          [
+            "--guest-admin"
+          ],
+          null,
+          "Allow arbitrary guest VM commands, sudo, files, and active tokens."
+        ],
+        [
+          [
+            "--no-guest-admin"
+          ],
+          null,
+          "Disable arbitrary guest VM administration."
+        ],
+        [
+          [
+            "--guest-logs"
+          ],
+          "PATHS",
+          "Exact absolute guest log paths, comma-separated or none."
+        ],
+        [
+          [
+            "--lifecycle"
+          ],
+          "ACTIONS",
+          "Lifecycle actions, comma-separated, all, or none."
+        ],
+        [
+          [
+            "--notices"
+          ],
+          "NAMES",
+          "Operational notices, comma-separated, all, or none."
+        ],
+        [
+          [
+            "--signal-rooms"
+          ],
+          "ROOMS",
+          "Signal room names for needs_operator, comma-separated."
+        ],
+        [
+          [
+            "--expires"
+          ],
+          "SPEC",
+          "Expiry duration (e.g. 2h, 7d), RFC 3339 timestamp, or never."
+        ],
+        [
+          [
+            "--include-remote"
+          ],
+          "ROUTE",
+          "Include a configured federated owner route in composition checks. Repeat for more.",
+          {
+            "required": false,
+            "repeatable": true
+          }
+        ],
+        [
+          [
+            "--yes"
+          ],
+          null,
+          "Apply without an interactive confirmation prompt."
+        ],
+        [
+          [
+            "--dry-run"
+          ],
+          null,
+          "Preview the decision card without applying."
+        ]
+      ],
+      "conflicts": [
+        [
+          "--guest-admin",
+          "--no-guest-admin"
+        ],
+        [
+          "--yes",
+          "--dry-run"
+        ]
+      ],
       "aliases": [],
       "example": "configure support work",
       "json": true,
@@ -8915,7 +9028,103 @@
       "path": "configure approvals",
       "args": "NAME",
       "purpose": "Set up a named approval delegation.",
-      "options": [],
+      "options": [
+        [
+          [
+            "--reviewer"
+          ],
+          "AGENTS",
+          "Reviewer agent names, comma-separated (each can decide alone)."
+        ],
+        [
+          [
+            "--reviewer-instance"
+          ],
+          "PATH",
+          "Remote instance directory or public identity file for the reviewer."
+        ],
+        [
+          [
+            "--beneficiary"
+          ],
+          "AGENTS",
+          "Beneficiary agent names, comma-separated or all."
+        ],
+        [
+          [
+            "--scope-network"
+          ],
+          "SPEC",
+          "Network egress scope HOST[:PORTS][/ACTIONS]. Repeat for more.",
+          {
+            "required": false,
+            "repeatable": true
+          }
+        ],
+        [
+          [
+            "--expires"
+          ],
+          "SPEC",
+          "Delegation expiry duration (e.g. 2h, 7d), RFC 3339 timestamp, or never."
+        ],
+        [
+          [
+            "--grant-seconds"
+          ],
+          "SPEC",
+          "Issued permission lifetime: run or positive seconds."
+        ],
+        [
+          [
+            "--gateway-once"
+          ],
+          null,
+          "Require one-use gateway risk decisions."
+        ],
+        [
+          [
+            "--gateway-remembered"
+          ],
+          null,
+          "Allow remembered gateway risk decisions within delegation limits."
+        ],
+        [
+          [
+            "--include-remote"
+          ],
+          "ROUTE",
+          "Include a configured federated owner route in composition checks. Repeat for more.",
+          {
+            "required": false,
+            "repeatable": true
+          }
+        ],
+        [
+          [
+            "--yes"
+          ],
+          null,
+          "Apply without an interactive confirmation prompt."
+        ],
+        [
+          [
+            "--dry-run"
+          ],
+          null,
+          "Preview the decision card without applying."
+        ]
+      ],
+      "conflicts": [
+        [
+          "--gateway-once",
+          "--gateway-remembered"
+        ],
+        [
+          "--yes",
+          "--dry-run"
+        ]
+      ],
       "aliases": [],
       "example": "configure approvals work",
       "json": true,
@@ -11381,12 +11590,13 @@
       "apply": {
         "keys": [
           "a",
+          "e",
           "d",
           "q"
         ],
         "default": "q",
         "prompt": "choice_prompt",
-        "invalid": "Choose a, d or q."
+        "invalid": "Choose a, e, d or q."
       },
       "revoke": {
         "keys": [

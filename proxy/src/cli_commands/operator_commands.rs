@@ -23,6 +23,7 @@ use safeyolo_proxy::{
 mod configure;
 mod follow;
 mod observations;
+mod prompt_kit;
 mod resources;
 mod support;
 mod watch;

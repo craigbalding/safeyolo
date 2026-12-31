@@ -97,7 +97,9 @@ pub mod observations;
 pub mod operator_output;
 pub mod operator_views;
 mod packet_capture;
+pub use safeyolo_operator_cli::decision_record;
 pub use safeyolo_operator_cli::terminal_input;
+pub mod decision_assessment;
 mod vm_incidents;
 
 /// Run the bounded PID-1/shared-home diagnostic without guest SSH.

@@ -76,89 +76,6 @@ fn strings(value: &Value) -> String {
         .join(", ")
 }
 
-fn select(
-    label: &str,
-    choices: &[Value],
-    multiple: bool,
-    defaults: &[String],
-) -> Result<Vec<Value>, Error> {
-    if choices.is_empty() {
-        return Err(format!("{label}: no configured identities available; configure agents on their owning instance first").into());
-    }
-    for (index, choice) in choices.iter().enumerate() {
-        println!(
-            "{}",
-            human(
-                "agent",
-                &[
-                    ("number", &(index + 1).to_string()),
-                    ("name", text(&choice["name"]))
-                ]
-            )
-        );
-    }
-    loop {
-        let prompt = human(
-            if multiple {
-                "select_prompt"
-            } else {
-                "select_one_prompt"
-            },
-            &[
-                ("label", label),
-                (
-                    "choices",
-                    &(1..=choices.len())
-                        .map(|index| index.to_string())
-                        .collect::<Vec<_>>()
-                        .join("/"),
-                ),
-            ],
-        );
-        let Some(answer) = safeyolo_proxy::terminal_input::prompt(&prompt)? else {
-            return Err(safeyolo_proxy::terminal_input::Cancelled.into());
-        };
-        if answer.eq_ignore_ascii_case("q") {
-            return Err(safeyolo_proxy::terminal_input::Cancelled.into());
-        }
-        let selected = if answer.is_empty() {
-            defaults.to_vec()
-        } else {
-            words(&answer)
-        };
-        let values = selected
-            .iter()
-            .map(|name| {
-                name.parse::<usize>()
-                    .ok()
-                    .and_then(|index| index.checked_sub(1))
-                    .and_then(|index| choices.get(index))
-                    .or_else(|| choices.iter().find(|value| value["name"] == *name))
-                    .cloned()
-            })
-            .collect::<Option<Vec<_>>>();
-        if let Some(values) = values
-            && !values.is_empty()
-            && (multiple || values.len() == 1)
-            && values
-                .iter()
-                .map(|value| text(&value["agent_id"]))
-                .collect::<std::collections::BTreeSet<_>>()
-                .len()
-                == values.len()
-        {
-            return Ok(values);
-        }
-        println!(
-            "{}",
-            human(
-                "select_invalid",
-                &[("plural", if multiple { "s" } else { "" })]
-            )
-        );
-    }
-}
-
 fn names(value: &Value) -> Vec<String> {
     value
         .as_array()
@@ -264,86 +181,6 @@ fn choose_identity(root: &Path, label: &str) -> Result<Identity, Error> {
     // Selecting f explicitly supplies an already trusted public source. The
     // file is data; authority is still established by the current preview.
     Ok(selected)
-}
-
-fn lifetime(current: &Value) -> Result<Value, Error> {
-    lifetime_label(current, "Authority lifetime")
-}
-fn lifetime_label(current: &Value, label: &str) -> Result<Value, Error> {
-    loop {
-        let value = ask(label, current.as_str().unwrap_or("standing"))?;
-        if value == "standing" {
-            return Ok(Value::Null);
-        }
-        let parsed = if let Some((number, suffix)) =
-            value.split_at_checked(value.len().saturating_sub(1))
-        {
-            let unit = match suffix {
-                "m" => Some(60i64),
-                "h" => Some(3600),
-                "d" => Some(86400),
-                _ => None,
-            };
-            number
-                .parse::<i64>()
-                .ok()
-                .filter(|n| *n > 0)
-                .zip(unit)
-                .and_then(|(n, u)| n.checked_mul(u))
-                .and_then(|seconds| {
-                    time::OffsetDateTime::now_utc().checked_add(time::Duration::seconds(seconds))
-                })
-                .or_else(|| {
-                    time::OffsetDateTime::parse(
-                        &value,
-                        &time::format_description::well_known::Rfc3339,
-                    )
-                    .ok()
-                })
-        } else {
-            None
-        };
-        if let Some(expiry) = parsed.filter(|expiry| *expiry > time::OffsetDateTime::now_utc()) {
-            return Ok(json!(
-                expiry.format(&time::format_description::well_known::Rfc3339)?
-            ));
-        }
-        println!("Use standing, a positive duration, or a future timestamp with its UTC offset.");
-    }
-}
-
-fn choose_flags(label: &str, options: &[(&str, &str)], current: &Value) -> Result<Value, Error> {
-    println!("{}; select comma-separated names, or none:", safe(label));
-    for (name, meaning) in options {
-        println!("  {name}: {meaning}");
-    }
-    let current_selection = strings(current);
-    loop {
-        let selected = ask(
-            label,
-            if current.as_array().is_some_and(|v| !v.is_empty()) {
-                &current_selection
-            } else {
-                "none"
-            },
-        )?;
-        if selected == "none" {
-            return Ok(json!([]));
-        }
-        let selected = words(&selected);
-        if selected
-            .iter()
-            .all(|s| options.iter().any(|(name, _)| s == name))
-            && selected
-                .iter()
-                .collect::<std::collections::BTreeSet<_>>()
-                .len()
-                == selected.len()
-        {
-            return Ok(json!(selected));
-        }
-        println!("Select listed names or none.");
-    }
 }
 
 async fn current(root: &Path, approvals: bool, name: &str) -> Result<(Value, Value), Error> {
@@ -584,7 +421,17 @@ fn delegation_summary(value: &Value) -> String {
             .join("; ")
     )
 }
+fn try_decision_record(value: &Value) -> Option<safeyolo_proxy::decision_record::DecisionRecord> {
+    value
+        .get("decision_record")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+}
+
 fn decision_preview(value: &Value, approvals: bool) -> Result<(), Error> {
+    if let Some(record) = try_decision_record(value) {
+        safeyolo_proxy::operator_output::decision_tier1(&record);
+        return Ok(());
+    }
     let after = &value["after"];
     if approvals {
         println!(
@@ -741,6 +588,10 @@ fn decision_preview(value: &Value, approvals: bool) -> Result<(), Error> {
 }
 
 pub(super) fn show_preview(value: &Value, approvals: bool) -> Result<(), Error> {
+    if let Some(record) = try_decision_record(value) {
+        safeyolo_proxy::operator_output::decision_tier2(&record);
+        return Ok(());
+    }
     println!(
         "{}: {}\nBefore:",
         if approvals {
@@ -771,44 +622,482 @@ pub(super) fn show_preview(value: &Value, approvals: bool) -> Result<(), Error> 
     show_authority(value)
 }
 
-async fn authority_owners(root: &Path) -> Result<Value, Error> {
-    let mut owners = vec![json!({"instance_id":identity(root)?.instance_id,"home":null})];
+fn configured_remote_routes(root: &Path) -> Result<Vec<(String, String)>, Error> {
     safeyolo_proxy::coord_rooms::bootstrap(root)?;
     let conn = safeyolo_proxy::coord_rooms::open(root)?;
     let routes = conn
         .prepare("SELECT name,instance_id FROM coord_federation_homes ORDER BY name")?
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
         .collect::<Result<Vec<_>, _>>()?;
-    if !routes.is_empty() {
-        println!(
-            "Composition evidence can include these configured owners. A route does not grant disclosure:"
-        );
-        for (home, instance) in &routes {
-            println!("  {}: {}", safe(home), safe(instance));
-        }
-        for home in words(&ask(
-            label("label_additional_owner_route_names_comma_separated_or_none"),
-            "none",
-        )?) {
-            if home == "none" {
-                continue;
-            }
-            let (_, instance) = routes
-                .iter()
-                .find(|(name, _)| name == &home)
-                .ok_or("select a listed owner route")?;
-            owners.push(json!({"instance_id":instance,"home":home}));
-        }
-    }
-    Ok(json!({"owners":owners}))
+    Ok(routes)
 }
 
-async fn apply_preview(
+fn resolve_authority_owners(
+    root: &Path,
+    owner: &Identity,
+    referenced_instances: &[&str],
+    explicit_routes: &[String],
+) -> Result<Value, Error> {
+    let mut owners = vec![json!({"instance_id": owner.instance_id, "home": null})];
+    let mut seen_ids = std::collections::BTreeSet::from([owner.instance_id.clone()]);
+    let routes = configured_remote_routes(root)?;
+
+    // Auto-include remote owners explicitly referenced by the grant or delegation.
+    for (home, instance_id) in &routes {
+        if referenced_instances.iter().any(|id| id == instance_id)
+            && seen_ids.insert(instance_id.clone())
+        {
+            owners.push(json!({"instance_id": instance_id, "home": home}));
+        }
+    }
+
+    // Include any remote routes explicitly requested via --include-remote or edit menu.
+    for route_name in explicit_routes {
+        let Some((home, instance_id)) = routes.iter().find(|(name, _)| name == route_name) else {
+            return Err(format!(
+                "Unknown remote owner route \"{route_name}\". Configure federated routes first."
+            )
+            .into());
+        };
+        if seen_ids.insert(instance_id.clone()) {
+            owners.push(json!({"instance_id": instance_id, "home": home}));
+        }
+    }
+
+    Ok(json!({"owners": owners}))
+}
+
+fn load_identity_from_path(path: &Path) -> Result<Identity, Error> {
+    if path.is_dir() {
+        return identity(path);
+    }
+    let selected: Identity = serde_json::from_value(read_json_file(path)?)?;
+    validate_identity(&selected)?;
+    Ok(selected)
+}
+
+fn resolve_agents_by_spec(
+    choices: &[Value],
+    spec: &str,
+    multiple: bool,
+) -> Result<Vec<Value>, Error> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return Err("Agent selection cannot be empty.".into());
+    }
+    if multiple && trimmed.eq_ignore_ascii_case("all") {
+        if choices.is_empty() {
+            return Err("No configured agents available on this instance.".into());
+        }
+        return Ok(choices.to_vec());
+    }
+    let tokens = prompt_kit::split_tokens(trimmed);
+    if !multiple && tokens.len() != 1 {
+        return Err("Select exactly one agent.".into());
+    }
+    let mut out = Vec::with_capacity(tokens.len());
+    let mut seen = std::collections::BTreeSet::new();
+    for token in tokens {
+        let Some(agent) = choices.iter().find(|c| c["name"] == token) else {
+            let available: Vec<&str> = choices.iter().filter_map(|c| c["name"].as_str()).collect();
+            return Err(format!(
+                "Unknown agent \"{token}\". Available: {}",
+                if available.is_empty() {
+                    "(none)".into()
+                } else {
+                    available.join(", ")
+                }
+            )
+            .into());
+        };
+        let id = text(&agent["agent_id"]).to_owned();
+        if seen.insert(id) {
+            out.push(agent.clone());
+        }
+    }
+    Ok(out)
+}
+
+fn parse_network_scope_spec(spec: &str) -> Result<Value, Error> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return Err("Network scope cannot be empty.".into());
+    }
+    let (host_port, actions_part) = match trimmed.split_once('/') {
+        Some((hp, acts)) => (hp, Some(acts)),
+        None => (trimmed, None),
+    };
+    let host_port = host_port.trim();
+    let (host, ports_part) = if let Some(rest) = host_port.strip_prefix('[') {
+        let Some((h, after)) = rest.split_once(']') else {
+            return Err(format!("Unclosed IPv6 host bracket in network scope \"{spec}\".").into());
+        };
+        let ports = match after.trim() {
+            "" => None,
+            s => Some(
+                s.strip_prefix(':')
+                    .ok_or_else(|| {
+                        format!("Invalid host/port syntax in network scope \"{spec}\".")
+                    })?
+                    .trim(),
+            ),
+        };
+        (h.trim(), ports)
+    } else {
+        match host_port.split_once(':') {
+            Some((h, p)) => (h.trim(), Some(p.trim())),
+            None => (host_port, None),
+        }
+    };
+    if host.is_empty() {
+        return Err(format!("Missing host in network scope \"{spec}\".").into());
+    }
+    let (all_ports, ports) = match ports_part {
+        None | Some("") => (false, vec![443u16]),
+        Some(p) if p.eq_ignore_ascii_case("all") => (true, Vec::new()),
+        Some(p) => {
+            let mut parsed = Vec::new();
+            for item in p.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                let port = item
+                    .parse::<u16>()
+                    .map_err(|_| format!("Invalid port \"{item}\" in network scope \"{spec}\"."))?;
+                parsed.push(port);
+            }
+            if parsed.is_empty() {
+                return Err(format!("No ports specified in network scope \"{spec}\".").into());
+            }
+            (false, parsed)
+        }
+    };
+    let actions: Vec<String> = match actions_part {
+        None | Some("") => vec!["request".into(), "connect".into()],
+        Some(a) => a
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect(),
+    };
+    if actions.is_empty()
+        || actions
+            .iter()
+            .any(|action| !matches!(action.as_str(), "request" | "connect"))
+    {
+        return Err(format!(
+            "Network scope actions must be request, connect, or both (got \"{spec}\")."
+        )
+        .into());
+    }
+    Ok(json!({
+        "type": "network_egress",
+        "host": host,
+        "ports": ports,
+        "all_ports": all_ports,
+        "actions": actions
+    }))
+}
+
+#[derive(Default, Debug)]
+struct SupportArgs {
+    from: Option<String>,
+    from_instance: Option<PathBuf>,
+    to: Option<String>,
+    preset: Option<prompt_kit::AccessPreset>,
+    guest_admin: Option<bool>,
+    guest_logs: Option<String>,
+    lifecycle: Option<String>,
+    notices: Option<String>,
+    signal_rooms: Option<String>,
+    expires: Option<String>,
+    include_remote: Vec<String>,
+    yes: bool,
+    dry_run: bool,
+    json: bool,
+}
+
+impl SupportArgs {
+    fn parse(args: &[String]) -> Result<(String, Self), Error> {
+        let mut parsed = Self {
+            json: safeyolo_proxy::operator_output::json_requested(),
+            ..Self::default()
+        };
+        let mut name: Option<String> = None;
+        let mut i = 0usize;
+        while i < args.len() {
+            let arg = args[i].as_str();
+            let (flag, inline) = match arg.split_once('=') {
+                Some((f, v)) if f.starts_with("--") => (f, Some(v)),
+                _ => (arg, None),
+            };
+            let take_value =
+                |i: &mut usize, inline: Option<&str>, flag: &str| -> Result<String, Error> {
+                    if let Some(v) = inline {
+                        return Ok(v.to_owned());
+                    }
+                    *i += 1;
+                    args.get(*i)
+                        .cloned()
+                        .ok_or_else(|| format!("{flag} requires a value.").into())
+                };
+            match flag {
+                "--json" => parsed.json = true,
+                "--yes" => parsed.yes = true,
+                "--dry-run" => parsed.dry_run = true,
+                "--guest-admin" => {
+                    if parsed.guest_admin == Some(false) {
+                        return Err("Choose one of --guest-admin, --no-guest-admin.".into());
+                    }
+                    parsed.guest_admin = Some(true);
+                }
+                "--no-guest-admin" => {
+                    if parsed.guest_admin == Some(true) {
+                        return Err("Choose one of --guest-admin, --no-guest-admin.".into());
+                    }
+                    parsed.guest_admin = Some(false);
+                }
+                "--from" => parsed.from = Some(take_value(&mut i, inline, flag)?),
+                "--from-instance" => {
+                    parsed.from_instance = Some(PathBuf::from(take_value(&mut i, inline, flag)?))
+                }
+                "--to" => parsed.to = Some(take_value(&mut i, inline, flag)?),
+                "--preset" => {
+                    let raw = take_value(&mut i, inline, flag)?;
+                    parsed.preset =
+                        Some(prompt_kit::parse_preset_token(&raw).ok_or_else(|| {
+                            format!(
+                                "Unknown --preset \"{raw}\". Use view, restart, full, or custom."
+                            )
+                        })?);
+                }
+                "--guest-logs" => parsed.guest_logs = Some(take_value(&mut i, inline, flag)?),
+                "--lifecycle" => parsed.lifecycle = Some(take_value(&mut i, inline, flag)?),
+                "--notices" => parsed.notices = Some(take_value(&mut i, inline, flag)?),
+                "--signal-rooms" => parsed.signal_rooms = Some(take_value(&mut i, inline, flag)?),
+                "--expires" => parsed.expires = Some(take_value(&mut i, inline, flag)?),
+                "--include-remote" => {
+                    parsed
+                        .include_remote
+                        .push(take_value(&mut i, inline, flag)?);
+                }
+                other if other.starts_with('-') => {
+                    return Err(format!("Unknown option for configure support: {other}.").into());
+                }
+                positional => {
+                    if name.is_some() {
+                        return Err(format!(
+                            "Unexpected positional argument \"{positional}\" for configure support."
+                        )
+                        .into());
+                    }
+                    name = Some(positional.to_owned());
+                }
+            }
+            i += 1;
+        }
+        if parsed.yes && parsed.dry_run {
+            return Err("Choose one of --yes, --dry-run.".into());
+        }
+        if parsed.from_instance.is_some() && parsed.from.is_none() {
+            return Err("--from-instance requires --from AGENT.".into());
+        }
+        let name = name.ok_or("configure support requires a grant NAME.")?;
+        validate_name(&name)?;
+        Ok((name, parsed))
+    }
+
+    fn has_explicit_access_flags(&self) -> bool {
+        self.guest_admin.is_some()
+            || self.guest_logs.is_some()
+            || self.lifecycle.is_some()
+            || self.notices.is_some()
+            || self.signal_rooms.is_some()
+    }
+
+    fn has_access_override(&self) -> bool {
+        self.preset.is_some() || self.has_explicit_access_flags()
+    }
+}
+
+#[derive(Default, Debug)]
+struct ApprovalsArgs {
+    reviewer: Option<String>,
+    reviewer_instance: Option<PathBuf>,
+    beneficiary: Option<String>,
+    scope_network: Vec<String>,
+    expires: Option<String>,
+    grant_seconds: Option<String>,
+    gateway_once: Option<bool>,
+    include_remote: Vec<String>,
+    yes: bool,
+    dry_run: bool,
+    json: bool,
+}
+
+impl ApprovalsArgs {
+    fn parse(args: &[String]) -> Result<(String, Self), Error> {
+        let mut parsed = Self {
+            json: safeyolo_proxy::operator_output::json_requested(),
+            ..Self::default()
+        };
+        let mut name: Option<String> = None;
+        let mut i = 0usize;
+        while i < args.len() {
+            let arg = args[i].as_str();
+            let (flag, inline) = match arg.split_once('=') {
+                Some((f, v)) if f.starts_with("--") => (f, Some(v)),
+                _ => (arg, None),
+            };
+            let take_value =
+                |i: &mut usize, inline: Option<&str>, flag: &str| -> Result<String, Error> {
+                    if let Some(v) = inline {
+                        return Ok(v.to_owned());
+                    }
+                    *i += 1;
+                    args.get(*i)
+                        .cloned()
+                        .ok_or_else(|| format!("{flag} requires a value.").into())
+                };
+            match flag {
+                "--json" => parsed.json = true,
+                "--yes" => parsed.yes = true,
+                "--dry-run" => parsed.dry_run = true,
+                "--gateway-once" => {
+                    if parsed.gateway_once == Some(false) {
+                        return Err("Choose one of --gateway-once, --gateway-remembered.".into());
+                    }
+                    parsed.gateway_once = Some(true);
+                }
+                "--gateway-remembered" => {
+                    if parsed.gateway_once == Some(true) {
+                        return Err("Choose one of --gateway-once, --gateway-remembered.".into());
+                    }
+                    parsed.gateway_once = Some(false);
+                }
+                "--reviewer" => parsed.reviewer = Some(take_value(&mut i, inline, flag)?),
+                "--reviewer-instance" => {
+                    parsed.reviewer_instance =
+                        Some(PathBuf::from(take_value(&mut i, inline, flag)?))
+                }
+                "--beneficiary" => parsed.beneficiary = Some(take_value(&mut i, inline, flag)?),
+                "--scope-network" => {
+                    parsed.scope_network.push(take_value(&mut i, inline, flag)?);
+                }
+                "--expires" => parsed.expires = Some(take_value(&mut i, inline, flag)?),
+                "--grant-seconds" => parsed.grant_seconds = Some(take_value(&mut i, inline, flag)?),
+                "--include-remote" => {
+                    parsed
+                        .include_remote
+                        .push(take_value(&mut i, inline, flag)?);
+                }
+                other if other.starts_with('-') => {
+                    return Err(format!("Unknown option for configure approvals: {other}.").into());
+                }
+                positional => {
+                    if name.is_some() {
+                        return Err(format!(
+                            "Unexpected positional argument \"{positional}\" for configure approvals."
+                        )
+                        .into());
+                    }
+                    name = Some(positional.to_owned());
+                }
+            }
+            i += 1;
+        }
+        if parsed.yes && parsed.dry_run {
+            return Err("Choose one of --yes, --dry-run.".into());
+        }
+        if parsed.reviewer_instance.is_some() && parsed.reviewer.is_none() {
+            return Err("--reviewer-instance requires --reviewer AGENTS.".into());
+        }
+        let name = name.ok_or("configure approvals requires a delegation NAME.")?;
+        validate_name(&name)?;
+        Ok((name, parsed))
+    }
+}
+
+enum ReviewStep {
+    Apply(Value),
+    Edit,
+    Done,
+}
+
+async fn preview_and_review(
     root: &Path,
     name: &str,
     approvals: bool,
-    mut proposal: Value,
-) -> Result<(), Error> {
+    proposal: &Value,
+    yes_flag: bool,
+    dry_run: bool,
+    json_output: bool,
+) -> Result<ReviewStep, Error> {
+    let base = format!(
+        "/admin/{}/{}/",
+        if approvals {
+            "approval-delegations"
+        } else {
+            "support-grants"
+        },
+        encoded(name)
+    );
+    let view = admin(
+        root,
+        &format!("{base}preview"),
+        Method::POST,
+        proposal.clone(),
+    )
+    .await?;
+
+    if dry_run {
+        if json_output {
+            print_json(&view)?;
+        } else {
+            decision_preview(&view, approvals)?;
+        }
+        return Ok(ReviewStep::Done);
+    }
+
+    if yes_flag {
+        return Ok(ReviewStep::Apply(view));
+    }
+
+    decision_preview(&view, approvals)?;
+    loop {
+        match safeyolo_proxy::cli_spec::choose("configure", "apply", &[], None)?.as_deref() {
+            Some("a") => return Ok(ReviewStep::Apply(view)),
+            Some("e") => return Ok(ReviewStep::Edit),
+            Some("d") => show_preview(&view, approvals)?,
+            _ => {
+                println!(
+                    "{}",
+                    human(
+                        "cancelled",
+                        &[
+                            ("kind", if approvals { "delegation" } else { "support" }),
+                            (
+                                "command",
+                                &safeyolo_proxy::host_lifecycle::current_instance_command()?
+                            ),
+                            ("operation", if approvals { "approvals" } else { "support" }),
+                            ("name", name)
+                        ]
+                    )
+                );
+                return Ok(ReviewStep::Done);
+            }
+        }
+    }
+}
+
+async fn submit_apply(
+    root: &Path,
+    name: &str,
+    approvals: bool,
+    proposal: &mut Value,
+    view: &Value,
+    yes_flag: bool,
+    json_output: bool,
+) -> Result<bool, Error> {
     let base = format!(
         "/admin/{}/{}/",
         if approvals {
@@ -819,51 +1108,22 @@ async fn apply_preview(
         encoded(name)
     );
     let field = if approvals { "delegation" } else { "grant" };
-    loop {
-        let view = admin(
-            root,
-            &format!("{base}preview"),
-            Method::POST,
-            proposal.clone(),
-        )
-        .await?;
-        decision_preview(&view, approvals)?;
-        loop {
-            match safeyolo_proxy::cli_spec::choose("configure", "apply", &[], None)?.as_deref() {
-                Some("a") => break,
-                Some("d") => show_preview(&view, approvals)?,
-                _ => {
-                    println!(
-                        "{}",
-                        human(
-                            "cancelled",
-                            &[
-                                ("kind", if approvals { "delegation" } else { "support" }),
-                                (
-                                    "command",
-                                    &safeyolo_proxy::host_lifecycle::current_instance_command()?
-                                ),
-                                ("operation", if approvals { "approvals" } else { "support" }),
-                                ("name", name)
-                            ]
-                        )
-                    );
-                    return Ok(());
-                }
-            }
-        }
-        proposal[field] = view["after"].clone();
-        proposal[field]["acknowledgment"] = view["acknowledgment"].clone();
-        proposal["authority"] = view["authority"].clone();
-        match admin(
-            root,
-            &format!("{base}apply"),
-            Method::POST,
-            proposal.clone(),
-        )
-        .await
-        {
-            Ok(saved) => {
+    proposal[field] = view["after"].clone();
+    proposal[field]["acknowledgment"] = view["acknowledgment"].clone();
+    proposal["authority"] = view["authority"].clone();
+
+    match admin(
+        root,
+        &format!("{base}apply"),
+        Method::POST,
+        proposal.clone(),
+    )
+    .await
+    {
+        Ok(saved) => {
+            if json_output {
+                print_json(&saved)?;
+            } else {
                 println!(
                     "{}",
                     human(
@@ -881,13 +1141,15 @@ async fn apply_preview(
                 {
                     println!("Audit delivery: {}", context_json(&saved["audit_status"])?);
                 }
-                return Ok(());
             }
-            Err(error) => {
-                let Some(refusal) = error
-                    .downcast_ref::<native_client::ApiError>()
-                    .filter(|e| e.status == 409)
-                else {
+            Ok(true)
+        }
+        Err(error) => {
+            let Some(refusal) = error
+                .downcast_ref::<native_client::ApiError>()
+                .filter(|e| e.status == 409)
+            else {
+                if !json_output {
                     println!(
                         "{}",
                         human(
@@ -908,61 +1170,153 @@ async fn apply_preview(
                             ]
                         )
                     );
-                    return Err(error);
-                };
-                println!(
-                    "{}",
-                    human(if approvals { "stale" } else { "support_stale" }, &[])
-                );
-                let (saved, revision) = current(root, approvals, name).await?;
-                println!("Current saved authority:");
-                show_record(&saved, approvals)?;
-                if revision == view["revision"] {
-                    println!("{}", human("unchanged_after_refusal", &[]));
-                    return Err(error);
                 }
-                // A conflict response can also describe a transaction failure.
-                // Read canonical state, then require a fresh preview and decision.
-                // Keep requested durable identities and bindings, never a new name match.
-                proposal["expected_revision"] = revision;
-                proposal[field]["acknowledgment"] = Value::Null;
-                proposal["authority"]["considered"] = Value::Null;
-                if refusal.body.get("after").is_some() {
-                    show_preview(&refusal.body, approvals)?;
+                return Err(error);
+            };
+            if yes_flag {
+                let server_msg = refusal.body["error"].as_str().unwrap_or("");
+                if !server_msg.is_empty() {
+                    return Err(format!("Apply refused for {name}: {server_msg}").into());
                 }
-                if !yes(
-                    label(
-                        "label_prepare_a_new_preview_for_the_same_requested_identities_and_powers",
-                    ),
-                    false,
-                )? {
-                    return Ok(());
-                }
+                return Err(format!(
+                    "Apply refused for {name} (HTTP 409); re-run to inspect current state."
+                )
+                .into());
             }
+            println!(
+                "{}",
+                human(if approvals { "stale" } else { "support_stale" }, &[])
+            );
+            let (saved, revision) = current(root, approvals, name).await?;
+            println!("Current saved authority:");
+            show_record(&saved, approvals)?;
+            if revision == view["revision"] {
+                println!("{}", human("unchanged_after_refusal", &[]));
+                return Err(error);
+            }
+            proposal["expected_revision"] = revision;
+            proposal[field]["acknowledgment"] = Value::Null;
+            proposal["authority"]["considered"] = Value::Null;
+            if refusal.body.get("after").is_some() {
+                show_preview(&refusal.body, approvals)?;
+            }
+            if !yes(
+                label("label_prepare_a_new_preview_for_the_same_requested_identities_and_powers"),
+                false,
+            )? {
+                return Ok(true);
+            }
+            Ok(false)
         }
     }
 }
 
-async fn support(root: &Path, name: &str) -> Result<(), Error> {
-    let owner = identity(root)?;
-    let (mut grant, revision) = current(root, false, name).await?;
-    println!(
-        "Selected owner {} at {}\nCurrent support grant:",
-        safe(&owner.instance_id),
-        safe(&owner.root.to_string_lossy())
-    );
-    show_record(&grant, false)?;
-    let source = choose_identity(root, "Support agent's instance root or identity file")?;
-    let selected = select(
-        label("label_support_agent"),
-        &source.agents,
-        false,
-        &names(&json!([grant["support"]])),
-    )?
-    .remove(0);
+fn value_string_list(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+fn has_factory_directions(grant: &Value) -> bool {
+    grant["factory_directions"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty())
+}
+
+fn support_one_line_summary(grant: &Value) -> String {
     if grant.is_null() {
-        grant = json!({"instance_id":owner.instance_id,"guest_admin":false,"guest_logs":[],"lifecycle":[],"notifications":[],"signal_rooms":[],"expires_at":null,"acknowledgment":null});
+        return "none".into();
     }
+    let supporter = text(&grant["support"]["name"]);
+    let targets = names(&grant["targets"]).join(", ");
+    let scope = if grant["guest_admin"] == true {
+        "full VM control"
+    } else if grant["lifecycle"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty())
+    {
+        "restart & view"
+    } else {
+        "view only"
+    };
+    format!("{supporter} -> {targets} ({scope})")
+}
+
+fn apply_support_preset(grant: &mut Value, preset: prompt_kit::AccessPreset) {
+    match preset {
+        prompt_kit::AccessPreset::ViewOnly => {
+            grant["guest_admin"] = json!(false);
+            grant["guest_logs"] = json!([]);
+            grant["lifecycle"] = json!([]);
+            grant["notifications"] = json!([]);
+            grant["signal_rooms"] = json!([]);
+            grant["factory_directions"] = json!([]);
+        }
+        prompt_kit::AccessPreset::RestartOnly => {
+            grant["guest_admin"] = json!(false);
+            grant["guest_logs"] = json!([]);
+            grant["lifecycle"] = json!(prompt_kit::ALL_LIFECYCLE);
+            grant["notifications"] = json!([]);
+            grant["signal_rooms"] = json!([]);
+            grant["factory_directions"] = json!([]);
+        }
+        prompt_kit::AccessPreset::FullVmControl => {
+            grant["guest_admin"] = json!(true);
+            grant["guest_logs"] = json!([]);
+            grant["lifecycle"] = json!(prompt_kit::ALL_LIFECYCLE);
+            grant["notifications"] = json!([]);
+            grant["signal_rooms"] = json!([]);
+            grant["factory_directions"] = json!([]);
+        }
+        prompt_kit::AccessPreset::Custom => {}
+    }
+}
+
+fn prompt_support_agent(owner: &Identity, grant: &mut Value) -> Result<(), Error> {
+    if let Some(remote_id) = grant["support_instance_id"].as_str() {
+        println!(
+            "Current remote support agent: {} on {}",
+            safe(text(&grant["support"]["name"])),
+            safe(remote_id)
+        );
+        if yes("Keep this remote support agent?", true)? {
+            return Ok(());
+        }
+    }
+    let default_supporter =
+        if grant["support_instance_id"].is_null() && grant["support"]["name"].is_string() {
+            vec![text(&grant["support"]["name"]).to_owned()]
+        } else {
+            Vec::new()
+        };
+    let (source, selected) = match prompt_kit::pick_agents(
+        "Grant support to",
+        &owner.agents,
+        false,
+        true,
+        &default_supporter,
+    )? {
+        prompt_kit::AgentSelection::Agents(mut items) => (None, items.remove(0)),
+        prompt_kit::AgentSelection::Remote => {
+            let path = PathBuf::from(ask(&human("identity_file", &[]), "")?);
+            let remote = load_identity_from_path(&path)?;
+            let mut items = match prompt_kit::pick_agents(
+                "Remote support agent",
+                &remote.agents,
+                false,
+                false,
+                &[],
+            )? {
+                prompt_kit::AgentSelection::Agents(items) => items,
+                prompt_kit::AgentSelection::Remote => unreachable!(),
+            };
+            (Some(remote), items.remove(0))
+        }
+    };
     grant["support"] = selected;
     grant
         .as_object_mut()
@@ -972,115 +1326,402 @@ async fn support(root: &Path, name: &str) -> Result<(), Error> {
         .as_object_mut()
         .unwrap()
         .shift_remove("support_instance_id");
-    if source.instance_id != owner.instance_id {
-        grant["support_instance_id"] = json!(source.instance_id);
+    if let Some(remote) = source
+        && remote.instance_id != owner.instance_id
+    {
+        grant["support_instance_id"] = json!(remote.instance_id);
         grant["support"]["name"] = json!(ask(
             label("label_owner_side_display_handle_for_this_remote_support_agent"),
             text(&grant["support"]["name"])
         )?);
     }
-    grant["targets"] = json!(select(
-        label("label_targets_on_the_selected_owner"),
-        &owner.agents,
-        true,
-        &names(&grant["targets"])
-    )?);
-    println!(
-        "Guest administration reaches arbitrary guest commands, guest sudo, target data, writable mounts, credentials, services and existing delegations. Indirect reach can include approval reviewers and other peers."
-    );
-    grant["guest_admin"] = json!(yes(
-        label("label_allow_arbitrary_guest_administration"),
-        grant["guest_admin"] == true
-    )?);
+    Ok(())
+}
+
+fn prompt_support_targets(owner: &Identity, name: &str, grant: &mut Value) -> Result<(), Error> {
+    let mut defaults = names(&grant["targets"]);
+    if defaults.is_empty() && owner.agents.iter().any(|a| a["name"] == name) {
+        defaults.push(name.to_owned());
+    }
+    let selected =
+        match prompt_kit::pick_agents("Applies to", &owner.agents, true, false, &defaults)? {
+            prompt_kit::AgentSelection::Agents(items) => items,
+            prompt_kit::AgentSelection::Remote => unreachable!(),
+        };
+    grant["targets"] = json!(selected);
+    Ok(())
+}
+
+fn prompt_guest_logs(grant: &mut Value) -> Result<(), Error> {
     let current_paths = strings(&grant["guest_logs"]);
     let paths = ask(
-        label(
-            "label_exact_absolute_guest_log_paths_comma_separated_or_none_guest_links_can_expose_other_target_accessible_data",
-        ),
-        if grant["guest_logs"]
-            .as_array()
-            .is_some_and(|v| !v.is_empty())
-        {
-            &current_paths
-        } else {
+        "Exact absolute guest log paths (comma-separated, or none)",
+        if current_paths.is_empty() {
             "none"
+        } else {
+            &current_paths
         },
     )?;
-    grant["guest_logs"] = if paths == "none" {
+    grant["guest_logs"] = if paths.eq_ignore_ascii_case("none") || paths.trim().is_empty() {
         json!([])
     } else {
         json!(words(&paths))
     };
-    grant["lifecycle"] = choose_flags(
-        label("label_lifecycle_actions"),
-        &[
-            ("start_sandbox", "start the saved sandbox"),
-            ("start_harness", "start the saved coding harness"),
-            ("restart_harness", "restart the coding harness"),
-            ("stop_sandbox", "stop the sandbox"),
-            ("restart_sandbox", "restart the saved sandbox"),
-        ],
-        &grant["lifecycle"],
+    Ok(())
+}
+
+fn prompt_notices_and_rooms(grant: &mut Value) -> Result<(), Error> {
+    let current_notices = value_string_list(&grant["notifications"]);
+    let notices = prompt_kit::pick_named_flags(
+        "Operational notices",
+        &prompt_kit::NOTIFICATION_OPTIONS,
+        &current_notices,
     )?;
-    grant["notifications"] = choose_flags(
-        label("label_operational_notices"),
-        &[
-            ("launch_failed", "launch attempt failed"),
-            (
-                "sandbox_availability",
-                "host-observed sandbox availability changed",
-            ),
-            (
-                "control_availability",
-                "guest control became available/unavailable",
-            ),
-            ("sandbox_recovered", "sandbox returned"),
-            ("command_exit", "coding command exited"),
-            ("command_restart", "coding command restarted"),
-            ("command_failed", "coding command failed"),
-            ("supervisor_exit", "supervisor exited"),
-            ("supervisor_restart", "supervisor restarted"),
-            (
-                "needs_operator",
-                "disclose target-authored material signal summaries and references in selected rooms",
-            ),
-            (
-                "observation_health",
-                "owner observation/notification health changed",
-            ),
-            (
-                "guest_incident",
-                "host retained a guest kernel or progress incident",
-            ),
-        ],
-        &grant["notifications"],
-    )?;
-    grant["signal_rooms"] = if grant["notifications"]
+    grant["notifications"] = json!(notices);
+    if grant["notifications"]
         .as_array()
-        .unwrap()
-        .contains(&json!("needs_operator"))
+        .is_some_and(|arr| arr.contains(&json!("needs_operator")))
     {
-        println!(
-            "needs_operator discloses selected subjects' signal text, references, retained revisions and resolution state in the named rooms. It grants no unrelated signals or room history."
-        );
-        json!(words(&ask(
-            label("label_signal_room_names_comma_separated"),
+        grant["signal_rooms"] = json!(words(&ask(
+            "Signal room names for needs_operator (comma-separated)",
             &strings(&grant["signal_rooms"])
-        )?))
+        )?));
     } else {
-        json!([])
-    };
-    grant["factory_directions"] = factory_directions(root, &owner, &mut grant)?;
-    grant["expires_at"] = lifetime(&grant["expires_at"])?;
-    grant["acknowledgment"] = Value::Null;
-    let authority = authority_owners(root).await?;
-    apply_preview(
-        root,
-        name,
-        false,
-        json!({"expected_revision":revision,"grant":grant,"authority":authority}),
-    )
-    .await
+        grant["signal_rooms"] = json!([]);
+    }
+    Ok(())
+}
+
+fn prompt_custom_support_access(
+    root: &Path,
+    owner: &Identity,
+    grant: &mut Value,
+) -> Result<(), Error> {
+    let guest_admin = yes(
+        "Allow full VM control (arbitrary guest commands, sudo, files, active tokens)?",
+        grant["guest_admin"] == true,
+    )?;
+    grant["guest_admin"] = json!(guest_admin);
+    if guest_admin {
+        // Guest admin already reaches all guest files; skip the redundant log path prompt.
+        grant["guest_logs"] = json!([]);
+    } else {
+        prompt_guest_logs(grant)?;
+    }
+    let current_lc = value_string_list(&grant["lifecycle"]);
+    grant["lifecycle"] = json!(prompt_kit::pick_named_flags(
+        "Lifecycle actions",
+        &prompt_kit::LIFECYCLE_OPTIONS,
+        &current_lc
+    )?);
+    prompt_notices_and_rooms(grant)?;
+    grant["factory_directions"] = factory_directions(root, owner, grant)?;
+    Ok(())
+}
+
+fn prompt_remote_routes_edit(root: &Path, explicit_routes: &mut Vec<String>) -> Result<(), Error> {
+    let routes = configured_remote_routes(root)?;
+    if routes.is_empty() {
+        println!("No federated owner routes configured on this instance.");
+        return Ok(());
+    }
+    let options: Vec<(&str, &str)> = routes
+        .iter()
+        .map(|(name, id)| (name.as_str(), id.as_str()))
+        .collect();
+    *explicit_routes = prompt_kit::pick_named_flags(
+        "Remote hosts to include in composition check",
+        &options,
+        explicit_routes,
+    )?;
+    Ok(())
+}
+
+fn edit_support_field(
+    root: &Path,
+    owner: &Identity,
+    name: &str,
+    grant: &mut Value,
+    explicit_routes: &mut Vec<String>,
+) -> Result<(), Error> {
+    let guest_admin = grant["guest_admin"] == true;
+    let has_routes = !configured_remote_routes(root)?.is_empty();
+    println!("\nEdit field:");
+    println!("  1  Support agent");
+    println!("  2  Target agents");
+    println!("  3  Access level (preset or custom)");
+    println!("  4  Lifecycle actions");
+    if !guest_admin {
+        println!("  5  Guest log paths");
+    }
+    println!("  6  Operational notices & signal rooms");
+    println!("  7  Expiry");
+    if has_routes {
+        println!("  8  Remote hosts in composition check");
+    }
+    println!("  b  Back to review");
+    let choice = ask("Field", "b")?;
+    match choice.trim().to_ascii_lowercase().as_str() {
+        "1" => prompt_support_agent(owner, grant)?,
+        "2" => prompt_support_targets(owner, name, grant)?,
+        "3" => {
+            let default_preset = prompt_kit::infer_preset(
+                grant["guest_admin"] == true,
+                &value_string_list(&grant["lifecycle"]),
+                &value_string_list(&grant["guest_logs"]),
+                &value_string_list(&grant["notifications"]),
+                has_factory_directions(grant),
+            );
+            let preset = prompt_kit::pick_access_preset(default_preset)?;
+            if preset == prompt_kit::AccessPreset::Custom {
+                prompt_custom_support_access(root, owner, grant)?;
+            } else {
+                apply_support_preset(grant, preset);
+            }
+        }
+        "4" => {
+            let current_lc = value_string_list(&grant["lifecycle"]);
+            grant["lifecycle"] = json!(prompt_kit::pick_named_flags(
+                "Lifecycle actions",
+                &prompt_kit::LIFECYCLE_OPTIONS,
+                &current_lc
+            )?);
+        }
+        "5" if !guest_admin => prompt_guest_logs(grant)?,
+        "6" => prompt_notices_and_rooms(grant)?,
+        "7" => {
+            grant["expires_at"] =
+                prompt_kit::prompt_expiry("Expires", grant["expires_at"].as_str())?;
+        }
+        "8" if has_routes => prompt_remote_routes_edit(root, explicit_routes)?,
+        _ => {}
+    }
+    Ok(())
+}
+
+async fn support(root: &Path, args: &[String]) -> Result<(), Error> {
+    let (name, opts) = SupportArgs::parse(args)?;
+    let owner = identity(root)?;
+    let (mut grant, revision) = current(root, false, &name).await?;
+    let existing = !grant.is_null();
+    let non_interactive = opts.yes || opts.dry_run;
+
+    if grant.is_null() {
+        grant = json!({
+            "instance_id": owner.instance_id,
+            "guest_admin": false,
+            "guest_logs": [],
+            "lifecycle": [],
+            "notifications": [],
+            "signal_rooms": [],
+            "expires_at": null,
+            "acknowledgment": null
+        });
+    }
+
+    if !non_interactive && !opts.json {
+        println!(
+            "Support grant \"{}\" — current: {}",
+            safe(&name),
+            safe(&support_one_line_summary(&if existing {
+                grant.clone()
+            } else {
+                Value::Null
+            }))
+        );
+    }
+
+    // 1. Support agent (--from / --from-instance or interactive picker)
+    if let Some(from_name) = &opts.from {
+        let source = match &opts.from_instance {
+            Some(path) => load_identity_from_path(path)?,
+            None => identity(root)?,
+        };
+        let selected = resolve_agents_by_spec(&source.agents, from_name, false)?.remove(0);
+        grant["support"] = selected;
+        grant
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("support_peer_epoch");
+        grant
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("support_instance_id");
+        if source.instance_id != owner.instance_id {
+            grant["support_instance_id"] = json!(source.instance_id);
+        }
+    } else if !existing {
+        if non_interactive {
+            return Err("Missing --from AGENT for non-interactive configure support.".into());
+        }
+        prompt_support_agent(&owner, &mut grant)?;
+    } else if !non_interactive {
+        prompt_support_agent(&owner, &mut grant)?;
+    }
+
+    // 2. Target agents (--to or interactive picker)
+    if let Some(to_spec) = &opts.to {
+        grant["targets"] = json!(resolve_agents_by_spec(&owner.agents, to_spec, true)?);
+    } else if !existing {
+        if non_interactive {
+            return Err("Missing --to AGENTS for non-interactive configure support.".into());
+        }
+        prompt_support_targets(&owner, &name, &mut grant)?;
+    } else if !non_interactive {
+        prompt_support_targets(&owner, &name, &mut grant)?;
+    }
+
+    // 3. Access level (preset + explicit flag overrides, or interactive preset picker)
+    if opts.has_access_override() {
+        if opts.preset == Some(prompt_kit::AccessPreset::Custom)
+            && !opts.has_explicit_access_flags()
+        {
+            if non_interactive {
+                return Err(
+                    "--preset custom requires explicit access flags (--guest-admin, --lifecycle, --guest-logs, or --notices) in non-interactive mode."
+                        .into(),
+                );
+            }
+            prompt_custom_support_access(root, &owner, &mut grant)?;
+        } else {
+            if let Some(preset) = opts.preset {
+                apply_support_preset(&mut grant, preset);
+            }
+            if let Some(ga) = opts.guest_admin {
+                grant["guest_admin"] = json!(ga);
+                if ga {
+                    grant["guest_logs"] = json!([]);
+                }
+            }
+            if let Some(logs) = &opts.guest_logs {
+                if grant["guest_admin"] == true && !logs.eq_ignore_ascii_case("none") {
+                    return Err(
+                        "--guest-logs is unnecessary when --guest-admin is enabled (guest admin already reaches all guest files)."
+                            .into(),
+                    );
+                }
+                grant["guest_logs"] = if logs.eq_ignore_ascii_case("none") {
+                    json!([])
+                } else {
+                    json!(words(logs))
+                };
+            }
+            if let Some(lc) = &opts.lifecycle {
+                let selected =
+                    prompt_kit::parse_flag_selection(lc, &prompt_kit::LIFECYCLE_OPTIONS, &[])
+                        .map_err(Error::from)?
+                        .ok_or("Invalid --lifecycle value.")?;
+                grant["lifecycle"] = json!(selected);
+            }
+            if let Some(notices) = &opts.notices {
+                let selected = prompt_kit::parse_flag_selection(
+                    notices,
+                    &prompt_kit::NOTIFICATION_OPTIONS,
+                    &[],
+                )
+                .map_err(Error::from)?
+                .ok_or("Invalid --notices value.")?;
+                grant["notifications"] = json!(selected);
+            }
+            let has_needs_operator = grant["notifications"]
+                .as_array()
+                .is_some_and(|arr| arr.contains(&json!("needs_operator")));
+            if let Some(rooms) = &opts.signal_rooms {
+                if !has_needs_operator {
+                    return Err(
+                        "--signal-rooms requires --notices to include needs_operator.".into(),
+                    );
+                }
+                grant["signal_rooms"] = json!(words(rooms));
+            } else if has_needs_operator {
+                let existing_rooms = value_string_list(&grant["signal_rooms"]);
+                if existing_rooms.is_empty() {
+                    if non_interactive {
+                        return Err(
+                            "--notices needs_operator requires --signal-rooms ROOMS.".into()
+                        );
+                    }
+                    grant["signal_rooms"] = json!(words(&ask(
+                        "Signal room names for needs_operator (comma-separated)",
+                        ""
+                    )?));
+                }
+            } else {
+                grant["signal_rooms"] = json!([]);
+            }
+        }
+    } else if !non_interactive {
+        let default_preset = if existing {
+            prompt_kit::infer_preset(
+                grant["guest_admin"] == true,
+                &value_string_list(&grant["lifecycle"]),
+                &value_string_list(&grant["guest_logs"]),
+                &value_string_list(&grant["notifications"]),
+                has_factory_directions(&grant),
+            )
+        } else {
+            prompt_kit::AccessPreset::ViewOnly
+        };
+        let preset = prompt_kit::pick_access_preset(default_preset)?;
+        if preset == prompt_kit::AccessPreset::Custom {
+            prompt_custom_support_access(root, &owner, &mut grant)?;
+        } else {
+            apply_support_preset(&mut grant, preset);
+        }
+    }
+
+    // 4. Expiry (--expires or interactive prompt)
+    if let Some(exp) = &opts.expires {
+        let parsed = prompt_kit::parse_expiry(exp).map_err(Error::from)?;
+        grant["expires_at"] = parsed.map_or(Value::Null, Value::String);
+    } else if !non_interactive {
+        grant["expires_at"] = prompt_kit::prompt_expiry("Expires", grant["expires_at"].as_str())?;
+    }
+
+    let mut explicit_routes = opts.include_remote.clone();
+    let mut expected_revision = revision;
+    loop {
+        grant["acknowledgment"] = Value::Null;
+        let referenced: Vec<&str> = grant["support_instance_id"].as_str().into_iter().collect();
+        let authority = resolve_authority_owners(root, &owner, &referenced, &explicit_routes)?;
+        let mut proposal = json!({
+            "expected_revision": expected_revision,
+            "grant": grant,
+            "authority": authority
+        });
+        match preview_and_review(
+            root,
+            &name,
+            false,
+            &proposal,
+            opts.yes,
+            opts.dry_run,
+            opts.json,
+        )
+        .await?
+        {
+            ReviewStep::Done => return Ok(()),
+            ReviewStep::Edit => {
+                edit_support_field(root, &owner, &name, &mut grant, &mut explicit_routes)?;
+            }
+            ReviewStep::Apply(view) => {
+                if submit_apply(
+                    root,
+                    &name,
+                    false,
+                    &mut proposal,
+                    &view,
+                    opts.yes,
+                    opts.json,
+                )
+                .await?
+                {
+                    return Ok(());
+                }
+                expected_revision = proposal["expected_revision"].clone();
+            }
+        }
+    }
 }
 
 fn factory_directions(root: &Path, owner: &Identity, grant: &mut Value) -> Result<Value, Error> {
@@ -1112,7 +1753,7 @@ fn factory_directions(root: &Path, owner: &Identity, grant: &mut Value) -> Resul
             .cloned()
             .unwrap_or(Value::Null);
         println!(
-            "Factory {} → operator-input agent {}",
+            "Factory {} -> operator-input agent {}",
             safe(&name),
             safe(snapshot.operator_agent())
         );
@@ -1131,11 +1772,12 @@ fn factory_directions(root: &Path, owner: &Identity, grant: &mut Value) -> Resul
                 )
             })
             .collect();
-        let types = choose_flags(
-            label("label_approved_direction_types"),
+        let current_types = value_string_list(&old["types"]);
+        let types = json!(prompt_kit::pick_named_flags(
+            "Approved direction types",
             &choices,
-            &old["types"],
-        )?;
+            &current_types
+        )?);
         if types.as_array().is_some_and(|v| !v.is_empty()) {
             let target = owner
                 .agents
@@ -1170,94 +1812,311 @@ fn factory_directions(root: &Path, owner: &Identity, grant: &mut Value) -> Resul
     Ok(json!(selected))
 }
 
-async fn approvals(root: &Path, name: &str) -> Result<(), Error> {
-    let owner = identity(root)?;
-    let (mut delegation, revision) = current(root, true, name).await?;
-    println!(
-        "{}",
-        human(
-            "current_approval",
-            &[
-                ("name", name),
-                (
-                    "current",
-                    &if delegation.is_null() {
-                        human("none", &[])
-                    } else {
-                        delegation_summary(&delegation)
-                    }
-                )
-            ]
-        )
-    );
-    let source = choose_identity(root, "Reviewers' instance")?;
-    let mut reviewers = select(
-        label("label_reviewers_each_can_decide_alone"),
-        &source.agents,
+fn prompt_delegation_reviewers(owner: &Identity, delegation: &mut Value) -> Result<(), Error> {
+    let has_remote = delegation["reviewers"]
+        .as_array()
+        .is_some_and(|items| items.iter().any(|r| r["instance_id"].is_string()));
+    if has_remote {
+        let desc: Vec<String> = delegation["reviewers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|r| {
+                if let Some(inst) = r["instance_id"].as_str() {
+                    format!("{} on {}", safe(text(&r["name"])), safe(inst))
+                } else {
+                    safe(text(&r["name"]))
+                }
+            })
+            .collect();
+        println!("Current reviewers: {}", desc.join(", "));
+        if yes("Keep these remote reviewers?", true)? {
+            return Ok(());
+        }
+    }
+    let defaults = if has_remote {
+        Vec::new()
+    } else {
+        names(&delegation["reviewers"])
+    };
+    let (source, mut reviewers) = match prompt_kit::pick_agents(
+        "Reviewers (each can decide alone)",
+        &owner.agents,
         true,
-        &names(&delegation["reviewers"]),
-    )?;
-    if source.instance_id != owner.instance_id {
+        true,
+        &defaults,
+    )? {
+        prompt_kit::AgentSelection::Agents(items) => (None, items),
+        prompt_kit::AgentSelection::Remote => {
+            let path = PathBuf::from(ask(&human("identity_file", &[]), "")?);
+            let remote = load_identity_from_path(&path)?;
+            let items = match prompt_kit::pick_agents(
+                "Remote reviewers (each can decide alone)",
+                &remote.agents,
+                true,
+                false,
+                &[],
+            )? {
+                prompt_kit::AgentSelection::Agents(items) => items,
+                prompt_kit::AgentSelection::Remote => unreachable!(),
+            };
+            (Some(remote), items)
+        }
+    };
+    if let Some(remote) = source
+        && remote.instance_id != owner.instance_id
+    {
         for reviewer in &mut reviewers {
-            reviewer["instance_id"] = json!(source.instance_id);
+            reviewer["instance_id"] = json!(remote.instance_id);
             reviewer["name"] = json!(ask(
                 label("label_local_display_name"),
                 text(&reviewer["name"])
             )?);
         }
     }
-    let beneficiaries = select(
-        label("label_beneficiaries_on_this_instance"),
-        &owner.agents,
-        true,
-        &names(&delegation["beneficiaries"]),
-    )?;
-    if delegation.is_null() {
-        delegation = json!({"scopes":[],"expires_at":null,"grant_seconds":null,"gateway_once":true,"acknowledgment":null});
-    }
     delegation["reviewers"] = json!(reviewers);
+    Ok(())
+}
+
+fn prompt_delegation_beneficiaries(owner: &Identity, delegation: &mut Value) -> Result<(), Error> {
+    let defaults = names(&delegation["beneficiaries"]);
+    let beneficiaries =
+        match prompt_kit::pick_agents("Beneficiaries", &owner.agents, true, false, &defaults)? {
+            prompt_kit::AgentSelection::Agents(items) => items,
+            prompt_kit::AgentSelection::Remote => unreachable!(),
+        };
     delegation["beneficiaries"] = json!(beneficiaries);
-    if delegation["scopes"]
+    Ok(())
+}
+
+fn parse_grant_seconds(input: &str) -> Result<Value, Error> {
+    let trimmed = input.trim();
+    if trimmed.eq_ignore_ascii_case("run") {
+        return Ok(Value::Null);
+    }
+    let seconds = trimmed
+        .parse::<u64>()
+        .map_err(|_| "Issued-permission lifetime must be \"run\" or positive seconds.")?;
+    if seconds == 0 {
+        return Err("Issued-permission lifetime must be \"run\" or positive seconds.".into());
+    }
+    Ok(json!(seconds))
+}
+
+fn prompt_grant_seconds(delegation: &mut Value) -> Result<(), Error> {
+    let default = delegation["grant_seconds"]
+        .as_u64()
+        .map_or_else(|| "run".into(), |v| v.to_string());
+    let answer = ask(label("label_issued_permission_lifetime"), &default)?;
+    delegation["grant_seconds"] = parse_grant_seconds(&answer)?;
+    Ok(())
+}
+
+async fn prompt_delegation_scopes(
+    root: &Path,
+    name: &str,
+    delegation: &mut Value,
+) -> Result<(), Error> {
+    let mut scopes = Vec::new();
+    loop {
+        scopes.push(approval_scope(root, &delegation["beneficiaries"], name).await?);
+        if !yes(label("label_add_another_scope"), false)? {
+            break;
+        }
+    }
+    delegation["scopes"] = json!(scopes);
+    delegation
+        .as_object_mut()
+        .unwrap()
+        .shift_remove("definition_revisions");
+    Ok(())
+}
+
+async fn edit_approvals_field(
+    root: &Path,
+    owner: &Identity,
+    name: &str,
+    delegation: &mut Value,
+    explicit_routes: &mut Vec<String>,
+) -> Result<(), Error> {
+    let has_gateway = delegation["scopes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|s| s["type"] == "gateway_route");
+    let has_routes = !configured_remote_routes(root)?.is_empty();
+    println!("\nEdit field:");
+    println!("  1  Reviewers");
+    println!("  2  Beneficiaries");
+    println!("  3  Approval scopes");
+    println!("  4  Delegation expiry");
+    println!("  5  Issued-permission lifetime");
+    if has_gateway {
+        println!("  6  Gateway decisions (once vs remembered)");
+    }
+    if has_routes {
+        println!("  7  Remote hosts in composition check");
+    }
+    println!("  b  Back to review");
+    let choice = ask("Field", "b")?;
+    match choice.trim().to_ascii_lowercase().as_str() {
+        "1" => prompt_delegation_reviewers(owner, delegation)?,
+        "2" => prompt_delegation_beneficiaries(owner, delegation)?,
+        "3" => prompt_delegation_scopes(root, name, delegation).await?,
+        "4" => {
+            delegation["expires_at"] =
+                prompt_kit::prompt_expiry("Delegation expires", delegation["expires_at"].as_str())?;
+        }
+        "5" => prompt_grant_seconds(delegation)?,
+        "6" if has_gateway => {
+            let once = ask(
+                label("label_gateway_decisions"),
+                if delegation["gateway_once"] == true {
+                    "once"
+                } else {
+                    "remembered"
+                },
+            )?;
+            delegation["gateway_once"] = json!(match once.as_str() {
+                "once" => true,
+                "remembered" => false,
+                _ => return Err("Select once or remembered.".into()),
+            });
+        }
+        "7" if has_routes => prompt_remote_routes_edit(root, explicit_routes)?,
+        _ => {}
+    }
+    Ok(())
+}
+
+async fn approvals(root: &Path, args: &[String]) -> Result<(), Error> {
+    let (name, opts) = ApprovalsArgs::parse(args)?;
+    let owner = identity(root)?;
+    let (mut delegation, revision) = current(root, true, &name).await?;
+    let existing = !delegation.is_null();
+    let non_interactive = opts.yes || opts.dry_run;
+
+    if delegation.is_null() {
+        delegation = json!({
+            "scopes": [],
+            "expires_at": null,
+            "grant_seconds": null,
+            "gateway_once": true,
+            "acknowledgment": null
+        });
+    }
+
+    if !non_interactive && !opts.json {
+        println!(
+            "{}",
+            human(
+                "current_approval",
+                &[
+                    ("name", &name),
+                    (
+                        "current",
+                        &if !existing {
+                            human("none", &[])
+                        } else {
+                            delegation_summary(&delegation)
+                        }
+                    )
+                ]
+            )
+        );
+    }
+
+    // 1. Reviewers
+    if let Some(reviewer_spec) = &opts.reviewer {
+        let source = match &opts.reviewer_instance {
+            Some(path) => load_identity_from_path(path)?,
+            None => identity(root)?,
+        };
+        let mut reviewers = resolve_agents_by_spec(&source.agents, reviewer_spec, true)?;
+        if source.instance_id != owner.instance_id {
+            for reviewer in &mut reviewers {
+                reviewer["instance_id"] = json!(source.instance_id);
+            }
+        }
+        delegation["reviewers"] = json!(reviewers);
+    } else if !existing {
+        if non_interactive {
+            return Err(
+                "Missing --reviewer AGENTS for non-interactive configure approvals.".into(),
+            );
+        }
+        prompt_delegation_reviewers(&owner, &mut delegation)?;
+    } else if !non_interactive {
+        prompt_delegation_reviewers(&owner, &mut delegation)?;
+    }
+
+    // 2. Beneficiaries
+    if let Some(ben_spec) = &opts.beneficiary {
+        delegation["beneficiaries"] = json!(resolve_agents_by_spec(&owner.agents, ben_spec, true)?);
+    } else if !existing {
+        if non_interactive {
+            return Err(
+                "Missing --beneficiary AGENTS for non-interactive configure approvals.".into(),
+            );
+        }
+        prompt_delegation_beneficiaries(&owner, &mut delegation)?;
+    } else if !non_interactive {
+        prompt_delegation_beneficiaries(&owner, &mut delegation)?;
+    }
+
+    // 3. Scopes
+    if !opts.scope_network.is_empty() {
+        let scopes: Vec<Value> = opts
+            .scope_network
+            .iter()
+            .map(|spec| parse_network_scope_spec(spec))
+            .collect::<Result<_, _>>()?;
+        delegation["scopes"] = json!(scopes);
+        delegation
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("definition_revisions");
+    } else if non_interactive {
+        if delegation["scopes"].as_array().is_none_or(Vec::is_empty) {
+            return Err(
+                "Missing --scope-network SPEC for non-interactive configure approvals.".into(),
+            );
+        }
+    } else if delegation["scopes"]
         .as_array()
         .is_some_and(|v| !v.is_empty())
         && yes(label("label_keep_these_scopes"), true)?
     {
         // Preserve complete prepared scopes, including definition bindings.
     } else {
-        let mut scopes = Vec::new();
-        loop {
-            scopes.push(approval_scope(root, &delegation["beneficiaries"], name).await?);
-            if !yes(label("label_add_another_scope"), false)? {
-                break;
-            }
-        }
-        delegation["scopes"] = json!(scopes);
-        delegation
-            .as_object_mut()
-            .unwrap()
-            .shift_remove("definition_revisions");
+        prompt_delegation_scopes(root, &name, &mut delegation).await?;
     }
-    delegation["expires_at"] = lifetime_label(&delegation["expires_at"], "Delegation lifetime")?;
-    let seconds = ask(
-        label("label_issued_permission_lifetime"),
-        &delegation["grant_seconds"]
-            .as_u64()
-            .map_or_else(|| "run".into(), |v| v.to_string()),
-    )?;
-    delegation["grant_seconds"] = if seconds == "run" {
-        Value::Null
-    } else {
-        let seconds = seconds.parse::<u64>()?;
-        if seconds == 0 {
-            return Err("Issued-permission lifetime must be run or positive seconds.".into());
-        }
-        json!(seconds)
-    };
-    if delegation["scopes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|scope| scope["type"] == "gateway_route")
+
+    // 4. Delegation expiry
+    if let Some(exp) = &opts.expires {
+        let parsed = prompt_kit::parse_expiry(exp).map_err(Error::from)?;
+        delegation["expires_at"] = parsed.map_or(Value::Null, Value::String);
+    } else if !non_interactive {
+        delegation["expires_at"] =
+            prompt_kit::prompt_expiry("Delegation expires", delegation["expires_at"].as_str())?;
+    }
+
+    // 5. Issued-permission lifetime
+    if let Some(gs) = &opts.grant_seconds {
+        delegation["grant_seconds"] = parse_grant_seconds(gs)?;
+    } else if !non_interactive {
+        prompt_grant_seconds(&mut delegation)?;
+    }
+
+    // 6. Gateway decision retention
+    if let Some(once) = opts.gateway_once {
+        delegation["gateway_once"] = json!(once);
+    } else if !non_interactive
+        && delegation["scopes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|scope| scope["type"] == "gateway_route")
     {
         let once = ask(
             label("label_gateway_decisions"),
@@ -1273,15 +2132,49 @@ async fn approvals(root: &Path, name: &str) -> Result<(), Error> {
             _ => return Err("Select once or remembered.".into()),
         });
     }
-    delegation["acknowledgment"] = Value::Null;
-    let authority = authority_owners(root).await?;
-    apply_preview(
-        root,
-        name,
-        true,
-        json!({"expected_revision":revision,"delegation":delegation,"authority":authority}),
-    )
-    .await
+
+    let mut explicit_routes = opts.include_remote.clone();
+    let mut expected_revision = revision;
+    loop {
+        delegation["acknowledgment"] = Value::Null;
+        let referenced: Vec<&str> = delegation["reviewers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|r| r["instance_id"].as_str())
+            .collect();
+        let authority = resolve_authority_owners(root, &owner, &referenced, &explicit_routes)?;
+        let mut proposal = json!({
+            "expected_revision": expected_revision,
+            "delegation": delegation,
+            "authority": authority
+        });
+        match preview_and_review(
+            root,
+            &name,
+            true,
+            &proposal,
+            opts.yes,
+            opts.dry_run,
+            opts.json,
+        )
+        .await?
+        {
+            ReviewStep::Done => return Ok(()),
+            ReviewStep::Edit => {
+                edit_approvals_field(root, &owner, &name, &mut delegation, &mut explicit_routes)
+                    .await?;
+            }
+            ReviewStep::Apply(view) => {
+                if submit_apply(root, &name, true, &mut proposal, &view, opts.yes, opts.json)
+                    .await?
+                {
+                    return Ok(());
+                }
+                expected_revision = proposal["expected_revision"].clone();
+            }
+        }
+    }
 }
 
 async fn approval_scope(root: &Path, beneficiaries: &Value, name: &str) -> Result<Value, Error> {
@@ -1480,11 +2373,14 @@ async fn revoke(root: &Path, name: &str, approvals: bool) -> Result<(), Error> {
                     ]
                 )
             );
+            let owner = identity(root)?;
+            let referenced: Vec<&str> = saved["support_instance_id"].as_str().into_iter().collect();
+            let owners = resolve_authority_owners(root, &owner, &referenced, &[])?;
             let report = admin(
                 root,
                 &format!("/admin/support-grants/{}/report", encoded(name)),
                 Method::POST,
-                json!({"owners":authority_owners(root).await?["owners"],"remove":true}),
+                json!({"owners": owners["owners"], "remove": true}),
             )
             .await?;
             show_authority(&report)?;
@@ -1735,14 +2631,8 @@ async fn run_inner(root: &Path, arguments: &[String]) -> Result<(), Error> {
             Ok(())
         }
         ["connection"] => connection::run(root).await,
-        ["support", name] => {
-            validate_name(name)?;
-            support(root, name).await
-        }
-        ["approvals", name] => {
-            validate_name(name)?;
-            approvals(root, name).await
-        }
+        ["support", ..] => support(root, &arguments[1..]).await,
+        ["approvals", ..] => approvals(root, &arguments[1..]).await,
         ["revoke-support", name] => {
             validate_name(name)?;
             revoke(root, name, false).await
@@ -1763,7 +2653,15 @@ pub(super) async fn run(root: &Path, args: &[String]) -> Result<(), Error> {
                 .is_some() =>
         {
             let operation = args.first().map(String::as_str).unwrap_or("connection");
-            let name = args.get(1).map(String::as_str).unwrap_or("");
+            let name = match operation {
+                "support" => SupportArgs::parse(&args[1..])
+                    .map(|(n, _)| n)
+                    .unwrap_or_default(),
+                "approvals" => ApprovalsArgs::parse(&args[1..])
+                    .map(|(n, _)| n)
+                    .unwrap_or_default(),
+                _ => args.get(1).cloned().unwrap_or_default(),
+            };
             if operation == "connection" {
                 println!(
                     "{}",
@@ -1796,7 +2694,7 @@ pub(super) async fn run(root: &Path, args: &[String]) -> Result<(), Error> {
                             &safeyolo_proxy::host_lifecycle::current_instance_command()?
                         ),
                         ("operation", operation),
-                        ("name", name)
+                        ("name", &name)
                     ]
                 )
             );
@@ -1826,6 +2724,107 @@ fn needs_full_authority_in_tier1(authority: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn support_args_parse_flags_and_reject_conflicts() {
+        let args: Vec<String> = [
+            "dron",
+            "--from",
+            "codey",
+            "--to=dron,laya",
+            "--preset",
+            "full",
+            "--expires",
+            "7d",
+            "--include-remote",
+            "prod-mac",
+            "--include-remote",
+            "ci-linux",
+            "--dry-run",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let (name, parsed) = SupportArgs::parse(&args).unwrap();
+        assert_eq!(name, "dron");
+        assert_eq!(parsed.from.as_deref(), Some("codey"));
+        assert_eq!(parsed.to.as_deref(), Some("dron,laya"));
+        assert_eq!(parsed.preset, Some(prompt_kit::AccessPreset::FullVmControl));
+        assert_eq!(parsed.expires.as_deref(), Some("7d"));
+        assert_eq!(parsed.include_remote, vec!["prod-mac", "ci-linux"]);
+        assert!(parsed.dry_run);
+        assert!(!parsed.yes);
+
+        let conflict: Vec<String> = ["dron", "--yes", "--dry-run"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert!(SupportArgs::parse(&conflict).is_err());
+
+        let ga_conflict: Vec<String> = ["dron", "--guest-admin", "--no-guest-admin"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert!(SupportArgs::parse(&ga_conflict).is_err());
+
+        let orphan_inst: Vec<String> = ["dron", "--from-instance", "/tmp/remote"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert!(SupportArgs::parse(&orphan_inst).is_err());
+    }
+
+    #[test]
+    fn approvals_args_and_network_scope_spec_parse() {
+        let args: Vec<String> = [
+            "builds",
+            "--reviewer",
+            "laya",
+            "--beneficiary",
+            "dron",
+            "--scope-network",
+            "api.example.com:443,8443/request",
+            "--scope-network",
+            "registry.example.com:all",
+            "--grant-seconds",
+            "3600",
+            "--yes",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let (name, parsed) = ApprovalsArgs::parse(&args).unwrap();
+        assert_eq!(name, "builds");
+        assert_eq!(parsed.reviewer.as_deref(), Some("laya"));
+        assert_eq!(parsed.beneficiary.as_deref(), Some("dron"));
+        assert_eq!(parsed.scope_network.len(), 2);
+        assert!(parsed.yes);
+
+        let scope1 = parse_network_scope_spec(&parsed.scope_network[0]).unwrap();
+        assert_eq!(scope1["host"], "api.example.com");
+        assert_eq!(scope1["ports"], json!([443, 8443]));
+        assert_eq!(scope1["all_ports"], false);
+        assert_eq!(scope1["actions"], json!(["request"]));
+
+        let scope2 = parse_network_scope_spec(&parsed.scope_network[1]).unwrap();
+        assert_eq!(scope2["host"], "registry.example.com");
+        assert_eq!(scope2["all_ports"], true);
+        assert_eq!(scope2["actions"], json!(["request", "connect"]));
+
+        let scope_v6 = parse_network_scope_spec("[::1]:443/request").unwrap();
+        assert_eq!(scope_v6["host"], "::1");
+        assert_eq!(scope_v6["ports"], json!([443]));
+        assert_eq!(scope_v6["actions"], json!(["request"]));
+
+        let orphan_rev: Vec<String> = ["builds", "--reviewer-instance", "/tmp/remote"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert!(ApprovalsArgs::parse(&orphan_rev).is_err());
+
+        assert!(parse_network_scope_spec("api.example.com:notaport").is_err());
+        assert!(parse_network_scope_spec("api.example.com:443/invalid").is_err());
+    }
 
     #[test]
     fn current_coverage_with_existing_remaining_facts_stays_concise_in_tier1() {
