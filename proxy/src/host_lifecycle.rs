@@ -17,14 +17,14 @@ use serde_json::{Value, json};
 use crate::{Error, host_agents::Agent};
 
 mod rename;
-pub(crate) mod scheduled;
+pub mod scheduled;
 pub mod service_process;
 pub(crate) use rename::rename;
 
 /// Proxy lifecycle decisions use the activated policy. Explicit offline host
 /// commands use saved configuration. Neither mode falls back to the other.
 #[derive(Clone, Copy)]
-pub(crate) enum PolicySource<'a> {
+pub enum PolicySource<'a> {
     Saved,
     Active(&'a crate::RuntimeState),
 }
@@ -95,7 +95,7 @@ pub struct SetupLock {
 }
 
 impl SetupLock {
-    pub(crate) async fn acquire_in_async(directory: &std::path::Path) -> Result<Self, Error> {
+    pub async fn acquire_in_async(directory: &std::path::Path) -> Result<Self, Error> {
         let file = Self::open_in(directory)?;
         loop {
             if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
@@ -261,7 +261,7 @@ pub(crate) fn recover_guest_probe(
     recover_guest_probe_authorized(root, name, timeout, None, &|| Ok(()))
 }
 
-pub(crate) fn recover_guest_probe_authorized(
+pub fn recover_guest_probe_authorized(
     root: &std::path::Path,
     name: &str,
     timeout: std::time::Duration,
@@ -1393,13 +1393,19 @@ fn confirm_observed_command(agent: &Agent, record: &Value, run_id: &Value) -> Re
     Ok(true)
 }
 
-pub(crate) struct Inventory {
+pub struct Inventory {
     config: Result<crate::Config, Error>,
     lifecycle: Result<Option<rusqlite::Connection>, Error>,
 }
 
+impl Default for Inventory {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Inventory {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         let config = crate::native_config::read(&crate::host_platform::config_path());
         let lifecycle = (|| {
             let root = crate::host_platform::config_dir();
@@ -1414,7 +1420,7 @@ impl Inventory {
         Self { config, lifecycle }
     }
 
-    pub(crate) async fn observe(&mut self, agent: &Agent) -> Result<Value, Error> {
+    pub async fn observe(&mut self, agent: &Agent) -> Result<Value, Error> {
         let sandbox = crate::host_runs::observe(&agent.name).await;
         let mut row = runtime_observation(agent, sandbox, &self.config).await?;
         let receipt = match &self.lifecycle {
@@ -1787,7 +1793,7 @@ pub async fn start(
     .await
 }
 
-pub(crate) async fn start_authorized(
+pub async fn start_authorized(
     agent: &Agent,
     operation: &str,
     setup_lock: Option<SetupLock>,
@@ -2109,7 +2115,7 @@ async fn rollback_preboot_start_with_policy(
 }
 
 /// Reuse a live launch without selecting another launcher.
-pub(crate) fn reuses_current_launch(observed: &Value) -> bool {
+pub fn reuses_current_launch(observed: &Value) -> bool {
     matches!(
         observed["agent_state"].as_str(),
         Some("starting" | "launching" | "running" | "managed" | "manual" | "observed")
@@ -2901,7 +2907,7 @@ pub async fn stop(agent: &Agent, setup_lock: Option<SetupLock>) -> Result<Value,
     stop_authorized(agent, setup_lock, &|| Ok(()), PolicySource::Saved).await
 }
 
-pub(crate) async fn stop_authorized(
+pub async fn stop_authorized(
     agent: &Agent,
     setup_lock: Option<SetupLock>,
     check: &(dyn Fn() -> Result<(), Error> + Send + Sync),
@@ -3010,7 +3016,7 @@ async fn stop_locked(
 
 /// Restart the saved coding harness while preserving its sandbox generation.
 /// A launch that cannot be proved stopped is never replaced speculatively.
-pub(crate) async fn restart_harness(
+pub async fn restart_harness(
     agent: &Agent,
     setup_lock: SetupLock,
     check: impl Fn() -> Result<(), Error> + Send + Sync,

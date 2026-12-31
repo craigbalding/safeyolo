@@ -9,11 +9,11 @@ use safeyolo_records::{
 };
 use serde::{Deserialize, Serialize};
 
-pub(crate) const MAX_REQUEST_BYTES: usize = COLLABORATION_MAX_ENVELOPE_BYTES;
+pub const MAX_REQUEST_BYTES: usize = COLLABORATION_MAX_ENVELOPE_BYTES;
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum Request {
+pub enum Request {
     Retain {
         record_set_base64: String,
         operation_id: String,
@@ -55,7 +55,7 @@ impl From<safeyolo_records::Error> for WorkError {
     }
 }
 
-pub(crate) fn view(conn: &Connection, actor: Actor<'_>) -> Result<View, WorkError> {
+pub fn view(conn: &Connection, actor: Actor<'_>) -> Result<View, WorkError> {
     view_with_policy(conn, actor, None)
 }
 
@@ -117,7 +117,7 @@ fn authorize_owner(
     Ok(())
 }
 
-pub(crate) fn execute(
+pub fn execute(
     conn: &mut Connection,
     room: &str,
     actor: Actor<'_>,

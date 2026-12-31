@@ -60,7 +60,7 @@ async fn binding(agent: &host_agents::Agent, client: &str) -> Result<Value, Erro
     Ok(result)
 }
 
-pub(crate) async fn report(agent: &host_agents::Agent) -> Result<Value, Error> {
+pub async fn report(agent: &host_agents::Agent) -> Result<Value, Error> {
     let current = host_agents::refresh(agent)?;
     let agent = &current;
     let client = client(agent)?;

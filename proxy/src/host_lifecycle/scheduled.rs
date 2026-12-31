@@ -1,5 +1,6 @@
 //! Configured activation and host-observed dormancy share the ordinary lifecycle owner.
-pub(crate) mod broker;
+#[doc(hidden)]
+pub mod broker;
 mod completion;
 #[cfg(test)]
 mod tests;
@@ -18,7 +19,7 @@ pub(crate) const HELP: &str = crate::cli_spec::usage::AGENT_LIFECYCLE;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Mode {
+pub enum Mode {
     OnDemand,
     Continuous,
     Scheduled,
@@ -26,7 +27,7 @@ pub(crate) enum Mode {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Configuration {
+pub struct Configuration {
     pub mode: Mode,
     #[serde(default)]
     pub paused: bool,
@@ -723,7 +724,7 @@ async fn mandatory_stop(
     super::stop_locked(&agent, &guard, source).await
 }
 
-pub(crate) async fn request(
+pub async fn request(
     state: &RuntimeState,
     run: &crate::host_runs::AgentRun,
     input: Value,
@@ -731,11 +732,11 @@ pub(crate) async fn request(
     completion::request(state, run, input).await
 }
 
-pub(crate) fn read_request(root: &Path, agent: &str, id: &str) -> Result<Value, Error> {
+pub fn read_request(root: &Path, agent: &str, id: &str) -> Result<Value, Error> {
     completion::read(root, agent, id)
 }
 
-pub(crate) async fn status(agent: &Agent) -> Result<Value, Error> {
+pub async fn status(agent: &Agent) -> Result<Value, Error> {
     Ok(observation(
         &host_platform::config_dir(),
         agent,

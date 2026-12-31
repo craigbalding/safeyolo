@@ -20,7 +20,7 @@ use hyper::{
     header,
 };
 use hyper_util::rt::TokioIo;
-#[cfg(test)]
+#[cfg(all(test, feature = "agent-api"))]
 use rustls::ClientConfig;
 use rustls::pki_types::ServerName;
 use serde::{Deserialize, Serialize};
@@ -32,21 +32,21 @@ use crate::request_trace::RequestTrace;
 use crate::tunnels::{self, BoxStream, Protocol};
 use crate::{ConnectionIdentity, Error, Runtime, RuntimeState, UpgradeTasks, is_reserved};
 
-#[cfg(test)]
+#[cfg(all(test, feature = "agent-api"))]
 mod agent_audit_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "agent-api"))]
 mod circuit_audit_tests;
 mod circuit_completion;
 mod codex_routing;
 mod docker;
-#[cfg(test)]
+#[cfg(all(test, feature = "agent-api"))]
 mod flow_lookup_tests;
 mod flow_recording;
 mod ignored_host;
-#[cfg(test)]
+#[cfg(all(test, feature = "agent-api"))]
 mod ignored_host_tests;
 mod live_view;
-#[cfg(test)]
+#[cfg(all(test, feature = "agent-api"))]
 mod memory_tests;
 mod network_trace;
 mod policy_checks;
@@ -56,7 +56,7 @@ mod request_context;
 mod response_progress;
 mod selected_ip;
 mod test_context;
-#[cfg(test)]
+#[cfg(all(test, feature = "agent-api"))]
 mod trace_tests;
 mod traffic;
 mod traffic_url;
@@ -2010,6 +2010,7 @@ fn loop_detected(headers: &HeaderMap, token: &str) -> bool {
         })
 }
 
+#[cfg(feature = "agent-api")]
 fn record_agent_api(
     runtime: &Runtime,
     identity: &ConnectionIdentity,
@@ -2043,6 +2044,7 @@ fn record_agent_api(
 
 // `Traffic` is only the request snapshot; retain connection identity,
 // destination, and upgrade ownership explicitly, as `forward` does.
+#[cfg(feature = "agent-api")]
 #[allow(clippy::too_many_arguments)]
 async fn local_agent_api<B>(
     runtime: &Arc<Runtime>,
@@ -2330,6 +2332,31 @@ where
             .insert("x-safeyolo-evidence-error", "true".parse()?);
     }
     Ok(reply)
+}
+
+#[cfg(not(feature = "agent-api"))]
+#[allow(clippy::too_many_arguments)]
+async fn local_agent_api<B>(
+    _runtime: &Arc<Runtime>,
+    _state: &RuntimeState,
+    _traffic: Arc<traffic::Traffic>,
+    _identity: &ConnectionIdentity,
+    _request_id: &str,
+    _upgrades: &UpgradeTasks,
+    _request: &mut Request<B>,
+    _destination: &Destination,
+    _trace: Option<&Arc<RequestTrace>>,
+) -> Result<Response<Body>, Error>
+where
+    B: HttpBody<Data = Bytes> + Unpin + Send + Sync + 'static,
+    B::Error: std::error::Error + Send + Sync + 'static,
+{
+    let body = json!({"error": "Agent API unavailable", "reason_code": "agent_api_unavailable"})
+        .to_string();
+    Ok(Response::builder()
+        .status(StatusCode::SERVICE_UNAVAILABLE)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(full(Bytes::from(body)))?)
 }
 
 /// Resolve policy and refresh circuit settings under current runtime ownership.
@@ -6803,7 +6830,7 @@ impl crate::http_support::HttpHandler for Handler {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "agent-api"))]
 mod tests {
     use super::*;
     use rustls::RootCertStore;

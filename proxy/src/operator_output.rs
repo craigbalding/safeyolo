@@ -8,7 +8,7 @@ pub use safeyolo_operator_cli::operator_output::{
     coord, evidence, field, json, json_requested, path, rows, set_json_requested, table, text,
     without_json,
 };
-pub(crate) use safeyolo_operator_cli::operator_output::{timeline_time, work_timeline};
+pub use safeyolo_operator_cli::operator_output::{timeline_time, work_timeline};
 
 pub fn instance_command(config: &std::path::Path) -> Result<String, Error> {
     crate::host_platform::with_config(

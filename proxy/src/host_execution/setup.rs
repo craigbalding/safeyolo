@@ -33,7 +33,7 @@ pub(super) fn read_key(credential: &Credential) -> Result<HostTaskKey, Error> {
     Ok(serde_json::from_str(credential.value.expose_secret())?)
 }
 
-pub(crate) fn signing_bytes(credential: &Credential) -> Result<Zeroizing<Vec<u8>>, Error> {
+pub fn signing_bytes(credential: &Credential) -> Result<Zeroizing<Vec<u8>>, Error> {
     let encoded = if credential.credential_type == KEY_TYPE {
         read_key(credential)?.pkcs8.clone()
     } else {
@@ -50,12 +50,12 @@ fn key_name(issuer: &str, run: &AgentRun, operation: &str) -> String {
     )
 }
 
-pub(crate) async fn read_preparation(
+pub async fn read_preparation(
     state: &RuntimeState,
     run: &AgentRun,
     operation: &str,
 ) -> Result<Value, Error> {
-    if !crate::agent_api::valid_request_id(operation) {
+    if !safeyolo_coord_client::request_ids::valid_request_id(operation) {
         return Err("use the original req- operation_id".into());
     }
     let runtime = state.read().map_err(|_| "runtime unavailable")?.clone();
@@ -198,13 +198,13 @@ pub async fn refresh_task_credential(state: &RuntimeState, name: &str) -> Result
     )
 }
 
-pub(crate) async fn prepare(
+pub async fn prepare(
     state: &RuntimeState,
     run: &AgentRun,
     operation: &str,
     plan: TaskPlan,
 ) -> Result<Value, Error> {
-    if !crate::agent_api::valid_request_id(operation) {
+    if !safeyolo_coord_client::request_ids::valid_request_id(operation) {
         return Err("use a req- operation_id and retain it with the plan".into());
     }
     let runtime = state.read().map_err(|_| "runtime unavailable")?.clone();
@@ -288,7 +288,7 @@ pub(crate) async fn prepare(
     )
 }
 
-pub(crate) async fn submit(
+pub async fn submit(
     state: &RuntimeState,
     run: &AgentRun,
     operation: &str,
@@ -387,7 +387,8 @@ pub(crate) async fn submit(
     Ok(view)
 }
 
-pub(super) fn host_setup_policy(
+#[doc(hidden)]
+pub fn host_setup_policy(
     source: &str,
     binding_name: &str,
     binding: &gateway::Binding,

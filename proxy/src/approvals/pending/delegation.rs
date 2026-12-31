@@ -9,7 +9,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 
-pub(crate) fn authorize(
+pub fn authorize(
     policy: &Policy,
     record: &Record,
     reviewer: &crate::peer_support::Caller,
@@ -119,7 +119,7 @@ pub(crate) fn issue(
     })
 }
 
-pub(crate) fn eligible(
+pub fn eligible(
     policy: &Policy,
     record: &Record,
     reviewer: &crate::peer_support::Caller,
@@ -138,7 +138,7 @@ pub(crate) fn eligible(
         .collect()
 }
 
-pub(crate) fn list(
+pub fn list(
     writer: &crate::audit::Writer,
     policy: &Policy,
     state: &crate::RuntimeState,
@@ -172,7 +172,7 @@ pub(crate) fn list(
 /// A reviewer sees bounded canonical facts. Traffic paths, queries, headers,
 /// bodies and agent prose are omitted. A desktop browser URL is an explicitly
 /// validated action parameter, shown as requester-selected data.
-pub(crate) fn view(
+pub fn view(
     writer: &crate::audit::Writer,
     policy: &Policy,
     record: &Record,

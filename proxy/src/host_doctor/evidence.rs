@@ -93,7 +93,7 @@ fn recent_traffic(path: &Path, capture: bool) -> Result<Value, Error> {
         }
         if event["request_id"]
             .as_str()
-            .is_some_and(safeyolo_proxy::agent_api::valid_request_id)
+            .is_some_and(safeyolo_coord_client::request_ids::valid_request_id)
         {
             observations.push(&event);
             if older {

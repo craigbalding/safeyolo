@@ -43,7 +43,7 @@ pub(crate) fn persist_expired_hosts_locked(
     // decoding distinct from read I/O without rendering any policy bytes.
     let source =
         std::str::from_utf8(&source).map_err(|_| invalid("policy expiry TOML is not UTF-8"))?;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "runtime-tests"))]
     super::run_after_expiry_read();
     let same_source = loaded_source == Some(source);
     let loaded_document = loaded_source

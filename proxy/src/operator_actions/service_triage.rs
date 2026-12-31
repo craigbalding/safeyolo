@@ -2,11 +2,11 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub(crate) const ACTION: &str = "service.triage";
-pub(crate) const COLLECTION: &str = "service_triage_grants";
+pub const COLLECTION: &str = "service_triage_grants";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Parameters {
+pub struct Parameters {
     pub unit: String,
     #[serde(default = "default_ttl")]
     pub ttl_seconds: u32,
@@ -59,7 +59,7 @@ pub(crate) fn available() -> bool {
 #[cfg(target_os = "linux")]
 pub(super) mod linux;
 
-pub(crate) async fn observe(parameters: &Parameters, view: &str) -> Result<Value, &'static str> {
+pub async fn observe(parameters: &Parameters, view: &str) -> Result<Value, &'static str> {
     #[cfg(target_os = "linux")]
     return linux::observe(parameters, view).await;
     #[cfg(not(target_os = "linux"))]

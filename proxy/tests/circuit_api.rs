@@ -3,8 +3,8 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, StatusCode, header};
 use safeyolo_admin_api::{self as admin_api, Audit, Error as AdminError};
+use safeyolo_coord_runtime::agent_api::{self, CircuitContext, PolicyState};
 use safeyolo_proxy::{
-    agent_api::{self, CircuitContext, PolicyState},
     circuits::{CircuitBreaker, CircuitValue, ErrorKind},
     network_guard::Identity,
     policy::{Format, Policy},

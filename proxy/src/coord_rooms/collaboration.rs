@@ -191,7 +191,7 @@ pub(crate) fn members_with_policy(
     Ok(members)
 }
 
-pub(crate) fn is_collaboration(conn: &Connection, room: &str) -> Result<bool, Error> {
+pub fn is_collaboration(conn: &Connection, room: &str) -> Result<bool, Error> {
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM coord_collaboration_grants WHERE room_id=?1)",
         [room],

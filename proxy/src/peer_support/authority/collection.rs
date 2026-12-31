@@ -1,7 +1,11 @@
 //! Bounded read-only collection. Each page is checked against its owner revision;
 //! selected owners are never inferred from an outbound route or discovered edge.
 
-use super::*;
+use crate::peer_support::authority::*;
+use crate::policy::Policy;
+use crate::{Error, RuntimeState};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -10,7 +14,7 @@ const PAGE_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Query {
+pub struct Query {
     #[serde(default)]
     pub after: usize,
     pub revision: Option<String>,
@@ -25,7 +29,7 @@ struct Page {
     total_facts: usize,
 }
 
-pub(crate) fn metadata(
+pub fn metadata(
     runtime: &crate::Runtime,
     policy: &Policy,
     disclosure: Option<&crate::policy::authority::Disclosure>,
@@ -39,7 +43,7 @@ pub(crate) fn metadata(
         || query.after > snapshot.facts.len()
         || (query.after != 0 && query.revision.is_none())
     {
-        return Err(super::super::refuse(
+        return Err(crate::peer_support::refuse(
             409,
             "owner authority changed during pagination; refresh the report",
         ));
@@ -65,7 +69,7 @@ pub(crate) fn metadata(
             return Ok(value);
         }
         if page.snapshot.facts.len() <= 1 {
-            return Err(super::super::refuse(
+            return Err(crate::peer_support::refuse(
                 413,
                 "owner authority metadata exceeds the response budget",
             ));
@@ -76,7 +80,7 @@ pub(crate) fn metadata(
 
 /// The source instance comes from the broker-authenticated request subject.
 /// A null run is an operator assertion permitted only on this read-only route.
-pub(crate) fn remote_metadata(
+pub fn remote_metadata(
     state: &RuntimeState,
     source: &str,
     credential_hash: &str,
@@ -92,13 +96,13 @@ pub(crate) fn remote_metadata(
     let epoch: i64 = conn.query_row(
         "SELECT epoch FROM coord_federation_peers WHERE instance_id=?1 AND token_hash=?2 AND enabled=1",
         rusqlite::params![source, credential_hash], |row| row.get(0),
-    ).map_err(|_| super::super::refuse(403, "peer metadata disclosure is not authorized"))?;
+    ).map_err(|_| crate::peer_support::refuse(403, "peer metadata disclosure is not authorized"))?;
     if run.is_some_and(|run| {
         !crate::desktop_present::valid_agent_id(&run.agent_id)
             || run.run_id.len() != 32
             || !run.run_id.bytes().all(|byte| byte.is_ascii_hexdigit())
     }) {
-        return Err(super::super::refuse(
+        return Err(crate::peer_support::refuse(
             403,
             "invalid qualified metadata reader identity",
         ));
@@ -106,13 +110,14 @@ pub(crate) fn remote_metadata(
     let disclosure = policy
         .authority_disclosure(source, run.map(|run| run.agent_id.as_str()), Some(epoch))
         .map_err(|_| {
-            super::super::refuse(
+            crate::peer_support::refuse(
                 403,
                 "destination has not authorized this reader's metadata disclosure",
             )
         })?;
-    let query = serde_json::from_value(query)
-        .map_err(|_| super::super::refuse(400, "invalid authority metadata page selection"))?;
+    let query = serde_json::from_value(query).map_err(|_| {
+        crate::peer_support::refuse(400, "invalid authority metadata page selection")
+    })?;
     let result = metadata(&runtime, &policy, Some(&disclosure), query)?;
     let active_runtime = state.read().map_err(|_| "runtime unavailable")?.clone();
     let active = active_runtime
@@ -121,13 +126,15 @@ pub(crate) fn remote_metadata(
         .ok_or("active policy unavailable")?;
     let current = active
         .authority_disclosure(source, run.map(|run| run.agent_id.as_str()), Some(epoch))
-        .map_err(|_| super::super::refuse(403, "authority metadata disclosure was revoked"))?;
+        .map_err(|_| {
+            crate::peer_support::refuse(403, "authority metadata disclosure was revoked")
+        })?;
     let trusted: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM coord_federation_peers WHERE instance_id=?1 AND token_hash=?2 AND enabled=1 AND epoch=?3)",
         rusqlite::params![source, credential_hash, epoch], |row| row.get(0),
     )?;
     if !trusted || json!(disclosure) != json!(current) {
-        return Err(super::super::refuse(
+        return Err(crate::peer_support::refuse(
             403,
             "authority metadata disclosure changed",
         ));
@@ -135,7 +142,7 @@ pub(crate) fn remote_metadata(
     if snapshot(&active_runtime, &active, Some(&current))?.revision
         != result["snapshot"]["revision"]
     {
-        return Err(super::super::refuse(
+        return Err(crate::peer_support::refuse(
             409,
             "owner authority changed during collection",
         ));
@@ -143,11 +150,11 @@ pub(crate) fn remote_metadata(
     Ok(result)
 }
 
-pub(crate) async fn collect(
+pub async fn collect(
     state: &RuntimeState,
     selected: &[Owner],
 ) -> Result<(Vec<Owner>, Vec<Coverage>, Vec<Snapshot>), Error> {
-    let instance = super::super::instance_id()?;
+    let instance = crate::peer_support::instance_id()?;
     let inventory = if selected.is_empty() {
         vec![Owner {
             instance_id: instance.clone(),
@@ -221,7 +228,7 @@ pub(crate) async fn collect(
                 .await
                 {
                     Ok(result) => result,
-                    Err(_) => Err(super::super::refuse(
+                    Err(_) => Err(crate::peer_support::refuse(
                         503,
                         "authority metadata owner is unreachable",
                     )),

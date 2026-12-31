@@ -13,14 +13,14 @@ pub struct Input {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Criterion {
+pub struct Criterion {
     pub id: String,
     pub requirement: String,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Context {
+pub struct Context {
     pub outcome: String,
     pub criteria: Vec<Criterion>,
     #[serde(default)]
@@ -33,14 +33,14 @@ pub(crate) struct Context {
 }
 
 impl Input {
-    pub(crate) fn from_bytes(owner: String, id: String, bytes: &[u8]) -> Self {
+    pub fn from_bytes(owner: String, id: String, bytes: &[u8]) -> Self {
         let input = safeyolo_records::Input::from_bytes(owner, id, bytes);
         Self {
             reference: input.reference,
             record_set_base64: input.record_set_base64,
         }
     }
-    pub(super) fn context(&self) -> Result<Context, WorkError> {
+    pub fn context(&self) -> Result<Context, WorkError> {
         self.reference.validate()?;
         let (_, set) =
             safeyolo_records::decode_set(&self.record_set_base64, Some(&self.reference.set))?;
@@ -96,13 +96,13 @@ pub(super) fn required_input<'de, D: serde::Deserializer<'de>>(
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Binding {
+pub struct Binding {
     pub generation: i64,
     pub reference: Option<RecordRef>,
 }
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct Selection {
+pub struct Selection {
     pub record: Option<Input>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<Input>,

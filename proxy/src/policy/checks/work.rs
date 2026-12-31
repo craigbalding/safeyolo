@@ -226,7 +226,7 @@ pub(super) fn validate(checks: &Checks) -> Result<()> {
 
 impl Checks {
     /// The boundary supplies the subject. Callers cannot submit authoritative evidence.
-    pub(crate) fn work_truth(
+    pub fn work_truth(
         &self,
         binding: &Binding,
         subject: &Subject,

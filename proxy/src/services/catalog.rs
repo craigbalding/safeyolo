@@ -11,9 +11,9 @@ use serde_json::{Value, json};
 
 use super::{Registry, ServiceDefinition};
 
-pub(crate) type CatalogMetadata = BTreeMap<PathBuf, (i128, u64)>;
+pub type CatalogMetadata = BTreeMap<PathBuf, (i128, u64)>;
 
-pub(crate) struct CatalogLoad {
+pub struct CatalogLoad {
     pub metadata: CatalogMetadata,
     pub result: Result<Registry, ServiceLoadError>,
 }
@@ -42,7 +42,7 @@ impl Default for CatalogReload {
 }
 
 impl CatalogReload {
-    pub(crate) fn record(&mut self, error: Option<&crate::Error>) {
+    pub fn record(&mut self, error: Option<&crate::Error>) {
         let now = crate::policy::current_time_ms();
         self.attempted_at = Some(now);
         self.problems.clear();
@@ -80,13 +80,13 @@ impl CatalogReload {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ProblemOrigin {
+pub enum ProblemOrigin {
     Directory,
     File,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ProblemKind {
+pub enum ProblemKind {
     MissingBuiltin,
     NotDirectory,
     Io(io::ErrorKind),
@@ -100,7 +100,7 @@ pub(crate) enum ProblemKind {
 }
 
 /// Diagnostics are an explicit audited projection, not an ordinary Debug value.
-pub(crate) struct ServiceLoadProblem {
+pub struct ServiceLoadProblem {
     pub path: PathBuf,
     pub origin: ProblemOrigin,
     pub kind: ProblemKind,
@@ -127,7 +127,7 @@ impl ProblemKind {
     }
 }
 
-pub(crate) struct ServiceLoadError {
+pub struct ServiceLoadError {
     pub problems: Vec<ServiceLoadProblem>,
 }
 impl fmt::Debug for ServiceLoadError {
@@ -154,7 +154,7 @@ impl std::error::Error for ServiceLoadError {}
 impl Registry {
     /// Submit each file problem immediately, then retain every problem in source
     /// order. The observer contains its own audit errors; it cannot veto loading.
-    pub(crate) fn load_directories(
+    pub fn load_directories(
         builtin: &Path,
         user: &Path,
         on_file_problem: &mut impl FnMut(&ServiceLoadProblem),
@@ -194,7 +194,7 @@ impl Registry {
                             ProblemKind::Duplicate,
                             format!(
                                 "duplicate service name {} in {} and {}",
-                                crate::agent_api::repr(&service.name),
+                                crate::python_text::repr(&service.name),
                                 basename(previous),
                                 basename(&path)
                             ),

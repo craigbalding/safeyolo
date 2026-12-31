@@ -17,7 +17,7 @@ pub(super) fn snapshot(
     policy_snapshot::retained(writer, &record)
 }
 
-pub(crate) fn private(
+pub fn private(
     state: &crate::RuntimeState,
     writer: &Writer,
     run: &AgentRun,

@@ -1,22 +1,19 @@
 //! Owner-disclosed authority facts. Reports inform an operator decision; no
 //! report field participates in runtime authorization of a standing grant.
 
-mod collection;
-mod graph;
-pub(crate) use graph::compare_policy_authority;
+pub mod graph;
+pub use graph::compare_policy_authority;
 
-use crate::{Error, RuntimeState, policy::Policy};
+use crate::{Error, policy::Policy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub(crate) use collection::{collect, metadata, remote_metadata};
-
-pub(crate) const MAX_OWNERS: usize = 16;
-pub(crate) const MAX_FACTS: usize = 2048;
-pub(crate) const PAGE_FACTS: usize = 32;
-pub(crate) const MAX_REPORT_BYTES: usize = 512 * 1024;
-pub(crate) const MAX_FACT_BYTES: usize = 32 * 1024;
-pub(crate) const METADATA_PATH: &str = "/support/authority/metadata";
+pub const MAX_OWNERS: usize = 16;
+pub const MAX_FACTS: usize = 2048;
+pub const PAGE_FACTS: usize = 32;
+pub const MAX_REPORT_BYTES: usize = 512 * 1024;
+pub const MAX_FACT_BYTES: usize = 32 * 1024;
+pub const METADATA_PATH: &str = "/support/authority/metadata";
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,7 +33,7 @@ impl Principal {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Binding {
+pub struct Binding {
     pub principal: Principal,
     pub name: String,
     pub execution: String,
@@ -44,7 +41,7 @@ pub(crate) struct Binding {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum Capability {
+pub enum Capability {
     GuestAdmin {
         target: Principal,
     },
@@ -92,7 +89,7 @@ pub(crate) enum Capability {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Fact {
+pub struct Fact {
     pub fact_id: String,
     pub owner_instance_id: String,
     pub source_type: String,
@@ -109,7 +106,7 @@ pub(crate) struct Fact {
 }
 
 impl Fact {
-    pub(crate) fn identify(&mut self) {
+    pub fn identify(&mut self) {
         self.fact_id = crate::approvals::pending::digest(&json!([
             self.owner_instance_id,
             self.source_type,
@@ -124,7 +121,7 @@ impl Fact {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Snapshot {
+pub struct Snapshot {
     pub owner_instance_id: String,
     pub revision: String,
     pub policy_revision: String,
@@ -138,7 +135,7 @@ pub(crate) struct Snapshot {
 }
 
 impl Snapshot {
-    pub(crate) fn identify(&mut self) {
+    pub fn identify(&mut self) {
         // Observation times and execution/route availability do not change
         // standing authority. The report still records those observations.
         let mut facts = self.facts.clone();
@@ -178,7 +175,7 @@ pub struct Owner {
 }
 
 #[derive(Clone, Serialize)]
-pub(crate) struct Coverage {
+pub struct Coverage {
     pub owner: Owner,
     pub status: String,
     pub revision: Option<String>,
@@ -188,7 +185,7 @@ pub(crate) struct Coverage {
 }
 
 #[derive(Clone, Serialize)]
-pub(crate) struct Effect {
+pub struct Effect {
     pub controller: Principal,
     pub fact_id: String,
     pub path: Vec<String>,
@@ -196,7 +193,7 @@ pub(crate) struct Effect {
 }
 
 #[derive(Clone, Serialize)]
-pub(crate) struct CommonControl {
+pub struct CommonControl {
     pub controller: Principal,
     pub reviewer: Principal,
     pub beneficiary: Principal,
@@ -206,43 +203,43 @@ pub(crate) struct CommonControl {
 }
 
 #[derive(Clone, Default, Serialize)]
-pub(crate) struct Reach {
+pub struct Reach {
     pub effects: Vec<Effect>,
     pub common_control: Vec<CommonControl>,
 }
 
 #[derive(Clone, Serialize)]
 pub struct Report {
-    pub(crate) report_id: String,
-    pub(crate) evidence_revision: String,
-    pub(crate) proposal_revision: String,
-    pub(crate) inventory: Vec<Owner>,
-    pub(crate) collection_started_at: i64,
-    pub(crate) collection_finished_at: i64,
-    pub(crate) coverage: Vec<Coverage>,
-    pub(crate) snapshots: Vec<Snapshot>,
-    pub(crate) proposed_facts: Vec<Fact>,
-    pub(crate) before: Reach,
-    pub(crate) after: Reach,
-    pub(crate) added: Option<Vec<Effect>>,
-    pub(crate) removed: Option<Vec<Effect>>,
-    pub(crate) remaining: Vec<Effect>,
-    pub(crate) unresolved_frontier: Vec<String>,
-    pub(crate) summary: String,
-    pub(crate) limits: String,
+    pub report_id: String,
+    pub evidence_revision: String,
+    pub proposal_revision: String,
+    pub inventory: Vec<Owner>,
+    pub collection_started_at: i64,
+    pub collection_finished_at: i64,
+    pub coverage: Vec<Coverage>,
+    pub snapshots: Vec<Snapshot>,
+    pub proposed_facts: Vec<Fact>,
+    pub before: Reach,
+    pub after: Reach,
+    pub added: Option<Vec<Effect>>,
+    pub removed: Option<Vec<Effect>>,
+    pub remaining: Vec<Effect>,
+    pub unresolved_frontier: Vec<String>,
+    pub summary: String,
+    pub limits: String,
 }
 
-pub(crate) fn now() -> i64 {
+pub fn now() -> i64 {
     time::OffsetDateTime::now_utc()
         .unix_timestamp_nanos()
         .div_euclid(1_000_000) as i64
 }
 
-pub(crate) fn local_snapshot(policy: &Policy) -> Result<Snapshot, Error> {
+pub fn local_snapshot(policy: &Policy) -> Result<Snapshot, Error> {
     Ok(policy.authority_snapshot(None)?)
 }
 
-pub(crate) fn snapshot(
+pub fn snapshot(
     runtime: &crate::Runtime,
     policy: &Policy,
     disclosure: Option<&crate::policy::authority::Disclosure>,
@@ -312,57 +309,6 @@ pub(crate) fn snapshot(
     Ok(snapshot)
 }
 
-/// Build the same report for support and approval previews. A missing selection
-/// explicitly means local coverage, never a fleet-wide independence claim.
-pub async fn report(
-    state: &RuntimeState,
-    selection: &Selection,
-    name: Option<&str>,
-    grant: Option<&crate::policy::support::Grant>,
-    subject: Option<Principal>,
-) -> Result<Report, Error> {
-    let started = now();
-    let (inventory, coverage, snapshots) = collect(state, &selection.owners).await?;
-    let policy = super::current_policy(state)?;
-    let instance = super::instance_id()?;
-    let proposal_truncated = grant.is_some_and(|grant| {
-        serde_json::to_vec(grant).is_ok_and(|bytes| bytes.len() > MAX_FACT_BYTES)
-    });
-    let mut proposed_facts = match (name, grant.filter(|_| !proposal_truncated)) {
-        (Some(name), Some(grant)) => crate::policy::authority::support_facts(
-            &policy,
-            &instance,
-            name,
-            grant,
-            super::support_principal(&policy, grant).is_some()
-                || grant.support_instance_id.is_some(),
-            true,
-            now(),
-        ),
-        _ => Vec::new(),
-    };
-    let proposal_truncated = proposal_truncated || proposed_facts.len() > MAX_FACTS;
-    proposed_facts.truncate(MAX_FACTS);
-    graph::calculate(
-        inventory,
-        coverage,
-        snapshots,
-        graph::Change {
-            owner_instance_id: instance.clone(),
-            replaced_source: name.map(|name| ("support_grant".into(), name.into())),
-            proposed_facts,
-            proposal_truncated,
-            subject,
-            revision: crate::approvals::pending::digest(&json!([
-                instance,
-                name,
-                grant.map(|grant| grant.revision())
-            ])),
-        },
-        started,
-    )
-}
-
 pub fn attach(view: &mut Value, selection: &Selection, report: Report) {
     view["impact_summary"] = json!(&report.summary);
     view["authority"] = json!(Selection {
@@ -421,59 +367,8 @@ fn observation_independent(mut report: Value) -> Value {
     report
 }
 
-pub async fn delegation_report(
-    state: &RuntimeState,
-    selection: &Selection,
-    name: &str,
-    delegation: &crate::policy::delegation::Delegation,
-) -> Result<Report, Error> {
-    let started = now();
-    let (inventory, coverage, snapshots) = collect(state, &selection.owners).await?;
-    let policy = super::current_policy(state)?;
-    let instance = super::instance_id()?;
-    let beneficiaries = delegation
-        .beneficiaries
-        .iter()
-        .map(|agent| Principal::new(&instance, &agent.agent_id))
-        .collect();
-    let proposal_truncated = serde_json::to_vec(delegation)?.len() > MAX_FACT_BYTES;
-    let mut proposed = if proposal_truncated {
-        Vec::new()
-    } else {
-        crate::policy::authority::delegation_facts(
-            &policy,
-            &instance,
-            name,
-            delegation,
-            beneficiaries,
-            true,
-            now(),
-        )
-    };
-    let proposal_truncated = proposal_truncated || proposed.len() > MAX_FACTS;
-    proposed.truncate(MAX_FACTS);
-    graph::calculate(
-        inventory,
-        coverage,
-        snapshots,
-        graph::Change {
-            owner_instance_id: instance.clone(),
-            replaced_source: Some(("approval_delegation".into(), name.into())),
-            proposed_facts: proposed,
-            proposal_truncated,
-            subject: None,
-            revision: crate::approvals::pending::digest(&json!([
-                instance,
-                name,
-                delegation.revision()
-            ])),
-        },
-        started,
-    )
-}
-
 /// Compare active authority with the report, not with a saved edit candidate.
-pub(crate) fn local_current(policy: &Policy, report: &Report) -> bool {
+pub fn local_current(policy: &Policy, report: &Report) -> bool {
     let Ok(instance) = super::instance_id() else {
         return false;
     };

@@ -63,7 +63,7 @@ pub struct AdminShield {
     ingress_endpoints: Arc<RwLock<Vec<BoundTcpEndpoint>>>,
 }
 
-pub(crate) use crate::packet_capture::BoundTcpEndpoint;
+pub use safeyolo_observations::packet_capture::BoundTcpEndpoint;
 
 // A wildcard ingress also listens on host interfaces. Resolve their current
 // addresses at the egress check, so an interface added after bind cannot open

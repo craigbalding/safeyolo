@@ -1,6 +1,6 @@
 //! Operator trust and room grants for explicitly federated SafeYolo agents.
 use super::*;
-use crate::agent_api::coord::{public_name_part, valid_agent_id};
+use crate::coord_support::{public_name_part, valid_agent_id};
 use rustls::pki_types::pem::PemObject;
 use serde::{Deserialize, Serialize};
 pub(crate) mod configuration;
@@ -154,8 +154,12 @@ pub fn register(
     Ok(())
 }
 
-#[cfg(test)]
-fn authenticate(conn: &Connection, credential: &[u8], agent: &str) -> Result<RemoteAgent, Error> {
+#[cfg(any(test, feature = "runtime-tests"))]
+pub fn authenticate(
+    conn: &Connection,
+    credential: &[u8],
+    agent: &str,
+) -> Result<RemoteAgent, Error> {
     if !valid_agent_id(agent) {
         return Err("invalid remote agent identity".into());
     }
@@ -377,6 +381,3 @@ pub async fn run(root: &Path, arguments: &[String]) -> Result<Value, Error> {
     tx.commit()?;
     Ok(result)
 }
-
-#[cfg(test)]
-mod tests;

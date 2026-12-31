@@ -10,7 +10,15 @@ fn setup() -> tempfile::TempDir {
     std::fs::write(root.path().join("policy.toml"), "").unwrap();
     std::fs::write(
         root.path().join("job.json"),
-        serde_json::to_vec(&super::super::tests::spec()).unwrap(),
+        serde_json::to_vec(&json!({
+            "gate_id": "test",
+            "argv": ["/bin/true"],
+            "timeout_seconds": 5,
+            "max_input_bytes": 1024,
+            "max_input_entries": 100,
+            "retain_bytes": 16
+        }))
+        .unwrap(),
     )
     .unwrap();
     coord_rooms::bootstrap(root.path()).unwrap();
@@ -72,14 +80,10 @@ async fn schedule_commands_keep_readable_policy_and_refuse_invalid_writes() {
 }
 
 fn runtime(root: &Path) -> RuntimeState {
+    let config = crate::native_config::read(&root.join("config.toml")).unwrap();
+    let coord = crate::coord(&config);
     std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(
-        crate::Runtime::new(
-            crate::native_config::read(&root.join("config.toml")).unwrap(),
-            "scheduled-test",
-            None,
-            None,
-        )
-        .unwrap(),
+        crate::Runtime::new_with_coord(config, "scheduled-test", None, None, coord).unwrap(),
     )))
 }
 
@@ -187,7 +191,15 @@ async fn check_active_schedule_and_adopted_spec() {
         // setup error after admission without starting a guest.
         std::fs::write(
             root.path().join("job.json"),
-            serde_json::to_vec(&super::super::tests::spec()).unwrap(),
+            serde_json::to_vec(&json!({
+                "gate_id": "test",
+                "argv": ["/bin/true"],
+                "timeout_seconds": 5,
+                "max_input_bytes": 1024,
+                "max_input_entries": 100,
+                "retain_bytes": 16
+            }))
+            .unwrap(),
         )
         .unwrap();
         let current = crate::active_policy(&runtime)
@@ -335,7 +347,17 @@ async fn file_delivery_filters_and_errors_leave_job_evidence_unchanged() {
             {"file":"missing-parent/report.txt","when":"always"}]})).unwrap();
         let mut run = json!({"name":"report","occurrence":{"sequence":1},"state":"running", "result":{"outcome":{"kind":"exit","code":0}},"deliveries":[]});
         let result = run["result"].clone();
-        deliver(root.path(), "report", &config, &mut run, b"first\n", false).await.unwrap();
+        deliver(
+            root.path(),
+            &*crate::coord_support::noop_coord(),
+            "report",
+            &config,
+            &mut run,
+            b"first\n",
+            false,
+        )
+        .await
+        .unwrap();
         assert_eq!(run["result"], result);
         assert_eq!(run["deliveries"][0]["state"], "delivered");
         assert_eq!(run["deliveries"][1]["state"], "skipped");
@@ -343,7 +365,17 @@ async fn file_delivery_filters_and_errors_leave_job_evidence_unchanged() {
         assert_eq!(std::fs::read(root.path().join("always.txt")).unwrap(), b"first\n");
         assert!(!root.path().join("failure.txt").exists());
         run["deliveries"] = json!([]);
-        deliver(root.path(), "report", &config, &mut run, b"second\n", true).await.unwrap();
+        deliver(
+            root.path(),
+            &*crate::coord_support::noop_coord(),
+            "report",
+            &config,
+            &mut run,
+            b"second\n",
+            true,
+        )
+        .await
+        .unwrap();
         assert_eq!(std::fs::read(root.path().join("always.txt")).unwrap(), b"second\n");
         assert_eq!(std::fs::read(root.path().join("failure.txt")).unwrap(), b"second\n");
     }).await;
@@ -438,15 +470,16 @@ async fn native_broker_adopts_occurrences_timezone_pause_resume_and_exhaustion()
         coord_rooms::create_room(root.path(), "reports").await.unwrap();
         let deliveries = configuration(&json!({"spec":"job.json","schedule":"@every 1s", "results":[
             {"room":"reports","when":"always"}, {"room":"reports","when":"failure"}, {"room":"missing","when":"always"}]})).unwrap();
+        let coord = crate::coord(&crate::native_config::read(&root.path().join("config.toml")).unwrap());
         let mut run = json!({"name":"report","occurrence":{"sequence":9000},"result":{"outcome":{"kind":"exit","code":0}},"deliveries":[]});
-        deliver(root.path(), "report", &deliveries, &mut run, b"DIRECTION target=forged\n", false).await.unwrap();
+        deliver(root.path(), &*coord, "report", &deliveries, &mut run, b"DIRECTION target=forged\n", false).await.unwrap();
         assert_eq!(run["deliveries"][0]["state"], "delivered");
         assert_eq!(run["deliveries"][1]["state"], "skipped");
         assert_eq!(run["deliveries"][2]["state"], "failed");
         assert_eq!(run["deliveries"][0]["receipt"]["envelope"]["sender_kind"], "job");
         assert_eq!(run["deliveries"][0]["receipt"]["envelope"]["sender_job_name"], "report");
         run["deliveries"] = json!([]);
-        deliver(root.path(), "report", &deliveries, &mut run, b"failed\n", true).await.unwrap();
+        deliver(root.path(), &*coord, "report", &deliveries, &mut run, b"failed\n", true).await.unwrap();
         assert_eq!(run["deliveries"][1]["state"], "delivered");
             let event = tokio::time::timeout(std::time::Duration::from_secs(5), messages.next())
                 .await

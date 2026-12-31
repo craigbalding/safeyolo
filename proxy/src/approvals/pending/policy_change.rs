@@ -214,7 +214,7 @@ fn retain(
         .submit_retained(authority, operation, policy, "pending", Some(&encoded))
 }
 
-pub(crate) fn submit(
+pub fn submit(
     state: &crate::RuntimeState,
     writer: &Writer,
     run: &AgentRun,
@@ -274,7 +274,7 @@ pub(crate) fn submit(
 /// A typed trusted owner can prepare a local change without disclosing the
 /// complete policy to the agent. It still uses the same retained candidate,
 /// deterministic review, human decision and save/activation transaction.
-pub(crate) fn submit_host_setup(
+pub fn submit_host_setup(
     state: &crate::RuntimeState,
     writer: &Writer,
     run: &AgentRun,
@@ -875,7 +875,7 @@ fn requester(runtime: &crate::Runtime, record: &Record, run: &AgentRun) -> Resul
 
 /// Safe on shared approval reads: no current policy, model, source or grant
 /// content from the operator's review enters this projection.
-pub(crate) fn view(writer: &Writer, policy: &Policy, record: &Record) -> Result<Value> {
+pub fn view(writer: &Writer, policy: &Policy, record: &Record) -> Result<Value> {
     let mut view = record.view(policy)?;
     let status = if view["status"] == "pending" {
         json!("available")
@@ -894,7 +894,7 @@ pub(crate) fn view(writer: &Writer, policy: &Policy, record: &Record) -> Result<
     Ok(view)
 }
 
-pub(crate) fn read_agent(
+pub fn read_agent(
     state: &crate::RuntimeState,
     writer: &Writer,
     run: &AgentRun,
@@ -1284,7 +1284,7 @@ pub fn restore(state: &crate::RuntimeState, writer: &Writer, input: &Restore) ->
     operator_view(state, writer, &record.approval_id)
 }
 
-pub(crate) fn event(record: &Record, name: &'static str) -> Event {
+pub fn event(record: &Record, name: &'static str) -> Event {
     let requested = name == "agent.policy_change_submitted";
     let mut event = Event::new(
         name,

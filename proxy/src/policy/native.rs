@@ -728,7 +728,7 @@ impl Policy {
         }
     }
 
-    pub(crate) fn set_identity_root(&mut self, root: std::path::PathBuf) {
+    pub fn set_identity_root(&mut self, root: std::path::PathBuf) {
         if let Some(native) = self.native.as_mut() {
             native.identity_root = root;
         }
@@ -743,7 +743,7 @@ impl Policy {
             reason = "Consumers migrate in the separate #2096 children."
         )
     )]
-    pub(crate) fn agent_metadata(
+    pub fn agent_metadata(
         &self,
         name: &str,
     ) -> std::result::Result<Option<crate::host_agents::Agent>, crate::Error> {
@@ -780,7 +780,7 @@ impl Policy {
 
     /// Host definitions from this activated generation. Policy-only entries
     /// have no host metadata. An ambiguous host identity remains an error.
-    pub(crate) fn configured_agents(
+    pub fn configured_agents(
         &self,
     ) -> std::result::Result<Vec<crate::host_agents::Agent>, crate::Error> {
         let native = self.native.as_ref().ok_or("native policy is unavailable")?;
@@ -792,7 +792,8 @@ impl Policy {
             .collect()
     }
 
-    pub(crate) fn scheduled_jobs(
+    #[doc(hidden)]
+    pub fn scheduled_jobs(
         &self,
     ) -> std::result::Result<
         std::collections::BTreeMap<String, crate::jobs::scheduled::Configuration>,
@@ -807,7 +808,7 @@ impl Policy {
             .collect()
     }
 
-    pub(crate) fn identity_root(&self) -> Option<&Path> {
+    pub fn identity_root(&self) -> Option<&Path> {
         self.native
             .as_ref()
             .map(|native| native.identity_root.as_path())
@@ -959,7 +960,7 @@ impl Policy {
         )
     }
 
-    pub(crate) fn host_bindings(
+    pub fn host_bindings(
         &self,
     ) -> Result<std::collections::BTreeMap<String, crate::host_execution::gateway::Binding>> {
         match &self.native {

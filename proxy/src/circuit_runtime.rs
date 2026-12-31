@@ -319,7 +319,7 @@ pub fn count_text(value: &circuits::CircuitValue) -> Result<String, Error> {
     while let Some(part) = pending.pop() {
         match part {
             Part::Text(text) => output.push_str(text),
-            Part::Quoted(text) => output.push_str(&crate::agent_api::repr(text)),
+            Part::Quoted(text) => output.push_str(&crate::python_text::repr(text)),
             Part::Circuit(C::Bool(value), _) | Part::Json(J::Bool(value), _) => {
                 output.push_str(if *value { "True" } else { "False" });
             }
@@ -385,7 +385,7 @@ pub fn count_text(value: &circuits::CircuitValue) -> Result<String, Error> {
             Part::Json(J::Null, _) => output.push_str("None"),
             Part::Json(J::String(value), nested) => {
                 if nested {
-                    output.push_str(&crate::agent_api::repr(value));
+                    output.push_str(&crate::python_text::repr(value));
                 } else {
                     output.push_str(value);
                 }

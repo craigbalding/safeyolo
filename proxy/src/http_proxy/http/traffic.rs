@@ -144,6 +144,7 @@ impl Traffic {
         });
     }
 
+    #[cfg_attr(not(feature = "agent-api"), allow(dead_code))]
     pub(super) fn memory_request_size(
         &self,
         decoded_size: impl FnOnce() -> Result<u64, ContentError>,

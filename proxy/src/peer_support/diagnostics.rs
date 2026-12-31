@@ -298,7 +298,7 @@ impl ReceiptVersion {
 }
 
 #[derive(Default)]
-pub(crate) struct Retention {
+pub struct Retention {
     deadlines: Mutex<HashMap<PathBuf, (ReceiptVersion, i64)>>,
 }
 
@@ -596,7 +596,10 @@ async fn collect(
             });
         }
     }
-    let client = state.read().ok().map(|s| s.coord.with_runtime(Some(state)));
+    let client = state
+        .read()
+        .ok()
+        .map(|s| crate::coord_client(&s).with_runtime(Some(state)));
     if !scope.rooms.is_empty() || scope.system_categories.iter().any(|s| s == "coord_health") {
         if let Some(client) = client {
             sources.extend(client.diagnostic_evidence(grant).await);
@@ -659,11 +662,8 @@ pub(crate) async fn query(
     };
     let directory = super::audit_delivery::directory("support-diagnostics")?;
     let path = diagnostic_receipt_path(&directory, run, &key);
-    let retention = state
-        .read()
-        .map_err(|_| "runtime unavailable")?
-        .diagnostic_retention
-        .clone();
+    let retention =
+        crate::diagnostic_retention(&*state.read().map_err(|_| "runtime unavailable")?).clone();
     tokio::task::spawn_blocking(move || retention.sweep(&directory, now())).await??;
     let lock =
         crate::host_platform::try_lock_host_state(&path.with_extension("lock")).map_err(|_| {

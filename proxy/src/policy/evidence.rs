@@ -8,7 +8,7 @@ use super::{Policy, Result, invalid};
 
 #[derive(schemars::JsonSchema, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Read {
+pub enum Read {
     Diagnostic,
     Approval,
 }
@@ -232,7 +232,7 @@ impl Policy {
         Some(revision)
     }
 
-    pub(crate) fn agent_identities(&self) -> Vec<(&str, &str)> {
+    pub fn agent_identities(&self) -> Vec<(&str, &str)> {
         let Some(agents) = self
             .native
             .as_ref()
@@ -261,7 +261,7 @@ impl Policy {
 
     /// Declared metadata also reserves names with ambiguous IDs. Callers must
     /// use evidence_agent_id to resolve a unique configured identity.
-    pub(crate) fn declared_agent_id(&self, name: &str) -> Option<&str> {
+    pub fn declared_agent_id(&self, name: &str) -> Option<&str> {
         let agents = self.native.as_ref()?.authored.get("agents")?.as_object()?;
         agents
             .get(name)?
@@ -277,7 +277,7 @@ impl Policy {
 
     /// Resolve only the requested member ID from this generation. Duplicate
     /// IDs have no configured name, as in evidence_agent_id.
-    pub(crate) fn agent_name(&self, id: &str) -> Option<&str> {
+    pub fn agent_name(&self, id: &str) -> Option<&str> {
         if id.is_empty() {
             return None;
         }
@@ -289,7 +289,7 @@ impl Policy {
 
     /// Public service labels for Coord inventory from this generation. Raw
     /// service tokens and other agent configuration stay inside Policy.
-    pub(crate) fn room_capabilities(&self, name: &str) -> Vec<String> {
+    pub fn room_capabilities(&self, name: &str) -> Vec<String> {
         self.native
             .as_ref()
             .and_then(|native| native.authored["agents"][name]["services"].as_object())
@@ -307,12 +307,7 @@ impl Policy {
             .collect()
     }
 
-    pub(crate) fn evidence_reader(
-        &self,
-        caller: &str,
-        request_id: &str,
-        read: Read,
-    ) -> Option<String> {
+    pub fn evidence_reader(&self, caller: &str, request_id: &str, read: Read) -> Option<String> {
         let caller_id = self.evidence_agent_id(caller)?;
         let configured = self
             .native

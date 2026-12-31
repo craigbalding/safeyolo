@@ -1,7 +1,7 @@
 //! Bounded related-work projections; full records and history stay in native work.
 use super::*;
 
-pub(crate) fn list(
+pub fn list(
     conn: &mut Connection,
     room: &str,
     actor: Actor<'_>,
@@ -12,7 +12,7 @@ pub(crate) fn list(
     list_with_policy(conn, room, actor, work_id, after, limit, None)
 }
 
-pub(crate) fn list_with_policy(
+pub fn list_with_policy(
     conn: &mut Connection,
     room: &str,
     actor: Actor<'_>,

@@ -246,6 +246,7 @@ jobs:
       host_platform_tests: ${{ steps.changes.outputs.host_platform_tests }}
       admin_api_tests: ${{ steps.changes.outputs.admin_api_tests }}
       http_proxy_tests: ${{ steps.changes.outputs.http_proxy_tests }}
+      coord_runtime_tests: ${{ steps.changes.outputs.coord_runtime_tests }}
       cli_tests: ${{ steps.changes.outputs.cli_tests }}
       host_tests: ${{ steps.changes.outputs.host_tests }}
       host_journey_tests: ${{ steps.changes.outputs.host_journey_tests }}
@@ -531,7 +532,7 @@ jobs:
         run: |
           set -o pipefail
           test "$(git rev-parse HEAD)" = "$SAFEYOLO_BUILD_REVISION"
-          ../scripts/cargo_with_space.sh test --locked -p safeyolo-proxy-runtime --lib host_execution::gateway::tests -- --test-threads=2 \
+          ../scripts/cargo_with_space.sh test --locked -p safeyolo-http-proxy --lib host_execution::gateway::tests -- --test-threads=2 \
             | tee "$RUNNER_TEMP/gateway-tests.txt"
           grep -Eq '^test result: ok[.] [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/gateway-tests.txt"
 
@@ -1260,9 +1261,12 @@ jobs:
       - name: Test affected flow and trace API callers
         if: needs.native-changes.outputs.storage_callers == 'true' && needs.native-changes.outputs.component_tests == 'true'
         run: |
+          scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 \
+            --manifest-path proxy/Cargo.toml -p safeyolo-coord-runtime --lib -- \
+            agent_api::flows_tests agent_api::flow_details_tests agent_api::trace_tests
           scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 \
             --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib -- \
-            agent_api::flows_tests agent_api::flow_details_tests agent_api::trace_tests network_guard::trace_tests
+            network_guard::trace_tests
       - name: Stage the matching storage proxy
         if: steps.storage_runtime.outputs.reused == 'true'
         run: install -D -m 0755 "$RUNNER_TEMP/storage-input/safeyolo-proxy" proxy/target/release/safeyolo-proxy
@@ -2310,9 +2314,13 @@ jobs:
               test -x "$SAFEYOLO_COORD_NATS_BINARY"
             fi
             scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \
-              -p safeyolo-proxy-runtime --lib -- agent_api:: tls::tests \
+              -p safeyolo-proxy-runtime --lib -- tls::tests \
               native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests network_guard::trace_tests \
-              active_policy_tests:: policy_runtime::tests:: policy::watch:: service_catalog_tests::policy_watch:: policy_adoption_tests:: \
+              active_policy_tests:: policy_runtime::tests:: policy::watch:: policy_adoption_tests:: \
+              host_lifecycle::scheduled:: signals::responses::tests::startup_ \
+              --nocapture | tee "$RUNNER_TEMP/runtime-unit-tests.txt"
+            scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \
+              -p safeyolo-coord-runtime --lib -- agent_api:: jobs::scheduled::tests \
               coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation \
               coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit \
               coord_rooms::work::tests::automatic_tests::prerequisite_completed_effect_does_not_restore_revoked_requester_membership \
@@ -2321,8 +2329,10 @@ jobs:
               coord_rooms::work::tests::automatic_tests::automatic_adopted_job_change_while_pending_prevents_work_commit \
               coord_rooms::work::tests::automatic_tests::automatic_cli_reads_new_verifiers_and_identifies_recorded_offline_status \
               coord_rooms::work::tests::automatic_tests::automatic_current_authority_read_invalidates_a_previously_accepted_finding \
-              jobs::scheduled::tests host_lifecycle::scheduled:: signals::responses::tests::startup_ \
-              --nocapture | tee "$RUNNER_TEMP/runtime-unit-tests.txt"
+              --nocapture | tee -a "$RUNNER_TEMP/runtime-unit-tests.txt"
+            scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \
+              -p safeyolo-http-proxy --lib -- service_catalog_tests::policy_watch:: \
+              --nocapture | tee -a "$RUNNER_TEMP/runtime-unit-tests.txt"
             grep -Eq '^test result: ok[.] [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/runtime-unit-tests.txt"
             # Private-only changes do not select the existing NATS producer.
             if [ "$RUST_SOURCE" = true ] || [ "$RUNTIME_INTEGRATION_TESTS" = true ]; then
@@ -2526,6 +2536,12 @@ jobs:
         run: |
           scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --no-deps --all-targets -- -D warnings
           scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy
+
+      - name: Test the affected Coord runtime component
+        if: needs.native-changes.outputs.coord_runtime_tests == 'true'
+        run: |
+          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord-runtime --no-deps --all-targets -- -D warnings
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord-runtime
 
       - name: Test the affected observations component
         if: needs.native-changes.outputs.observations_tests == 'true'
@@ -3848,7 +3864,7 @@ jobs:
         working-directory: proxy
         env:
           SAFEYOLO_PYTHON: ${{ github.workspace }}/.venv/bin/python
-        run: ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-http-proxy.opt-level=0 --config profile.release.package.safeyolo-admin-api.opt-level=0 --config profile.release.package.safeyolo-host.opt-level=0 --config profile.release.package.safeyolo-cli-commands.opt-level=0' || '' }} test --release --locked --lib --no-run --timings --verbose
+        run: ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --config profile.release.package.safeyolo-http-proxy.opt-level=0 --config profile.release.package.safeyolo-admin-api.opt-level=0 --config profile.release.package.safeyolo-host.opt-level=0 --config profile.release.package.safeyolo-cli-commands.opt-level=0' || '' }} test --release --locked --lib --no-run --timings --verbose
 
       - name: Compile Rust binary contract targets
         # Reuse the library output. The version target prepares CARGO_BIN_EXE.
@@ -3856,7 +3872,7 @@ jobs:
         working-directory: proxy
         env:
           SAFEYOLO_PYTHON: ${{ github.workspace }}/.venv/bin/python
-        run: ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-http-proxy.opt-level=0 --config profile.release.package.safeyolo-admin-api.opt-level=0 --config profile.release.package.safeyolo-host.opt-level=0 --config profile.release.package.safeyolo-cli-commands.opt-level=0' || '' }} test --release --locked --bins --test version --no-run --timings --verbose
+        run: ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --config profile.release.package.safeyolo-http-proxy.opt-level=0 --config profile.release.package.safeyolo-admin-api.opt-level=0 --config profile.release.package.safeyolo-host.opt-level=0 --config profile.release.package.safeyolo-cli-commands.opt-level=0' || '' }} test --release --locked --bins --test version --no-run --timings --verbose
 
       - name: Compile Rust agent API and native contract targets
         # Prepare native process contracts separately. The runtime crate owns Agent API tests.
@@ -3864,7 +3880,7 @@ jobs:
         working-directory: proxy
         env:
           SAFEYOLO_PYTHON: ${{ github.workspace }}/.venv/bin/python
-        run: ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-http-proxy.opt-level=0 --config profile.release.package.safeyolo-admin-api.opt-level=0 --config profile.release.package.safeyolo-host.opt-level=0 --config profile.release.package.safeyolo-cli-commands.opt-level=0' || '' }} test --release --locked -p safeyolo-proxy --test 'native*' --no-run --timings --verbose
+        run: ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --config profile.release.package.safeyolo-http-proxy.opt-level=0 --config profile.release.package.safeyolo-admin-api.opt-level=0 --config profile.release.package.safeyolo-host.opt-level=0 --config profile.release.package.safeyolo-cli-commands.opt-level=0' || '' }} test --release --locked -p safeyolo-proxy --test 'native*' --no-run --timings --verbose
 
       - name: Compile Rust contract executables
         # Keep the complete default target selection, including examples.
@@ -3874,7 +3890,7 @@ jobs:
         env:
           SAFEYOLO_PYTHON: ${{ github.workspace }}/.venv/bin/python
         run: |
-          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-http-proxy.opt-level=0 --config profile.release.package.safeyolo-admin-api.opt-level=0 --config profile.release.package.safeyolo-host.opt-level=0 --config profile.release.package.safeyolo-cli-commands.opt-level=0' || '' }} test --release --locked --no-run --timings --verbose
+          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --config profile.release.package.safeyolo-http-proxy.opt-level=0 --config profile.release.package.safeyolo-admin-api.opt-level=0 --config profile.release.package.safeyolo-host.opt-level=0 --config profile.release.package.safeyolo-cli-commands.opt-level=0' || '' }} test --release --locked --no-run --timings --verbose
           printf 'SAFEYOLO_CONTRACT_TESTS_COMPILED=true\n' >> "$GITHUB_ENV"
 
       - name: Retain Rust compilation timings
@@ -3944,12 +3960,12 @@ jobs:
         run: |
           export SAFEYOLO_PROXY_COORD_DATA_DIR="$RUNNER_TEMP/safeyolo-coord-fixture/data/coord"
           export SAFEYOLO_PROXY_NATS_TEST_INSTANCE=proxy-rust-fixture
-          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-http-proxy.opt-level=0 --config profile.release.package.safeyolo-admin-api.opt-level=0 --config profile.release.package.safeyolo-host.opt-level=0 --config profile.release.package.safeyolo-cli-commands.opt-level=0' || '' }} test --release --locked
-          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-http-proxy.opt-level=0 --config profile.release.package.safeyolo-admin-api.opt-level=0 --config profile.release.package.safeyolo-host.opt-level=0 --config profile.release.package.safeyolo-cli-commands.opt-level=0' || '' }} test --release --locked --lib operator_events::tests -- --include-ignored
-          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-http-proxy.opt-level=0 --config profile.release.package.safeyolo-admin-api.opt-level=0 --config profile.release.package.safeyolo-host.opt-level=0 --config profile.release.package.safeyolo-cli-commands.opt-level=0' || '' }} test --release --locked -p safeyolo-proxy-runtime --test operator_controls -- --include-ignored
-          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-http-proxy.opt-level=0 --config profile.release.package.safeyolo-admin-api.opt-level=0 --config profile.release.package.safeyolo-host.opt-level=0 --config profile.release.package.safeyolo-cli-commands.opt-level=0' || '' }} test --release --locked --test native_coord signals::native_ -- --include-ignored
-          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-http-proxy.opt-level=0 --config profile.release.package.safeyolo-admin-api.opt-level=0 --config profile.release.package.safeyolo-host.opt-level=0 --config profile.release.package.safeyolo-cli-commands.opt-level=0' || '' }} test --release --locked --test native_signals -- --ignored
-          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-http-proxy.opt-level=0 --config profile.release.package.safeyolo-admin-api.opt-level=0 --config profile.release.package.safeyolo-host.opt-level=0 --config profile.release.package.safeyolo-cli-commands.opt-level=0' || '' }} test --release --locked --test native_coord \
+          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --config profile.release.package.safeyolo-http-proxy.opt-level=0 --config profile.release.package.safeyolo-admin-api.opt-level=0 --config profile.release.package.safeyolo-host.opt-level=0 --config profile.release.package.safeyolo-cli-commands.opt-level=0' || '' }} test --release --locked
+          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --config profile.release.package.safeyolo-http-proxy.opt-level=0 --config profile.release.package.safeyolo-admin-api.opt-level=0 --config profile.release.package.safeyolo-host.opt-level=0 --config profile.release.package.safeyolo-cli-commands.opt-level=0' || '' }} test --release --locked --lib operator_events::tests -- --include-ignored
+          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --config profile.release.package.safeyolo-http-proxy.opt-level=0 --config profile.release.package.safeyolo-admin-api.opt-level=0 --config profile.release.package.safeyolo-host.opt-level=0 --config profile.release.package.safeyolo-cli-commands.opt-level=0' || '' }} test --release --locked -p safeyolo-proxy-runtime --test operator_controls -- --include-ignored
+          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --config profile.release.package.safeyolo-http-proxy.opt-level=0 --config profile.release.package.safeyolo-admin-api.opt-level=0 --config profile.release.package.safeyolo-host.opt-level=0 --config profile.release.package.safeyolo-cli-commands.opt-level=0' || '' }} test --release --locked --test native_coord signals::native_ -- --include-ignored
+          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --config profile.release.package.safeyolo-http-proxy.opt-level=0 --config profile.release.package.safeyolo-admin-api.opt-level=0 --config profile.release.package.safeyolo-host.opt-level=0 --config profile.release.package.safeyolo-cli-commands.opt-level=0' || '' }} test --release --locked --test native_signals -- --ignored
+          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --config profile.release.package.safeyolo-http-proxy.opt-level=0 --config profile.release.package.safeyolo-admin-api.opt-level=0 --config profile.release.package.safeyolo-host.opt-level=0 --config profile.release.package.safeyolo-cli-commands.opt-level=0' || '' }} test --release --locked --test native_coord \
             inventory::native_inventory_uses_current_grants_and_fixture_provider_evidence_across_restart -- --exact --ignored
           # Installed consumers use the qualified producer executables outside Cargo targets.
 

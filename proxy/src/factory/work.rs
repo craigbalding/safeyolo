@@ -11,7 +11,7 @@ pub struct Reference {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Check {
+pub struct Check {
     pub reviewer: String,
     pub criterion: String,
     #[serde(default)]
@@ -20,7 +20,7 @@ pub(crate) struct Check {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Policy {
+pub struct Policy {
     #[serde(default)]
     pub creators: Vec<String>,
     #[serde(default)]
@@ -59,20 +59,20 @@ impl Policy {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct SelectedCheck {
+pub struct SelectedCheck {
     pub reviewer: Principal,
     pub criterion: String,
     pub independent: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct Selection {
+pub struct Selection {
     pub reference: Reference,
     pub checks: Vec<SelectedCheck>,
     pub current_checks: Vec<String>,
 }
 
-pub(crate) struct Resolved {
+pub struct Resolved {
     pub room: String,
     pub creators: Vec<Principal>,
     pub authorities: Vec<Principal>,
@@ -81,7 +81,7 @@ pub(crate) struct Resolved {
     pub selection: Selection,
 }
 
-pub(crate) fn resolve(
+pub fn resolve(
     root: &Path,
     policy: &crate::policy::Policy,
     reference: &Reference,
@@ -140,7 +140,7 @@ pub(crate) fn resolve(
 }
 
 /// Capture the approved selection before an automatic admission starts.
-pub(crate) fn current_reference(root: &Path, name: &str) -> Result<Reference, Error> {
+pub fn current_reference(root: &Path, name: &str) -> Result<Reference, Error> {
     let (snapshot, _) = approved(root, name)?;
     Ok(Reference {
         name: name.into(),

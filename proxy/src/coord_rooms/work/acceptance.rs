@@ -17,14 +17,14 @@ pub enum ReviewKind {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct RequiredReview {
+pub struct RequiredReview {
     pub work_id: String,
     pub selected_version: i64,
     pub definition: Value,
 }
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct Requirements {
+pub struct Requirements {
     pub version: i64,
     pub author: Principal,
     pub authorities: Vec<Principal>,
@@ -37,7 +37,7 @@ pub(crate) struct Requirements {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct AcceptanceDecision {
+pub struct AcceptanceDecision {
     #[serde(default)]
     pub context: context::Binding,
     pub author: Principal,
@@ -491,7 +491,7 @@ pub(super) fn status(conn: &Connection, work: &Work) -> Result<Value, WorkError>
     status_with_policy(conn, work, None)
 }
 
-pub(crate) fn status_with_policy(
+pub fn status_with_policy(
     conn: &Connection,
     work: &Work,
     policy: Option<&crate::policy::Policy>,

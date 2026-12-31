@@ -1344,7 +1344,7 @@ impl<'a> CoordContext<'a> {
         Self {
             source: Some((runtime, identity)),
             attempt_id,
-            client: &runtime.coord,
+            client: crate::coord_client(runtime),
             cancellation,
             runtime: Some(state),
         }
@@ -3533,11 +3533,12 @@ pub async fn operator_state(
     state: &crate::RuntimeState,
     room: &str,
 ) -> Result<Value, OperatorCoordError> {
-    let client = state
-        .read()
-        .map_err(|_| OperatorCoordError::display_error("runtime is unavailable".into()))?
-        .coord
-        .clone();
+    let client = crate::coord_client(
+        &*state
+            .read()
+            .map_err(|_| OperatorCoordError::display_error("runtime is unavailable".into()))?,
+    )
+    .clone();
     match inventory::room_state(&client, room, "operator", "operator", Some(state)).await {
         Ok(value) => Ok(value),
         Err(error) => operator_result(error_response(error)),

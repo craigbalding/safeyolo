@@ -60,29 +60,21 @@ pub trait ProxyLifecycle: Send + Sync {
     }
 }
 
-/// Default production lifecycle wiring for `Proxy`.
+/// Core runtime lifecycle wiring for non-Coord subsystems (`signals`,
+/// `host_lifecycle::scheduled`, `jobs::scheduled`, `host_execution`, and
+/// `desktop_present`). `safeyolo-coord-runtime` wraps this implementation to
+/// add Coord work recovery, federation, and outbox delivery.
 #[derive(Default)]
 pub struct RuntimeLifecycle {
-    coord_delivery: Option<crate::agent_api::coord::outbox::Delivery>,
-    coord_federation: Option<crate::agent_api::coord::federation::Running>,
     signal_follow: crate::signals::Follow,
     lifecycle_follow: crate::host_lifecycle::scheduled::Follow,
     job_schedule_follow: crate::jobs::scheduled::Follow,
 }
 
 impl ProxyLifecycle for RuntimeLifecycle {
-    fn recover_work(&self, state: &RuntimeState) {
-        crate::coord_rooms::work::automatic::recover(state);
-    }
+    fn recover_work(&self, _state: &RuntimeState) {}
 
-    fn start_background(&mut self, state: &RuntimeState) -> Result<(), Error> {
-        self.coord_federation = crate::agent_api::coord::federation::Running::start(state.clone());
-        let runtime = state.read().map_err(|_| "runtime read lock poisoned")?;
-        self.coord_delivery = crate::agent_api::coord::outbox::Delivery::start(
-            runtime.coord.clone(),
-            runtime.audit.clone(),
-            state.clone(),
-        );
+    fn start_background(&mut self, _state: &RuntimeState) -> Result<(), Error> {
         Ok(())
     }
 
@@ -118,9 +110,7 @@ impl ProxyLifecycle for RuntimeLifecycle {
         self.signal_follow = crate::signals::Follow::default();
     }
 
-    fn stop_federation(&mut self) {
-        self.coord_federation.take();
-    }
+    fn stop_federation(&mut self) {}
 
     fn cleanup_job_templates(
         &mut self,
@@ -143,11 +133,7 @@ impl ProxyLifecycle for RuntimeLifecycle {
     }
 
     fn stop_coord_delivery(&mut self) -> LifecycleFuture<'_> {
-        Box::pin(async move {
-            if let Some(delivery) = self.coord_delivery.take() {
-                delivery.stop().await;
-            }
-        })
+        Box::pin(async {})
     }
 
     fn shutdown_presentations(&mut self) -> LifecycleFuture<'_> {
@@ -159,14 +145,9 @@ impl ProxyLifecycle for RuntimeLifecycle {
     fn abort_presentations(&mut self) {
         crate::desktop_present::abort();
     }
-
-    #[cfg(all(test, target_os = "linux"))]
-    fn has_coord_delivery(&self) -> bool {
-        self.coord_delivery.is_some()
-    }
 }
 
-/// Construct the default production [`ProxyLifecycle`] implementation.
+/// Construct the core non-Coord [`ProxyLifecycle`] implementation.
 pub fn default_lifecycle() -> Box<dyn ProxyLifecycle> {
     Box::new(RuntimeLifecycle::default())
 }
@@ -308,6 +289,7 @@ mod tests {
             config.clone(),
             crate::admin_api::route,
             crate::http::handler(),
+            crate::coord_support::noop_coord(),
             Box::new(RecordingLifecycle {
                 events: events.clone(),
                 fail_start_background: false,
@@ -384,6 +366,7 @@ mod tests {
             config.clone(),
             crate::admin_api::route,
             crate::http::handler(),
+            crate::coord_support::noop_coord(),
             Box::new(RecordingLifecycle {
                 events: start_events.clone(),
                 fail_start_background: true,
@@ -411,6 +394,7 @@ mod tests {
             config,
             crate::admin_api::route,
             crate::http::handler(),
+            crate::coord_support::noop_coord(),
             Box::new(RecordingLifecycle {
                 events: reconcile_events.clone(),
                 fail_start_background: false,

@@ -15,21 +15,21 @@ use crate::{
     policy::Policy,
 };
 
-pub(crate) mod diagnostic_lifetime;
-pub(crate) mod host_health;
-pub(crate) mod host_inspect;
-pub(crate) mod service_triage;
+pub mod diagnostic_lifetime;
+pub mod host_health;
+pub mod host_inspect;
+pub mod service_triage;
 
 pub const DESKTOP_PRESENT: &str = "desktop.present";
 pub const WEB_PRESENT: &str = "web.publish";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Request {
-    pub(crate) action_id: String,
+pub struct Request {
+    pub action_id: String,
     #[serde(default)]
-    pub(crate) parameters: Value,
-    pub(crate) reason: Option<String>,
+    pub parameters: Value,
+    pub reason: Option<String>,
 }
 
 pub fn config_path(state: &RuntimeState) -> Result<PathBuf> {
@@ -55,7 +55,7 @@ pub fn diagnostic_action(action: &Value) -> bool {
     )
 }
 
-pub(crate) fn configuration_current(state: &RuntimeState, action: &Value) -> bool {
+pub fn configuration_current(state: &RuntimeState, action: &Value) -> bool {
     config_path(state).ok().is_some_and(|path| {
         if diagnostic_action(&action["action_id"]) {
             let available = if action["action_id"] == host_health::ACTION {
@@ -88,7 +88,7 @@ fn requester(policy: &Policy, caller: &str) -> Result<host_agents::Agent> {
         .ok_or_else(|| invalid("requesting agent was removed or replaced"))
 }
 
-pub(crate) async fn discover(state: &RuntimeState, policy: &Policy, caller: &str) -> Result<Value> {
+pub async fn discover(state: &RuntimeState, policy: &Policy, caller: &str) -> Result<Value> {
     host_platform::in_config(config_path(state)?, async {
         let agent = requester(policy, caller)?;
         let prerequisite = desktop_present::action_prerequisites(&agent.name).await;
@@ -142,7 +142,7 @@ pub(crate) async fn discover(state: &RuntimeState, policy: &Policy, caller: &str
     }).await
 }
 
-pub(crate) fn agent_view(record: &pending::Record) -> Value {
+pub fn agent_view(record: &pending::Record) -> Value {
     json!({"action_id":record.authority.action["action_id"],"action_request_id":record.approval_id,
         "approval_id":record.approval_id,"request_id":record.request_id,
         "status":if record.status == "pending" {"pending_approval"} else {record.status.as_str()},
@@ -150,7 +150,7 @@ pub(crate) fn agent_view(record: &pending::Record) -> Value {
 }
 
 /// Project only nonsecret execution facts from the reconciled canonical result.
-pub(crate) fn agent_result(result: &Value) -> Value {
+pub fn agent_result(result: &Value) -> Value {
     let expires_at = result
         .get("expires_at")
         .unwrap_or(&result["issued_access"]["expires_at"]);
@@ -171,7 +171,7 @@ pub(crate) fn agent_result(result: &Value) -> Value {
     view
 }
 
-pub(crate) async fn request(
+pub async fn request(
     state: &RuntimeState,
     writer: &Arc<Writer>,
     policy: &Policy,

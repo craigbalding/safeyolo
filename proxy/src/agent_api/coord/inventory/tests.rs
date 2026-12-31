@@ -854,9 +854,9 @@ async fn active_inventory_reacquires_names_and_authority_after_provider_io() {
         }))
         .unwrap();
         config.native_config_dir = Some(root.path().to_owned());
-        let mut proxy = crate::Proxy::start(config).await.unwrap();
+        let mut proxy = crate::start_proxy_with_local_coord(config).await.unwrap();
         let runtime = proxy.runtime.clone();
-        let client = runtime.read().unwrap().coord.with_runtime(Some(&runtime));
+        let client = crate::coord_client(&runtime.read().unwrap()).with_runtime(Some(&runtime));
         write(root.path(), &observation(now_ms()));
 
         fs::write(&path, "[invalid").unwrap();

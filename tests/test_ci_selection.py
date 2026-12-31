@@ -939,7 +939,9 @@ def test_remaining_focused_commands_run_only_selected_crates_and_propagate_failu
                                 capture_output=True, text=True, timeout=10)
         assert result.returncode == (23 if failure else 0), result.stderr
     assert calls.exists()
-    assert all(f"-p {package}" in line for line in calls.read_text().splitlines())
+    allowed = ({"safeyolo-proxy-runtime", "safeyolo-coord-runtime", "safeyolo-http-proxy"}
+               if flag == "runtime_private_tests" else {package})
+    assert all(any(f"-p {pkg}" in line for pkg in allowed) for line in calls.read_text().splitlines())
     assert "--bin" not in calls.read_text() and "--test " not in calls.read_text()
 
 
@@ -1344,7 +1346,7 @@ def test_verifier_and_gateway_fixtures_select_their_required_jobs(history, paths
      {"circuit_tests", "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "coord_policy_tests",
       "project_tests", "project_launch_tests", "project_coord_tests", "delegated_expiry_tests", "runtime_private_tests", "component_tests",
       "gateway_refresh_tests", "circuit_unit_tests", "inspection_tests", "audit_tests", "archive_tests", "boot_tests",
-      "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests", "operator_cli_component_tests", "cli_commands_tests", "host_component_tests", "observations_tests", "traffic_view_tests", "credentials_tests", "tls_identity_tests", "host_platform_tests", "admin_api_tests", "http_proxy_tests"}, ["focused-pr", "macos-pr"]),
+      "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests", "operator_cli_component_tests", "cli_commands_tests", "host_component_tests", "observations_tests", "traffic_view_tests", "credentials_tests", "tls_identity_tests", "host_platform_tests", "admin_api_tests", "http_proxy_tests", "coord_runtime_tests"}, ["focused-pr", "macos-pr"]),
     (["proxy/src/circuits/config.rs", "unclassified-input"], None, []),
 ])
 def test_circuit_inputs_use_affected_proxy_checks(history, paths, expected, producers, event):
@@ -3298,7 +3300,7 @@ def test_storage_route_runs_components_and_only_affected_callers(tmp_path, chang
 with open(os.environ["CALLS"], "a") as calls:
     calls.write(json.dumps(sys.argv[1:]) + "\\n")
 if sys.argv[1] == "test":
-    kind = "caller" if "safeyolo-proxy-runtime" in sys.argv else "component"
+    kind = "caller" if any(pkg in sys.argv for pkg in ("safeyolo-proxy-runtime", "safeyolo-coord-runtime")) else "component"
     if kind == os.environ["FAILURE"]:
         raise SystemExit(29)
 ''')
@@ -3340,12 +3342,16 @@ raise SystemExit(29 if os.environ["FAILURE"] == "process" else 0)
     else:
         assert [arguments[0] for arguments in observed[:3]] == ["fmt", "clippy", "test"]
         assert len(observed) == (3 if failure == "component" else
-                                 (5 if failure == "caller" else 6) if change == "source" else 4)
+                                 (5 if failure == "caller" else 7) if change == "source" else 4)
         if change == "source" and failure != "component":
-            assert observed[4][-6:] == ["--lib", "--", "agent_api::flows_tests", "agent_api::flow_details_tests",
-                                        "agent_api::trace_tests", "network_guard::trace_tests"]
-            assert "safeyolo-proxy-runtime" in observed[4]
+            assert observed[4][-5:] == ["--lib", "--", "agent_api::flows_tests", "agent_api::flow_details_tests",
+                                        "agent_api::trace_tests"]
+            assert "safeyolo-coord-runtime" in observed[4]
             assert "--test" not in observed[4]
+            if failure != "caller":
+                assert observed[5][-3:] == ["--lib", "--", "network_guard::trace_tests"]
+                assert "safeyolo-proxy-runtime" in observed[5]
+                assert "--test" not in observed[5]
     expected_failure = failure == "process" and change != "component" or (
         failure == "component" and change != "process" or failure == "caller" and change == "source")
     assert result.returncode == (29 if expected_failure else 0)
@@ -3419,6 +3425,11 @@ def test_private_library_fixtures_keep_mixed_production_proof(history, event, fi
         assert selected["http_proxy_tests"] == selected["component_tests"] == "true"
         if not production:
             assert selected == {"http_proxy_tests": "true", "component_tests": "true"}
+            assert native_producers(selected, event) == ["focused-pr"]
+    elif fixture == "proxy/src/coord_rooms/federation/tests.rs":
+        assert selected["coord_runtime_tests"] == selected["component_tests"] == "true"
+        if not production:
+            assert selected == {"coord_runtime_tests": "true", "component_tests": "true"}
             assert native_producers(selected, event) == ["focused-pr"]
     else:
         assert selected["proxy_dependency_tests"] == selected["macos"] == "true"
@@ -3549,10 +3560,10 @@ def test_resolved_lock_changes_keep_only_affected_component_consumers(history, e
     affected = {name for name in before if before[name] != after[name]}
     selected = run_native(root, base, event)
     if dependency == "ecdsa":
-        assert affected == {"safeyolo-proxy", "safeyolo-proxy-runtime", "safeyolo-cli-commands", "safeyolo-host", "safeyolo-admin-api", "safeyolo-http-proxy"}
+        assert affected == {"safeyolo-proxy", "safeyolo-proxy-runtime", "safeyolo-coord-runtime", "safeyolo-cli-commands", "safeyolo-host", "safeyolo-admin-api", "safeyolo-http-proxy"}
         assert selected == dict.fromkeys(("policy", "policy_tests", "policy_matching_tests",
                                           "circuit_tests", "proxy_dependency_tests", "macos",
-                                          "cli_commands_tests", "host_component_tests", "admin_api_tests", "http_proxy_tests", "component_tests"), "true")
+                                          "cli_commands_tests", "host_component_tests", "admin_api_tests", "http_proxy_tests", "coord_runtime_tests", "component_tests"), "true")
         assert native_producers(selected, event) == ["policy-control", "focused-pr", "macos-pr"]
         assert not {"guest", "coord", "rust", "executor", "hyperlight"} & selected.keys()
     else:
@@ -3585,6 +3596,7 @@ def test_invalid_lock_comparison_emits_no_build_selection(history, damage):
 @pytest.mark.parametrize("package,manifest_path", [
     ("safeyolo-policy", "proxy/src/policy/Cargo.toml"),
     ("safeyolo-proxy-runtime", "proxy/runtime/Cargo.toml"),
+    ("safeyolo-coord-runtime", "proxy/src/coord_runtime/Cargo.toml"),
     ("safeyolo-operator-output", "proxy/operator-output/Cargo.toml"),
     ("safeyolo-host", "proxy/src/host/Cargo.toml"),
     ("safeyolo-observations", "proxy/src/observations/Cargo.toml"),
@@ -3650,7 +3662,8 @@ def test_existing_library_steps_allow_only_the_runtime_package_move(history, eve
     name = ("Test the affected proxy library after a shared build" if job_key == "coord-client"
             else "Test the Linux host gateway")
     previous_step = next(step for step in before["jobs"][job_key]["steps"] if step.get("name") == name)
-    previous_step["run"] = previous_step["run"].replace("-p safeyolo-proxy-runtime --lib", "-p safeyolo-proxy --lib")
+    current_pkg = "-p safeyolo-proxy-runtime --lib" if job_key == "coord-client" else "-p safeyolo-http-proxy --lib"
+    previous_step["run"] = previous_step["run"].replace(current_pkg, "-p safeyolo-proxy --lib")
     path.write_text(yaml.dump(before, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "existing library consumer")
@@ -4408,6 +4421,7 @@ def test_coord_accounting_selects_authorization_inputs_without_unrelated_rust(hi
     ("host_platform_tests", "host platform"),
     ("admin_api_tests", "admin API"),
     ("http_proxy_tests", "HTTP proxy"),
+    ("coord_runtime_tests", "Coord runtime"),
 ])
 def test_added_component_test_step_selects_its_own_crate(history, event, flag, name):
     root, _ = history
@@ -4914,7 +4928,8 @@ def test_private_runtime_step_selects_and_requires_policy_module_results(tmp_pat
     scripts.mkdir()
     cargo = scripts / "cargo_with_space.sh"
     cargo.write_text(f"#!{sys.executable}\nimport json, sys\nfrom pathlib import Path\n"
-                     "args = sys.argv[1:]\nPath('calls.json').write_text(json.dumps(args))\n"
+                     "args = sys.argv[1:]\n"
+                     "with Path('calls.jsonl').open('a') as f: f.write(json.dumps(args) + '\\n')\n"
                      "filters = args[args.index('--') + 1:]\n"
                      f"for module in {modules!r}:\n"
                      f" if module != {missing!r} and any(f in module + '::case' for f in filters):\n"
@@ -4929,10 +4944,12 @@ def test_private_runtime_step_selects_and_requires_policy_module_results(tmp_pat
                                      RUNNER_TEMP=str(tmp_path), BASH_ENV=os.devnull),
                             capture_output=True, text=True, timeout=10)
     assert (result.returncode == 0) == (missing is None), result.stdout + result.stderr
-    args = json.loads((tmp_path / "calls.json").read_text())
-    assert args[args.index("-p") + 1] == "safeyolo-proxy-runtime"
-    assert "--lib" in args and "--test" not in args
-    assert {"policy::watch::", "service_catalog_tests::policy_watch::", "policy_adoption_tests::"} <= set(args[args.index("--") + 1:])
+    calls = [json.loads(line) for line in (tmp_path / "calls.jsonl").read_text().splitlines()]
+    packages = [args[args.index("-p") + 1] for args in calls]
+    assert packages == ["safeyolo-proxy-runtime", "safeyolo-coord-runtime", "safeyolo-http-proxy"]
+    assert all("--lib" in args and "--test" not in args for args in calls)
+    all_filters = {item for args in calls for item in args[args.index("--") + 1:]}
+    assert {"policy::watch::", "service_catalog_tests::policy_watch::", "policy_adoption_tests::"} <= all_filters
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
@@ -4945,9 +4962,16 @@ def test_policy_runtime_module_workflow_change_keeps_its_selected_consumer(histo
     before = copy.deepcopy(current)
     runtime = next(step for step in before["jobs"]["focused-pr-runtime-tests"]["steps"]
                    if step.get("name") == "Test focused runtime logic")
-    runtime["run"] = runtime["run"].replace(
-        " policy::watch:: service_catalog_tests::policy_watch:: policy_adoption_tests::", "").replace(
-        " policy::watch service_catalog_tests::policy_watch policy_adoption_tests; do", "; do")
+    http_policy_watch = (
+        '  scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \\\n'
+        '    -p safeyolo-http-proxy --lib -- service_catalog_tests::policy_watch:: \\\n'
+        '    --nocapture | tee -a "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
+    )
+    assert runtime["run"].count(http_policy_watch) == 1
+    runtime["run"] = (runtime["run"]
+                      .replace(" policy::watch:: policy_adoption_tests::", "")
+                      .replace(http_policy_watch, "")
+                      .replace(" policy::watch service_catalog_tests::policy_watch policy_adoption_tests; do", "; do"))
     path.parent.mkdir(parents=True)
     path.write_text(yaml.dump(before, Dumper=WORKFLOW_DUMPER, sort_keys=False))
     git(root, "add", ".")
@@ -5108,7 +5132,8 @@ def remove_scheduled_runtime_recipe(job):
         '  if [ "$RUST_SOURCE" = true ] || [ "$RUNTIME_INTEGRATION_TESTS" = true ]; then\n'
         '    grep -Fq \'scheduled broker assertions reached: pending, rejected, active jobs and lifecycle\' "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
         '  fi\n',
-        ' \\\n    jobs::scheduled::tests host_lifecycle::scheduled:: signals::responses::tests::startup_ \\\n    --nocapture',
+        ' \\\n    host_lifecycle::scheduled:: signals::responses::tests::startup_ \\\n    --nocapture',
+        ' jobs::scheduled::tests',
     )
     for addition in additions:
         assert run.count(addition) == 1

@@ -3,7 +3,7 @@ use super::*;
 use subjects::{Principal, Subject, SubjectRef};
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct Challenge {
+pub struct Challenge {
     pub author: Principal,
     pub subject: Subject,
     pub assertion: String,
@@ -17,7 +17,7 @@ pub(crate) struct Challenge {
     pub recovery_reason: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
-pub(crate) struct Response {
+pub struct Response {
     pub author: Principal,
     pub summary: String,
     pub evidence_refs: Vec<String>,
@@ -34,7 +34,7 @@ pub enum Decision {
     Withdrawn,
 }
 #[derive(Serialize, Deserialize)]
-pub(crate) struct Disposition {
+pub struct Disposition {
     pub author: Principal,
     pub decision: Decision,
     pub reason: String,

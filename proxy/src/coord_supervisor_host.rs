@@ -30,7 +30,7 @@ pub struct Host {
 
 /// Standalone guest supervisors remain participant reports. Factory selection
 /// supplies a protected host config and one authoritative host checkpoint.
-pub(crate) fn paths(root: &Path, name: &str) -> (PathBuf, PathBuf, bool) {
+pub fn paths(root: &Path, name: &str) -> (PathBuf, PathBuf, bool) {
     let directory = root.join("agents").join(name);
     let config = directory.join("coord-supervisor-config.json");
     if config.is_file() {
@@ -45,7 +45,7 @@ pub(crate) fn paths(root: &Path, name: &str) -> (PathBuf, PathBuf, bool) {
     }
 }
 
-pub(crate) fn state_path(root: &Path, name: &str) -> PathBuf {
+pub fn state_path(root: &Path, name: &str) -> PathBuf {
     root.join("agents")
         .join(name)
         .join("coord-supervisor-state.json")
@@ -343,7 +343,7 @@ async fn stop_transport(owned: &Owned) -> Result<(), Error> {
 
 /// Move current progress only at stopped preparation. Participant-written
 /// observations and guest PIDs are never imported as protected host facts.
-pub(crate) fn retain_checkpoint(root: &Path, name: &str) -> Result<(), Error> {
+pub fn retain_checkpoint(root: &Path, name: &str) -> Result<(), Error> {
     let path = state_path(root, name);
     if path.try_exists()? {
         return Ok(());

@@ -8,7 +8,8 @@ mod macos;
 mod mediated;
 pub(crate) mod network;
 mod proxy_stream;
-pub(crate) mod scheduled;
+#[doc(hidden)]
+pub mod scheduled;
 
 use crate::{Error, host_platform, host_runs};
 use base64::{Engine, engine::general_purpose::STANDARD};

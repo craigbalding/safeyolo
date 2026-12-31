@@ -4,7 +4,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn change(
+pub fn change(
     transaction: &Connection,
     room_id: &str,
     kind: &str,
@@ -118,9 +118,6 @@ pub(super) fn change(
     Ok(result)
 }
 
-#[cfg(test)]
-mod tests;
-
 /// The audience is part of the approval effect, including rights of existing
 /// members. Operator membership is independent of every approval source.
 #[derive(
@@ -134,7 +131,7 @@ pub struct Participant {
 }
 
 #[derive(Clone)]
-pub(crate) struct EffectiveMember {
+pub struct EffectiveMember {
     pub participant: Participant,
     pub granted_at: i64,
     // Attention binds an exact receiving source, independently of send/page
@@ -203,13 +200,13 @@ fn merge(members: &mut Vec<EffectiveMember>, member: EffectiveMember) {
 /// Every consumer uses this projection. Each source is revalidated against
 /// the supplied policy, durable identity, trusted run, lifetime and audience.
 /// A prepared membership without its policy receipt is deliberately inert.
-pub(crate) fn effective(conn: &Connection, room: &str) -> Result<Vec<EffectiveMember>, Error> {
+pub fn effective(conn: &Connection, room: &str) -> Result<Vec<EffectiveMember>, Error> {
     Ok(effective_with_sources(conn, room, None)?.0)
 }
 
 /// Runtime callers supply their owning instance's activated policy. Offline
 /// administration uses `effective` to resolve the explicitly selected source.
-pub(crate) fn effective_with_policy(
+pub fn effective_with_policy(
     conn: &Connection,
     room: &str,
     policy: &crate::policy::Policy,

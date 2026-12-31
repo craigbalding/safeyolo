@@ -12,12 +12,12 @@ pub use safeyolo_host_platform::{
     process_has_config_path, process_has_path_argument, try_lock_host_state, valid_agent_name,
     with_config,
 };
-pub(crate) use safeyolo_host_platform::{agent_proxy_dir, lock_host_state_async};
+pub use safeyolo_host_platform::{agent_proxy_dir, lock_host_state_async};
 #[cfg(target_os = "macos")]
 use safeyolo_host_platform::{macos_process_arguments_detail, vz_diagnostic_path};
 
 #[cfg(target_os = "linux")]
-pub(crate) use safeyolo_boot::is_runsc_boot;
+pub use safeyolo_boot::is_runsc_boot;
 #[cfg(target_os = "macos")]
 use safeyolo_boot::vz_boot_inputs;
 
@@ -2146,7 +2146,7 @@ fn guest_command_io_error(error: crate::Error) -> io::Error {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) async fn spawn_guest_command_with_output(
+pub async fn spawn_guest_command_with_output(
     name: &str,
     command: &str,
     capture: bool,
@@ -2174,7 +2174,7 @@ pub async fn guest_command_output(
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) async fn guest_command_output_authorized(
+pub async fn guest_command_output_authorized(
     name: &str,
     command: &str,
     timeout: std::time::Duration,
@@ -2188,7 +2188,7 @@ pub(crate) async fn guest_command_output_authorized(
 /// Capture a bounded prefix while draining both pipes. A deadline concerns the
 /// host transport; it is not evidence that guest descendants have terminated.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) async fn guest_command_output_bounded(
+pub async fn guest_command_output_bounded(
     name: &str,
     command: &str,
     timeout: std::time::Duration,

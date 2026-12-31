@@ -29,7 +29,7 @@ pub struct Reviewer {
 }
 
 impl Reviewer {
-    pub(crate) fn principal(&self, policy: &Policy) -> Option<String> {
+    pub fn principal(&self, policy: &Policy) -> Option<String> {
         if let Some(instance) = &self.instance_id {
             let conn = crate::coord_rooms::open(policy.identity_root()?).ok()?;
             let principal = crate::coord_rooms::federation::principal(instance, &self.agent_id);
@@ -251,7 +251,7 @@ impl Delegation {
             );
         for (name, id, remote) in identities {
             let valid_name = if remote {
-                crate::agent_api::coord::public_name_part(name)
+                crate::coord_support::public_name_part(name)
             } else {
                 crate::host_platform::valid_agent_name(name)
             };
@@ -648,7 +648,7 @@ impl Delegation {
     }
 }
 
-pub(crate) fn valid_resource(path: &str) -> bool {
+pub fn valid_resource(path: &str) -> bool {
     (path == "*" || path.starts_with('/'))
         && !path.contains(['#', '\r', '\n'])
         && !crate::contracts::reject_path_tricks(path)
@@ -914,7 +914,7 @@ impl Policy {
             .flat_map(|agents| agents.keys())
             .flat_map(move |agent| self.issued_access(agent, collection))
     }
-    pub(crate) fn issued_access(&self, agent: &str, kind: &str) -> Vec<IssuedAccess> {
+    pub fn issued_access(&self, agent: &str, kind: &str) -> Vec<IssuedAccess> {
         self.native
             .as_ref()
             .and_then(|n| n.authored["agents"][agent][kind].as_object())

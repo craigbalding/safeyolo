@@ -6,7 +6,6 @@ use std::{
     fs,
     path::{Component, Path, PathBuf},
 };
-pub mod request;
 
 fn validate_output_path(path: &Path) -> Result<(), Error> {
     let parts: Vec<_> = path.components().collect();

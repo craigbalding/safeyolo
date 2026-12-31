@@ -10,7 +10,7 @@ use std::{
 
 tokio::task_local! { static SCHEDULER: &'static str; }
 
-pub(crate) async fn scheduler_scope<T>(
+pub async fn scheduler_scope<T>(
     site: &'static str,
     action: impl std::future::Future<Output = T>,
 ) -> T {
@@ -28,8 +28,8 @@ thread_local! { static COORD: std::cell::Cell<bool> = const { std::cell::Cell::n
 thread_local! { static APPROVAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static DESKTOP: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) }; }
 
-pub(crate) struct DesktopScope(Option<&'static str>);
-pub(crate) fn desktop_scope(site: &'static str) -> DesktopScope {
+pub struct DesktopScope(Option<&'static str>);
+pub fn desktop_scope(site: &'static str) -> DesktopScope {
     let scope = DesktopScope(DESKTOP.with(|scope| scope.replace(Some(site))));
     event("desktop_check", "enter");
     scope
@@ -40,8 +40,8 @@ impl Drop for DesktopScope {
     }
 }
 
-pub(crate) struct ApprovalScope(bool);
-pub(crate) fn approval_scope() -> ApprovalScope {
+pub struct ApprovalScope(bool);
+pub fn approval_scope() -> ApprovalScope {
     let scope = ApprovalScope(APPROVAL.with(|scope| scope.replace(true)));
     event("approval_check", "enter");
     scope
@@ -54,8 +54,8 @@ impl Drop for ApprovalScope {
 
 thread_local! { static GATEWAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 
-pub(crate) struct GatewayScope(bool);
-pub(crate) fn gateway_scope() -> GatewayScope {
+pub struct GatewayScope(bool);
+pub fn gateway_scope() -> GatewayScope {
     let scope = GatewayScope(GATEWAY.with(|scope| scope.replace(true)));
     event("gateway_check", "enter");
     scope
@@ -66,8 +66,8 @@ impl Drop for GatewayScope {
     }
 }
 
-pub(crate) struct CoordScope(bool);
-pub(crate) fn coord_scope() -> CoordScope {
+pub struct CoordScope(bool);
+pub fn coord_scope() -> CoordScope {
     let scope = CoordScope(COORD.with(|scope| scope.replace(true)));
     event("coord_check", "enter");
     scope
@@ -80,7 +80,7 @@ impl Drop for CoordScope {
 
 // Set the scope on each executing poll. A suspended task must not leave
 // thread-local authority accounting on an unrelated task's executor thread.
-pub(crate) async fn coord_future<F: std::future::Future>(site: &'static str, future: F) -> F::Output {
+pub async fn coord_future<F: std::future::Future>(site: &'static str, future: F) -> F::Output {
     let mut future = std::pin::pin!(future);
     std::future::poll_fn(|context| {
         let _scope = coord_scope();
@@ -96,7 +96,7 @@ pub(crate) async fn coord_future<F: std::future::Future>(site: &'static str, fut
 
 // Sensitivity controls run only in the disposable instrumented fixture. The
 // indirect case reconstructs a real Policy during the live caller recheck.
-pub(crate) fn coord_regression(site: &str) {
+pub fn coord_regression(site: &str) {
     if !COORD.with(|scope| scope.get()) {
         return;
     }
@@ -116,8 +116,8 @@ pub(crate) fn coord_regression(site: &str) {
     }
 }
 
-pub(crate) struct WatcherScope(bool);
-pub(crate) fn watcher_scope() -> WatcherScope {
+pub struct WatcherScope(bool);
+pub fn watcher_scope() -> WatcherScope {
     WatcherScope(WATCHER.with(|scope| scope.replace(true)))
 }
 impl Drop for WatcherScope {
@@ -126,8 +126,8 @@ impl Drop for WatcherScope {
     }
 }
 
-pub(crate) struct IssuedScope(bool);
-pub(crate) fn issued_scope() -> IssuedScope {
+pub struct IssuedScope(bool);
+pub fn issued_scope() -> IssuedScope {
     IssuedScope(ISSUED.with(|scope| scope.replace(true)))
 }
 impl Drop for IssuedScope {
@@ -136,7 +136,7 @@ impl Drop for IssuedScope {
     }
 }
 
-pub(crate) fn event(kind: &str, site: &str) {
+pub fn event(kind: &str, site: &str) {
     static OUTPUT: OnceLock<Option<Mutex<std::fs::File>>> = OnceLock::new();
     let output = OUTPUT.get_or_init(|| {
         std::env::var_os("SAFEYOLO_POLICY_ACCOUNTING_LOG").map(|path| {
@@ -186,20 +186,20 @@ pub(crate) fn event(kind: &str, site: &str) {
 }
 
 #[track_caller]
-pub(crate) fn read_to_string(path: impl AsRef<Path>) -> std::io::Result<String> {
+pub fn read_to_string(path: impl AsRef<Path>) -> std::io::Result<String> {
     let path = path.as_ref();
     read_event(path, std::panic::Location::caller().file());
     std::fs::read_to_string(path)
 }
 
 #[track_caller]
-pub(crate) fn read(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
+pub fn read(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
     let path = path.as_ref();
     read_event(path, std::panic::Location::caller().file());
     std::fs::read(path)
 }
 
-pub(crate) fn read_event(path: &Path, site: &str) {
+pub fn read_event(path: &Path, site: &str) {
     if std::env::var_os("SAFEYOLO_POLICY_ACCOUNTING_SOURCE").as_deref() == Some(path.as_os_str())
         || (std::env::var_os("SAFEYOLO_POLICY_ACCOUNTING_SCHEDULER").is_some()
             && path.file_name().is_some_and(|name| name == "policy.toml"))
@@ -209,12 +209,12 @@ pub(crate) fn read_event(path: &Path, site: &str) {
 }
 
 #[track_caller]
-pub(crate) fn parse_document(source: &str) -> Result<toml_edit::DocumentMut, toml_edit::TomlError> {
+pub fn parse_document(source: &str) -> Result<toml_edit::DocumentMut, toml_edit::TomlError> {
     event("parse", std::panic::Location::caller().file());
     source.parse()
 }
 
-pub(crate) fn deserialize_grant<T: serde::de::DeserializeOwned>(
+pub fn deserialize_grant<T: serde::de::DeserializeOwned>(
     source: &str,
 ) -> Result<T, serde_json::Error> {
     let start = std::time::Instant::now();

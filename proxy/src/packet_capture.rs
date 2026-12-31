@@ -1,8 +1,6 @@
 //! Runtime configuration and token inputs for bounded packet capture.
 pub use safeyolo_observations::packet_capture::Settings;
-pub(crate) use safeyolo_observations::packet_capture::{
-    BoundTcp, BoundTcpEndpoint, Receiver, Sink, compat, wire,
-};
+pub(crate) use safeyolo_observations::packet_capture::{BoundTcp, Receiver, Sink, compat, wire};
 #[cfg(test)]
 use safeyolo_observations::packet_capture::{Delivery, write_stream};
 #[cfg(test)]

@@ -7,8 +7,8 @@ use std::fmt::Write;
 
 pub const MAX_ITEMS: usize = 50;
 pub const SECTION_BYTES: usize = 64 * 1024;
-const BRIEF_BYTES: usize = 2048;
-const WORK_TEXT_BYTES: usize = 512;
+pub const BRIEF_BYTES: usize = 2048;
+pub const WORK_TEXT_BYTES: usize = 512;
 
 // Limits apply to UTF-8 source bytes, without splitting a code point. The
 // canonical text and revision remain available through their ordinary reads.
@@ -516,6 +516,3 @@ pub fn render(state: &Value) -> String {
     );
     visible(&output)
 }
-
-#[cfg(test)]
-mod tests;

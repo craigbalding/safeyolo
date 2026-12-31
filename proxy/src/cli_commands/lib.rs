@@ -42,7 +42,7 @@ pub async fn run_coord(config: &Path, arguments: &[String]) -> Result<(), Error>
     {
         if options.is_empty() || options == ["--help"] {
             println!("{}", coord_operator::BRIEF_HELP);
-            println!("{}", safeyolo_proxy::coord_rooms::signals_help());
+            println!("{}", safeyolo_coord_runtime::coord_rooms::signals_help());
             return Ok(());
         }
         let root = config.parent().ok_or("instance root is missing")?;
@@ -53,7 +53,7 @@ pub async fn run_coord(config: &Path, arguments: &[String]) -> Result<(), Error>
     if let [help] = arguments
         && help == "--help"
     {
-        safeyolo_proxy::coord_rooms::print_help_with_cli(
+        safeyolo_coord_runtime::coord_rooms::print_help_with_cli(
             coord_operator::HELP,
             coord_operator::BRIEF_HELP,
             coord_operator::catch_up::HELP,
@@ -61,7 +61,7 @@ pub async fn run_coord(config: &Path, arguments: &[String]) -> Result<(), Error>
         );
         return Ok(());
     }
-    safeyolo_proxy::coord_rooms::run(config, arguments).await
+    safeyolo_coord_runtime::coord_rooms::run(config, arguments).await
 }
 
 /// Dispatch `safeyolo` host commands, handling interactive `agent watch` here
@@ -76,7 +76,7 @@ pub async fn run_host(config: &Path, arguments: &[String]) -> Result<i32, Error>
     {
         return safeyolo_proxy::host_platform::in_config(config, async {
             if rest.is_empty() || rest == ["--help"] {
-                println!("{}", safeyolo_proxy::agent_watch::HELP);
+                println!("{}", safeyolo_coord_runtime::agent_watch::HELP);
             } else {
                 let agent = safeyolo_proxy::host_commands::resolve_agent(&rest[0])?;
                 coord_operator::watch_agent(

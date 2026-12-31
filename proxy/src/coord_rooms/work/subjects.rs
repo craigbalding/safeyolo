@@ -52,7 +52,7 @@ impl SubjectRef {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct Subject {
+pub struct Subject {
     #[serde(default)]
     pub context: context::Binding,
     pub reference: SubjectRef,

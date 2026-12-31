@@ -9,9 +9,6 @@ mod mutation_tests;
 #[cfg(test)]
 mod commander_tests;
 
-#[cfg(test)]
-mod work_watch_tests;
-
 use std::{
     future::{Future, poll_fn},
     net::{Ipv4Addr, SocketAddr},
@@ -42,7 +39,7 @@ use crate::{
 };
 use tungstenite::protocol::frame::coding::Control;
 
-pub(crate) struct Prepared {
+pub struct Prepared {
     listener: TcpListener,
     events_listener: Option<TcpListener>,
     token: Arc<Zeroizing<String>>,
@@ -122,7 +119,7 @@ impl StatsTasks {
 }
 
 impl Prepared {
-    pub(crate) async fn bind(config: &Config) -> Result<Option<Self>, Error> {
+    pub async fn bind(config: &Config) -> Result<Option<Self>, Error> {
         let command_centre = command_centre::Host::from_config(config)?;
         let Some(port) = config.admin_port else {
             if command_centre
@@ -180,7 +177,7 @@ impl Prepared {
         self.command_centre.clone()
     }
 
-    pub(crate) fn start(self, state: RuntimeState, router: admin_api::AdminRouter) -> Running {
+    pub fn start(self, state: RuntimeState, router: admin_api::AdminRouter) -> Running {
         let (stop, receiver) = watch::channel(false);
         let event_tasks = Arc::new(AsyncMutex::new(JoinSet::new()));
         let delegation_tasks = Arc::new(AsyncMutex::new(JoinSet::new()));
@@ -205,7 +202,7 @@ impl Prepared {
     }
 }
 
-pub(crate) struct Running {
+pub struct Running {
     address: SocketAddr,
     events_address: Option<SocketAddr>,
     stop: watch::Sender<bool>,
@@ -216,15 +213,15 @@ pub(crate) struct Running {
 }
 
 impl Running {
-    pub(crate) fn address(&self) -> SocketAddr {
+    pub fn address(&self) -> SocketAddr {
         self.address
     }
 
-    pub(crate) fn event_address(&self) -> Option<SocketAddr> {
+    pub fn event_address(&self) -> Option<SocketAddr> {
         self.events_address
     }
 
-    pub(crate) fn stop(mut self) -> JoinHandle<()> {
+    pub fn stop(mut self) -> JoinHandle<()> {
         let _ = self.stop.send(true);
         self.task.take().expect("operator listener task is owned")
     }

@@ -68,7 +68,7 @@ pub(crate) fn native_event(event: &str, summary: &str) -> Event {
     Event::new(event, Kind::Ops, Severity::Medium, summary)
 }
 
-pub(crate) fn load(
+pub fn load(
     path: &Path,
     registry: Option<Arc<Registry>>,
     previous: Option<&Policy>,

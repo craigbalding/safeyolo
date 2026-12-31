@@ -28,9 +28,10 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
             return Ok(bad_query());
         };
         return Ok(signal_response(
-            safeyolo_proxy::agent_api::coord::signals::with_operator_store(state, move |conn| {
-                safeyolo_proxy::coord_rooms::signals::revisions(conn, &keys)
-            })
+            safeyolo_coord_runtime::agent_api::coord::signals::with_operator_store(
+                state,
+                move |conn| safeyolo_proxy::coord_rooms::signals::revisions(conn, &keys),
+            )
             .await,
         ));
     }
@@ -99,7 +100,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         Ok(value) => value,
         _ => return Ok(bad_query()),
     };
-    let result = safeyolo_proxy::agent_api::coord::signals::operator_read(
+    let result = safeyolo_coord_runtime::agent_api::coord::signals::operator_read(
         state,
         id,
         revision,

@@ -1,9 +1,9 @@
 //! Project launch composes the resolver and the existing approval/agent owners.
 //! Private choices and operation identity live in the canonical project review.
-use super::{Adoption, Bindings, Candidate, Kind, Native, RequirementKind};
+use super::{Adoption, Candidate, Kind, Native, RequirementKind};
 use crate::{Error, host_agents, host_platform, operator_output};
 use hyper::Method;
-use safeyolo_project::{Choice, LocalFile, adoption::Deployment, choices};
+use safeyolo_project::{Bindings, Choice, LocalFile, adoption::Deployment, choices};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -635,7 +635,7 @@ async fn review(input: &super::AdoptionRequest, recovered: Option<Value>) -> Res
 }
 
 /// None preserves the ordinary launch path when no manifest is selected.
-pub(crate) async fn launch(args: &[String]) -> Result<Option<i32>, Error> {
+pub async fn launch(args: &[String]) -> Result<Option<i32>, Error> {
     if args == ["--help"] {
         return Ok(None);
     }

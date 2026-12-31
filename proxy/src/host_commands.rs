@@ -746,7 +746,7 @@ pub fn owned_proxy() -> Result<Option<Value>, Error> {
     Ok(Some(record))
 }
 
-pub(crate) fn proxy_live() -> bool {
+pub fn proxy_live() -> bool {
     owned_proxy().is_ok_and(|record| record.is_some())
 }
 
@@ -1403,9 +1403,6 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
             return operator_agent::remove(rest).await;
         }
         [kind, operation, rest @ ..] if kind == "agent" && operation == "launch" => {
-            if let Some(code) = crate::project::launch(rest).await? {
-                return Ok(code);
-            }
             return crate::host_launch::run(rest).await;
         }
         [kind, operation, rest @ ..] if kind == "agent" && operation == "auth" => {
@@ -1413,7 +1410,7 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
         }
         [kind, operation, rest @ ..] if kind == "agent" && operation == "watch" => {
             if rest.is_empty() || rest == ["--help"] {
-                println!("{}", crate::agent_watch::HELP);
+                println!("{}", crate::cli_spec::usage::AGENT_WATCH);
             } else {
                 return Err("interactive agent watch is provided by safeyolo-cli-commands".into());
             }

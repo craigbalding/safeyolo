@@ -196,7 +196,7 @@ pub(super) async fn respond<B>(
     };
     let coord_owner = {
         let active = state.read().map_err(|_| Error::ServiceMutation)?;
-        active.coord.owner()
+        safeyolo_coord_runtime::coord_client(&active).owner()
     };
     let Some(_permit) = coord_owner.try_acquire_work_watch() else {
         return Ok(response(

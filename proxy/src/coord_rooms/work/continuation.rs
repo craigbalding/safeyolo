@@ -3,7 +3,7 @@ use super::*;
 use subjects::Principal;
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct Continuation {
+pub struct Continuation {
     pub author: Principal,
     pub participant: Principal,
     pub reason: String,

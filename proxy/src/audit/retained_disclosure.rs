@@ -2,12 +2,7 @@
 use crate::policy::{delegation::Agent, support::diagnostics::Scope};
 use serde_json::{Value, json};
 
-pub(crate) fn read(
-    writer: &super::Writer,
-    instance: &str,
-    subjects: &[Agent],
-    scope: &Scope,
-) -> Value {
+pub fn read(writer: &super::Writer, instance: &str, subjects: &[Agent], scope: &Scope) -> Value {
     let (path, settings) = writer.log_source();
     let pending = writer.wait_for_drain(std::time::Duration::from_millis(500));
     let mut rows = std::collections::VecDeque::new();

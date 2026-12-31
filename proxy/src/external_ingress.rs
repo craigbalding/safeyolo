@@ -65,9 +65,11 @@ pub(crate) fn validate(config: &Config) -> Result<(), Error> {
 /// listener remains the sole evidence-owner authority. These notes cannot be
 /// created by HTTP bytes and never supply a sandbox run.
 #[derive(Default)]
-pub(crate) struct Peers(Mutex<HashMap<PathBuf, Pending>>);
+#[doc(hidden)]
+pub struct Peers(#[doc(hidden)] pub Mutex<HashMap<PathBuf, Pending>>);
 
-pub(crate) struct Pending {
+#[doc(hidden)]
+pub struct Pending {
     target: AgentListener,
     pub(crate) binding: String,
     pub(crate) local: Option<SocketAddr>,
@@ -178,10 +180,12 @@ async fn bridge(
     Ok(())
 }
 
-pub(crate) struct Running {
+#[doc(hidden)]
+pub struct Running {
     binding: Binding,
     target: AgentListener,
-    listener: Arc<TcpListener>,
+    #[doc(hidden)]
+    pub listener: Arc<TcpListener>,
     stop: watch::Sender<bool>,
     released: oneshot::Receiver<()>,
     task: JoinHandle<()>,
@@ -366,6 +370,3 @@ impl Proxy {
         released
     }
 }
-
-#[cfg(test)]
-mod tests;

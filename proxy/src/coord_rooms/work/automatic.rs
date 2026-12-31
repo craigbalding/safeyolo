@@ -13,7 +13,7 @@ use std::{
     sync::{Arc, RwLockReadGuard},
 };
 
-pub(crate) mod prerequisite;
+pub mod prerequisite;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -29,7 +29,7 @@ pub enum State {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct Obligation {
+pub struct Obligation {
     pub id: String,
     pub binding: Binding,
     pub policy_hash: String,
@@ -45,19 +45,21 @@ pub(crate) struct Obligation {
     pub resolution: Option<Value>,
 }
 
-pub(crate) struct Configuration {
-    pub(super) policy: Option<Arc<Policy>>,
+pub struct Configuration {
+    pub policy: Option<Arc<Policy>>,
     root: Option<PathBuf>,
 }
 
+pub type CallerCheck = Arc<dyn Fn(&Policy) -> bool + Send + Sync>;
+
 // Constructed only by the trusted invocation path, never deserialized from a request.
-pub(crate) struct Prepared {
+pub struct Prepared {
     runtime: Arc<Runtime>,
     state: RuntimeState,
     request: Value,
     records: Vec<Obligation>,
     factories: Vec<crate::factory::work::Reference>,
-    caller: Option<crate::agent_api::coord::CoordClient>,
+    caller: Option<CallerCheck>,
 }
 impl Prepared {
     pub(super) fn current(&self) -> Result<RwLockReadGuard<'_, Arc<Runtime>>, WorkError> {
@@ -71,10 +73,7 @@ impl Prepared {
             ));
         }
         if let Some(caller) = &self.caller
-            && current
-                .policy
-                .as_ref()
-                .is_none_or(|policy| !caller.work_caller_current(policy))
+            && current.policy.as_ref().is_none_or(|policy| !caller(policy))
         {
             return Err(WorkError(
                 403,
@@ -98,7 +97,7 @@ impl Prepared {
     }
 }
 
-pub(crate) fn configuration(
+pub fn configuration(
     files: Option<(&Path, &Path)>,
     prepared: Option<&Prepared>,
 ) -> Result<Configuration, WorkError> {
@@ -798,7 +797,7 @@ pub async fn mutate(
     actor: Actor<'_>,
     mutation: Mutation,
     operation: Option<&str>,
-    caller: Option<crate::agent_api::coord::CoordClient>,
+    caller: Option<CallerCheck>,
 ) -> Result<Value, WorkError> {
     if matches!(actor, Actor::Machine(_)) {
         return Err(WorkError(
@@ -1120,7 +1119,7 @@ fn retained(root: &Path, work_id: Option<&str>) -> Result<Vec<Work>, WorkError> 
         .collect()
 }
 
-pub(crate) async fn drain(
+pub async fn drain(
     state: &RuntimeState,
     root: &Path,
     work_id: Option<&str>,
@@ -1198,7 +1197,7 @@ pub(crate) async fn drain(
     Ok(())
 }
 
-pub(crate) fn recover(state: &RuntimeState) {
+pub fn recover(state: &RuntimeState) {
     let Ok(runtime) = runtime(state) else { return };
     let Some(root) = runtime.config.native_config_dir.clone() else {
         return;
@@ -1258,7 +1257,7 @@ pub(crate) fn recover(state: &RuntimeState) {
         });
 }
 
-pub(crate) fn requires_runtime(
+pub fn requires_runtime(
     files: Option<(&Path, &Path)>,
     conn: &Connection,
     room: &str,

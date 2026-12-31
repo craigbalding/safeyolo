@@ -7,9 +7,9 @@ use serde_json::{Value, json};
 
 use super::{Policy, Result, delegation::Agent, invalid};
 
-pub(crate) mod diagnostics;
+pub mod diagnostics;
 
-pub(crate) use safeyolo_coord_client::capability_inputs::Lifecycle;
+pub use safeyolo_coord_client::capability_inputs::Lifecycle;
 
 #[derive(
     schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
@@ -76,12 +76,12 @@ impl Grant {
         crate::approvals::pending::digest(&value)
     }
 
-    pub(crate) fn active(&self) -> bool {
+    pub fn active(&self) -> bool {
         !super::delegation::expired(self.expires_at.as_deref())
             && self.acknowledgment.as_deref() == Some(self.revision().as_str())
     }
 
-    pub(crate) fn warnings(&self) -> Vec<String> {
+    pub fn warnings(&self) -> Vec<String> {
         let mut warnings = vec!["Revocation, narrowing and expiry prevent newly unauthorized operations. Admitted commands may continue; disclosed data and file or external changes cannot be undone.".into()];
         if self
             .diagnostics
@@ -101,7 +101,7 @@ impl Grant {
         warnings
     }
 
-    pub(crate) fn validate(&self) -> Result<()> {
+    pub fn validate(&self) -> Result<()> {
         if self.instance_id.is_empty() || (self.targets.is_empty() && self.diagnostics.is_none()) {
             return Err(invalid(
                 "support grant needs an owning instance and explicit targets",
@@ -195,7 +195,7 @@ impl Grant {
     }
 }
 
-pub(crate) fn parse(document: &Value) -> Result<BTreeMap<String, Grant>> {
+pub fn parse(document: &Value) -> Result<BTreeMap<String, Grant>> {
     let mut grants = BTreeMap::new();
     if let Some(values) = document.get("support_grants") {
         for (name, value) in super::object(values, "support_grants")? {

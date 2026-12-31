@@ -47,7 +47,7 @@ impl<'a> Identity<'a> {
         }
     }
 
-    pub(crate) fn run(self) -> Option<&'a crate::host_runs::AgentRun> {
+    pub fn run(self) -> Option<&'a crate::host_runs::AgentRun> {
         if let Self::Current(run) = self {
             Some(run)
         } else {
@@ -822,7 +822,7 @@ pub fn dangerous_domain(domain: &str) -> bool {
 }
 
 pub use safeyolo_audit_log::sanitize;
-pub(crate) use safeyolo_audit_log::sanitize_with_limit;
+pub use safeyolo_audit_log::sanitize_with_limit;
 
 #[cfg(test)]
 mod tests {

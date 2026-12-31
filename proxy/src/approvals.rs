@@ -638,7 +638,7 @@ pub(crate) fn lock_policy(path: &Path) -> std::io::Result<File> {
         .read(true)
         .write(true)
         .open(parent.join(".policy.toml.lock"))?;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "runtime-tests"))]
     {
         let callback = BEFORE_NEXT_POLICY_LOCK.lock().unwrap().remove(path);
         if let Some(callback) = callback {
@@ -649,16 +649,17 @@ pub(crate) fn lock_policy(path: &Path) -> std::io::Result<File> {
     Ok(lock)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "runtime-tests"))]
 type LockCallback = Box<dyn FnOnce() + Send>;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "runtime-tests"))]
 static BEFORE_NEXT_POLICY_LOCK: std::sync::Mutex<
     std::collections::BTreeMap<PathBuf, LockCallback>,
 > = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-#[cfg(test)]
-pub(crate) fn before_next_policy_lock(path: PathBuf, callback: impl FnOnce() + Send + 'static) {
+#[cfg(any(test, feature = "runtime-tests"))]
+#[doc(hidden)]
+pub fn before_next_policy_lock(path: PathBuf, callback: impl FnOnce() + Send + 'static) {
     let mut pending = BEFORE_NEXT_POLICY_LOCK.lock().unwrap();
     assert!(pending.insert(path, Box::new(callback)).is_none());
 }

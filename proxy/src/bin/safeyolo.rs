@@ -423,7 +423,7 @@ async fn run() -> Result<(), Error> {
         Owner::Guest => safeyolo_host::run_guest(&root, &arguments[1..]).await,
         Owner::Upgrade => safeyolo_host::upgrade_components(&root, &arguments[1..]).await,
         Owner::Proposals => {
-            safeyolo_proxy::factory_proposals::run_operator(&config, &arguments[1..]).await
+            safeyolo_coord_runtime::factory_proposals::run_operator(&config, &arguments[1..]).await
         }
         Owner::HostPackage => match &arguments[1..] {
             [operation, archive] if operation == "gunzip" => {
@@ -471,7 +471,7 @@ async fn run() -> Result<(), Error> {
             Ok(())
         }
         Owner::Project => {
-            exit_status(safeyolo_proxy::project::run(&config, &text_args()?[1..]).await?)
+            exit_status(safeyolo_coord_runtime::project::run(&config, &text_args()?[1..]).await?)
         }
         Owner::Host | Owner::Operator | Owner::Watch => {
             let arguments = text_args()?;
@@ -514,7 +514,7 @@ async fn run() -> Result<(), Error> {
         Owner::Lab => {
             exit_status(safeyolo_cli_commands::lab::run(config, &text_args()?[1..]).await?)
         }
-        Owner::Factory => safeyolo_proxy::factory::run(&config, &text_args()?[1..]).await,
+        Owner::Factory => safeyolo_coord_runtime::factory::run(&config, &text_args()?[1..]).await,
         Owner::Dispatch => safeyolo_proxy::dispatch::run(&text_args()?[1..]),
         Owner::Credentials => credential_commands::credentials(&config, &text_args()?[1..]).await,
         Owner::Services => credential_commands::services(&config, &text_args()?[1..]).await,

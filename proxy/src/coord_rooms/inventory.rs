@@ -150,4 +150,5 @@ fn change(
 }
 
 #[cfg(test)]
+#[path = "inventory/tests.rs"]
 mod tests;

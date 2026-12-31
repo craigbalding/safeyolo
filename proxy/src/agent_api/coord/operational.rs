@@ -29,10 +29,7 @@ pub(super) async fn authorized(
     principal: &str,
 ) -> Result<bool, CoordError> {
     let runtime = runtime.ok_or(CoordError::Unavailable)?;
-    let db = runtime
-        .read()
-        .map_err(|_| CoordError::Unavailable)?
-        .coord
+    let db = crate::coord_client(&*runtime.read().map_err(|_| CoordError::Unavailable)?)
         .owner
         .data_dir
         .join("v0.db");

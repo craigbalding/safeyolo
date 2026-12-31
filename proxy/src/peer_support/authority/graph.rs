@@ -187,7 +187,7 @@ fn effect_key(effect: &Effect, facts: &BTreeMap<&str, &Fact>) -> String {
 
 /// The whole-policy caller supplies both complete source projections. Traversal
 /// and typed composition are identical to the support/delegation preview.
-pub(crate) fn compare_policy_authority(before: Snapshot, after: Snapshot) -> Value {
+pub fn compare_policy_authority(before: Snapshot, after: Snapshot) -> Value {
     let mut gaps = BTreeSet::new();
     if before.truncated || after.truncated {
         gaps.insert("authority projection budget reached; further effects are unknown".into());
@@ -218,7 +218,7 @@ pub(crate) fn compare_policy_authority(before: Snapshot, after: Snapshot) -> Val
         "warnings":after.known_influences})
 }
 
-pub(super) struct Change {
+pub struct Change {
     pub owner_instance_id: String,
     pub replaced_source: Option<(String, String)>,
     pub proposed_facts: Vec<Fact>,
@@ -227,7 +227,7 @@ pub(super) struct Change {
     pub revision: String,
 }
 
-pub(super) fn calculate(
+pub fn calculate(
     inventory: Vec<Owner>,
     mut coverage: Vec<Coverage>,
     mut snapshots: Vec<Snapshot>,

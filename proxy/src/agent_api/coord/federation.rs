@@ -620,11 +620,7 @@ pub(crate) async fn authority_metadata(
     selected: &crate::peer_support::authority::Owner,
     query: Value,
 ) -> Result<Value, Error> {
-    let client = runtime
-        .read()
-        .map_err(|_| "runtime unavailable")?
-        .coord
-        .clone();
+    let client = crate::coord_client(&*runtime.read().map_err(|_| "runtime unavailable")?).clone();
     let home_name = selected
         .home
         .as_deref()
@@ -863,7 +859,7 @@ pub(crate) async fn forward_support(
         return error_response(CoordError::Forbidden);
     };
     let client = match state.read() {
-        Ok(runtime) => runtime.coord.clone(),
+        Ok(runtime) => crate::coord_client(&runtime).clone(),
         Err(_) => return error_response(CoordError::Unavailable),
     };
     let (_cancel, cancellation) = tokio::sync::watch::channel(false);
@@ -1378,10 +1374,7 @@ impl Running {
 }
 
 async fn serve(root: &Path, runtime: &crate::RuntimeState) -> Result<(), Error> {
-    let client = runtime
-        .read()
-        .map_err(|_| "runtime unavailable")?
-        .coord
+    let client = crate::coord_client(&*runtime.read().map_err(|_| "runtime unavailable")?)
         .with_runtime(Some(runtime));
     let broker: Value = serde_json::from_slice(&std::fs::read(
         client.owner.data_dir.join("nats/process.json"),

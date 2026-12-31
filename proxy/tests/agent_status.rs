@@ -1,7 +1,7 @@
 use std::{path::Path, process::Command, sync::Arc};
 
+use safeyolo_coord_runtime::agent_api::{Failure, PolicyState, Request, respond_read};
 use safeyolo_proxy::{
-    agent_api::{Failure, PolicyState, Request, respond_read},
     network_guard::Identity,
     policy::{Effect, NetworkRequest, Policy},
     tasks::Registry,

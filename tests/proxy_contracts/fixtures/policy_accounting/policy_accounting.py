@@ -97,7 +97,7 @@ def instrument(root: Path, *, scheduler: bool = False) -> dict[str, int]:
     library = root / "proxy/src/lib.rs"
     source = library.read_text()
     assert "mod policy_accounting;" not in source, "accounting already installed"
-    updates = {library: source.replace("pub mod policy;", "pub mod policy;\nmod policy_accounting;", 1)}
+    updates = {library: source.replace("pub mod policy;", "pub mod policy;\npub mod policy_accounting;", 1)}
     assert updates[library] != source, "policy module declaration moved"
     counts = {}
     # These are the saved-policy readers reached by the selected workload,
@@ -371,7 +371,7 @@ def instrument(root: Path, *, scheduler: bool = False) -> dict[str, int]:
         ):
             path = root / "proxy/src" / relative
             source = updates.get(path, path.read_text())
-            pattern = rf"(^{indent}(?:pub\(crate\) )?async fn {function}\([^{{]+\{{)(.*?)(^{indent}\}})"
+            pattern = rf"(^{indent}(?:pub(?:\(crate\))? )?async fn {function}\([^{{]+\{{)(.*?)(^{indent}\}})"
             source, count = re.subn(
                 pattern,
                 lambda match: (

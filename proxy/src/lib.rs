@@ -8,12 +8,10 @@ pub mod active_requests;
 mod admin_api;
 pub mod admin_support;
 extern crate self as safeyolo_proxy;
-mod admin_listener;
+#[doc(hidden)]
+pub mod admin_listener;
 pub mod admin_shield;
 pub mod agent_activity;
-pub mod agent_api;
-#[doc(hidden)]
-pub mod agent_watch;
 pub mod approvals;
 pub mod audit;
 #[doc(hidden)]
@@ -40,6 +38,7 @@ pub use safeyolo_policy::contracts;
 pub mod coord_rooms;
 pub use safeyolo_coord_client::coord_setup;
 pub mod coord_supervisor;
+pub mod coord_support;
 #[doc(hidden)]
 pub use safeyolo_coord_client::coord_tools;
 pub mod credential_guard;
@@ -58,13 +57,11 @@ pub(crate) mod desktop_session;
 pub mod dispatch;
 pub mod external_ingress;
 pub mod factory;
-pub mod factory_proposals;
 #[doc(hidden)]
 pub mod flow_recorder;
-#[cfg(test)]
-mod flow_runtime_tests;
 pub use safeyolo_flow_store as flow_store;
-mod flow_writer;
+#[doc(hidden)]
+pub mod flow_writer;
 pub mod github_git;
 pub mod grants;
 pub mod guest_acquisition;
@@ -74,12 +71,14 @@ pub use safeyolo_host_platform::guest_commands;
 pub mod host_agents;
 #[doc(hidden)]
 pub mod host_boot;
-mod host_client_auth;
+#[doc(hidden)]
+pub mod host_client_auth;
 pub mod host_commands;
 mod host_events;
 pub mod host_execution;
 mod host_harness;
-mod host_launch;
+#[doc(hidden)]
+pub mod host_launch;
 #[doc(hidden)]
 pub mod host_lifecycle;
 mod host_mounts;
@@ -98,7 +97,8 @@ pub mod operator_output;
 pub mod operator_views;
 mod packet_capture;
 pub use safeyolo_operator_cli::terminal_input;
-mod vm_incidents;
+#[doc(hidden)]
+pub mod vm_incidents;
 
 /// Run the bounded PID-1/shared-home diagnostic without guest SSH.
 pub fn recover_guest_probe(
@@ -149,7 +149,8 @@ pub mod operator_stats;
 pub mod peer_support;
 pub mod policy;
 pub mod policy_feeds;
-mod policy_runtime;
+#[doc(hidden)]
+pub mod policy_runtime;
 pub mod policy_setup;
 pub mod project;
 #[doc(hidden)]
@@ -174,8 +175,6 @@ pub mod request_trace;
 #[path = "../tests/support/runsc_cmdline.rs"]
 mod runsc_cmdline;
 mod security_indicators;
-#[cfg(test)]
-mod service_catalog_tests;
 pub mod services;
 pub mod signals;
 pub use safeyolo_coord_client::ssh_proxy;
@@ -587,7 +586,8 @@ impl ConnectionIdentity {
 pub struct Runtime {
     pub config: Config,
     parent: Option<config::ParentProxy>,
-    tls: Option<Arc<rustls::ClientConfig>>,
+    #[doc(hidden)]
+    pub tls: Option<Arc<rustls::ClientConfig>>,
     tls_h2: Option<Arc<rustls::ClientConfig>>,
     http: Arc<dyn http_support::HttpHandler>,
     certificate_authority: Option<Arc<tls::CertificateAuthority>>,
@@ -609,42 +609,46 @@ pub struct Runtime {
     /// Serialize project admission through durable effect recording. This is
     /// process-local; Docker's other administrators retain their own access.
     docker_projects: Arc<tokio::sync::Mutex<()>>,
-    diagnostic_retention: Arc<peer_support::diagnostics::Retention>,
     /// Keep cancelled check cleanup joined across policy reload and shutdown.
     check_tasks: Arc<std::sync::Mutex<tokio::task::JoinSet<()>>>,
     credential_guard: Option<credential_guard::CredentialGuard>,
     credential_key_empty: bool,
-    tasks: tasks::Registry,
-    service_mutations: admin_support::ServiceMutationOwner,
+    #[doc(hidden)]
+    pub tasks: tasks::Registry,
+    pub service_mutations: admin_support::ServiceMutationOwner,
     /// Failed catalogue attempts must remain visible while accepted policy stays active.
     pub service_reload: Arc<RwLock<services::CatalogReload>>,
     admin_address: Option<std::net::SocketAddr>,
     operator_event_address: Option<std::net::SocketAddr>,
     operator_feed_health: Arc<std::sync::Mutex<operator_events::Health>>,
     configuration_revision: uuid::Uuid,
-    admin_shield: admin_shield::AdminShield,
+    #[doc(hidden)]
+    pub admin_shield: admin_shield::AdminShield,
     network_guard: network_guard::NetworkGuard,
     circuits: circuits::CircuitBreaker,
     pub test_context: test_context::TestContext,
-    flow_recorder: Arc<flow_recorder::FlowRecorder>,
-    traffic_view: Arc<traffic_view::TrafficView>,
-    audit: Arc<audit::Writer>,
-    connection_events: Option<Arc<connection_events::ConnectionEvents>>,
+    #[doc(hidden)]
+    pub flow_recorder: Arc<flow_recorder::FlowRecorder>,
+    pub traffic_view: Arc<traffic_view::TrafficView>,
+    pub audit: Arc<audit::Writer>,
+    pub connection_events: Option<Arc<connection_events::ConnectionEvents>>,
     active_requests: Arc<active_requests::ActiveRequests>,
     proxy_latency: Arc<proxy_latency::ProxyLatency>,
     prompt_exposure: Arc<prompt_injection::Exposure>,
     request_logger: Arc<request_logger::RequestLogger>,
     agent_activity: Arc<agent_activity::AgentActivity>,
     pub metrics: Arc<metrics::Metrics>,
-    traces: Arc<trace::TraceStore>,
-    memory_monitor: Arc<memory_monitor::MemoryMonitor>,
-    /// Runtime-scoped facade over the process-owned SQLite/NATS coordination
-    /// substrate. Runtime reloads replace this facade while its owner,
-    /// transport, namespace, and cleanup remain stable.
-    pub coord: Arc<agent_api::CoordClient>,
+    #[doc(hidden)]
+    pub traces: Arc<trace::TraceStore>,
+    #[doc(hidden)]
+    pub memory_monitor: Arc<memory_monitor::MemoryMonitor>,
+    /// Runtime-scoped coordination port injected above `safeyolo-proxy-runtime`.
+    /// Reloads call `after_reload` so the underlying process-owned transport,
+    /// namespace, diagnostic retention, and cleanup remain stable.
+    pub coord: Arc<dyn coord_support::CoordRuntimePort>,
     approval_outcomes: Arc<dyn approvals::outcome_port::ApprovalOutcomePort>,
     via_token: String,
-    instance_id: String,
+    pub instance_id: String,
 }
 
 impl Runtime {
@@ -791,6 +795,9 @@ impl Runtime {
         http: Arc<dyn http_support::HttpHandler>,
     ) -> Result<Self, Error> {
         let http = previous.map_or(http, |runtime| runtime.http.after_reload());
+        let coord = previous.map_or_else(coord_support::noop_coord, |runtime| {
+            runtime.coord.after_reload(&config)
+        });
         let approval_outcomes = previous
             .map_or_else(approvals::outcome_port::default_outcomes, |runtime| {
                 runtime.approval_outcomes.clone()
@@ -800,6 +807,58 @@ impl Runtime {
             default_via,
             previous,
             http,
+            coord,
+            approval_outcomes,
+            admin_address,
+            None,
+            None,
+            &mut None,
+        )
+    }
+
+    #[cfg(any(test, feature = "runtime-tests"))]
+    pub fn new_with_coord(
+        config: Config,
+        default_via: &str,
+        previous: Option<&Runtime>,
+        admin_address: Option<std::net::SocketAddr>,
+        coord: Arc<dyn coord_support::CoordRuntimePort>,
+    ) -> Result<Self, Error> {
+        struct NoopHttp;
+        impl http_support::HttpHandler for NoopHttp {
+            fn after_reload(&self) -> Arc<dyn http_support::HttpHandler> {
+                Arc::new(NoopHttp)
+            }
+            fn clear(&self) {}
+            fn shutdown(&self) -> http_support::ShutdownFuture<'_> {
+                Box::pin(async {})
+            }
+            fn serve_request(
+                &self,
+                _runtime: Arc<Runtime>,
+                _state: RuntimeState,
+                _identity: ConnectionIdentity,
+                _request: hyper::Request<hyper::body::Incoming>,
+                _upgrades: UpgradeTasks,
+            ) -> http_support::RequestFuture {
+                Box::pin(async { unreachable!("noop HTTP handler in non-HTTP test") })
+            }
+        }
+        let http: Arc<dyn http_support::HttpHandler> = previous.map_or_else(
+            || Arc::new(NoopHttp) as _,
+            |runtime| runtime.http.after_reload(),
+        );
+        let coord = previous.map_or(coord, |runtime| runtime.coord.after_reload(&config));
+        let approval_outcomes = previous
+            .map_or_else(approvals::outcome_port::default_outcomes, |runtime| {
+                runtime.approval_outcomes.clone()
+            });
+        Self::load(
+            config,
+            default_via,
+            previous,
+            http,
+            coord,
             approval_outcomes,
             admin_address,
             None,
@@ -901,6 +960,7 @@ impl Runtime {
         default_via: &str,
         previous: Option<&Runtime>,
         http: Arc<dyn http_support::HttpHandler>,
+        coord: Arc<dyn coord_support::CoordRuntimePort>,
         approval_outcomes: Arc<dyn approvals::outcome_port::ApprovalOutcomePort>,
         admin_address: Option<std::net::SocketAddr>,
         event_address: Option<std::net::SocketAddr>,
@@ -1147,30 +1207,6 @@ impl Runtime {
             let memory_monitor = previous
                 .map(|runtime| runtime.memory_monitor.clone())
                 .unwrap_or_else(|| Arc::new(memory_monitor::MemoryMonitor::new()));
-            let coord = previous
-                .map(|runtime| {
-                    Arc::new(
-                        agent_api::CoordClient::with_owner(
-                            runtime.coord.owner(),
-                            config.policy_file.clone(),
-                        )
-                        .with_instance_root(config.native_config_dir.as_deref())
-                        .with_collaboration_config(config.collaboration.clone()),
-                    )
-                })
-                .unwrap_or_else(|| {
-                    Arc::new(
-                        agent_api::CoordClient::new(
-                            config.policy_file.clone(),
-                            config
-                                .native_config_dir
-                                .as_ref()
-                                .map(|_| config.data_dir().join("coord")),
-                        )
-                        .with_instance_root(config.native_config_dir.as_deref())
-                        .with_collaboration_config(config.collaboration.clone()),
-                    )
-                });
             let flow_recorder = match previous {
                 Some(runtime) => runtime.flow_recorder.clone(),
                 None => Arc::new(flow_recorder::FlowRecorder::start(
@@ -1275,9 +1311,6 @@ impl Runtime {
                 gateway_grant_view,
                 check_tasks: previous
                     .map(|runtime| runtime.check_tasks.clone())
-                    .unwrap_or_default(),
-                diagnostic_retention: previous
-                    .map(|runtime| runtime.diagnostic_retention.clone())
                     .unwrap_or_default(),
                 docker_projects: previous
                     .map(|runtime| runtime.docker_projects.clone())
@@ -1520,7 +1553,7 @@ pub fn apply_native_policy(
 /// An approval edits the latest locked source through the same activation and
 /// rollback transaction as policy apply. Gateway/store, file and runtime locks
 /// retain their existing order. A repeated decision does not publish a policy.
-pub(crate) fn edit_native_policy<T>(
+pub fn edit_native_policy<T>(
     state: &RuntimeState,
     skip_unchanged: bool,
     prepare: impl FnOnce(&str) -> std::result::Result<(T, String), approvals::ApprovalError>,
@@ -1740,7 +1773,8 @@ pub fn native_policy_activation(
 
 /// A baseline or catalog change uses the same preparation and publication
 /// boundary as an Admin API apply, under the latest generation and counters.
-fn reload_native_policy(
+#[doc(hidden)]
+pub fn reload_native_policy(
     state: &RuntimeState,
     registry: Option<Arc<services::Registry>>,
 ) -> Result<bool, Error> {
@@ -1954,7 +1988,7 @@ pub fn activate_registered_task(
 /// Resume only an exact task selected by a trusted authority owner. Keep its
 /// identity check, compilation, durable registry and runtime publication under
 /// the same state lock as ordinary task activation.
-pub(crate) fn resume_host_task(
+pub fn resume_host_task(
     state: &RuntimeState,
     select: impl FnOnce(&Runtime) -> Result<(String, Value), Error>,
 ) -> Result<(), Error> {
@@ -2218,7 +2252,8 @@ fn load_service_catalog(
     }
 }
 
-fn record_service_problem(writer: &audit::Writer, problem: &services::ServiceLoadProblem) {
+#[doc(hidden)]
+pub fn record_service_problem(writer: &audit::Writer, problem: &services::ServiceLoadProblem) {
     let filename = problem
         .path
         .file_name()
@@ -2658,9 +2693,12 @@ type PreparedListeners = HashMap<PathBuf, (Arc<UnixListener>, SocketPath)>;
 pub struct Proxy {
     runtime: Arc<RwLock<Arc<Runtime>>>,
     listeners: HashMap<PathBuf, RunningListener>,
-    ingress_bindings: HashMap<String, external_ingress::Running>,
-    ingress_peers: Arc<external_ingress::Peers>,
-    admin: Option<admin_listener::Running>,
+    #[doc(hidden)]
+    pub ingress_bindings: HashMap<String, external_ingress::Running>,
+    #[doc(hidden)]
+    pub ingress_peers: Arc<external_ingress::Peers>,
+    #[doc(hidden)]
+    pub admin: Option<admin_listener::Running>,
     capture: Option<packet_capture::Running>,
     command_centre_share: Option<command_centre::Publication>,
     draining: Vec<JoinHandle<()>>,
@@ -2670,9 +2708,12 @@ pub struct Proxy {
     resource_sampling: Option<operator_stats::resources::Sampling>,
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     heap_release: Option<heap_release::HeapRelease>,
-    service_files: Option<services::CatalogMetadata>,
-    service_check_at: Option<tokio::time::Instant>,
-    policy_check_at: Option<tokio::time::Instant>,
+    #[doc(hidden)]
+    pub service_files: Option<services::CatalogMetadata>,
+    #[doc(hidden)]
+    pub service_check_at: Option<tokio::time::Instant>,
+    #[doc(hidden)]
+    pub policy_check_at: Option<tokio::time::Instant>,
     feed_refresh: policy_feeds::Refresh,
     lifecycle: Box<dyn proxy_lifecycle::ProxyLifecycle>,
 }
@@ -2680,7 +2721,15 @@ pub struct Proxy {
 impl Proxy {
     #[cfg(test)]
     async fn start(config: Config) -> Result<Self, Error> {
-        Self::start_with_handlers(config, admin_api::route, http::handler()).await
+        Self::start_with_ports(
+            config,
+            admin_api::route,
+            http::handler(),
+            coord_support::noop_coord(),
+            proxy_lifecycle::default_lifecycle(),
+            approvals::outcome_port::default_outcomes(),
+        )
+        .await
     }
 
     pub async fn start_with_handlers(
@@ -2692,6 +2741,7 @@ impl Proxy {
             config,
             admin_router,
             http,
+            coord_support::noop_coord(),
             proxy_lifecycle::default_lifecycle(),
             approvals::outcome_port::default_outcomes(),
         )
@@ -2702,6 +2752,7 @@ impl Proxy {
         mut config: Config,
         admin_router: admin_support::AdminRouter,
         http: Arc<dyn http_support::HttpHandler>,
+        coord: Arc<dyn coord_support::CoordRuntimePort>,
         lifecycle: Box<dyn proxy_lifecycle::ProxyLifecycle>,
         approval_outcomes: Arc<dyn approvals::outcome_port::ApprovalOutcomePort>,
     ) -> Result<Self, Error> {
@@ -2734,6 +2785,7 @@ impl Proxy {
                     &default_via,
                     None,
                     http,
+                    coord,
                     approval_outcomes,
                     admin_address,
                     event_address,
@@ -3126,7 +3178,8 @@ impl Proxy {
         result
     }
 
-    fn publish_policy(
+    #[doc(hidden)]
+    pub fn publish_policy(
         &self,
         previous: &Runtime,
         policy: policy::Policy,
@@ -3193,6 +3246,7 @@ impl Proxy {
             &self.default_via,
             Some(&previous),
             previous.http.after_reload(),
+            previous.coord.after_reload(&config),
             previous.approval_outcomes.clone(),
             self.admin.as_ref().map(admin_listener::Running::address),
             self.admin

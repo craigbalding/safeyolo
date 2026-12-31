@@ -284,7 +284,7 @@ fn timestamp() -> String {
 
 /// Current and historical records remain separately filterable after narrowing.
 /// A retained collection never embeds a broader history behind one current row.
-pub(crate) async fn disclose(
+pub async fn disclose(
     state: &RuntimeState,
     grant: &crate::policy::support::Grant,
     deep: bool,

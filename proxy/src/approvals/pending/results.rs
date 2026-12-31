@@ -2,16 +2,16 @@
 //! the canonical approval, independently of the broker and its projections.
 use super::*;
 
-pub(crate) const RETAIN_SECONDS: i64 = 7 * 24 * 60 * 60;
-pub(crate) const PAGE: usize = 64;
+pub const RETAIN_SECONDS: i64 = 7 * 24 * 60 * 60;
+pub const PAGE: usize = 64;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Delivery {
-    pub(crate) attention_id: String,
+pub struct Delivery {
+    pub attention_id: String,
     pub(crate) expires_at: Option<i64>,
     pub(crate) withheld: bool,
-    pub(crate) stream_sequence: Option<u64>,
+    pub stream_sequence: Option<u64>,
 }
 
 impl Delivery {
@@ -24,7 +24,7 @@ impl Delivery {
         }
     }
 
-    pub(crate) fn admit(&mut self, current: bool, terminal_at: Option<i64>) -> bool {
+    pub fn admit(&mut self, current: bool, terminal_at: Option<i64>) -> bool {
         if let Some(terminal_at) = terminal_at {
             self.expires_at
                 .get_or_insert(terminal_at.saturating_add(RETAIN_SECONDS));
@@ -50,19 +50,19 @@ pub(crate) fn now() -> i64 {
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Reference {
-    pub(crate) approval_id: String,
-    pub(crate) source: String,
-    pub(crate) agent_id: String,
-    pub(crate) attention_id: String,
+pub struct Reference {
+    pub approval_id: String,
+    pub source: String,
+    pub agent_id: String,
+    pub attention_id: String,
 }
 
 #[derive(Clone)]
-pub(crate) struct Ready {
-    pub(crate) scan_position: i64,
-    pub(crate) reference: Reference,
-    pub(crate) delivery: Delivery,
-    pub(crate) outcome: String,
+pub struct Ready {
+    pub scan_position: i64,
+    pub reference: Reference,
+    pub delivery: Delivery,
+    pub outcome: String,
 }
 
 impl Record {
@@ -194,7 +194,7 @@ impl Record {
 impl Store {
     /// A bounded scan also materializes expiry and recovered committed decisions
     /// while the requester is offline. No per-request polling is required.
-    pub(crate) fn result_page(
+    pub fn result_page(
         &self,
         policy: &Policy,
         after: i64,
@@ -244,7 +244,7 @@ impl Store {
         Ok((next, ready))
     }
 
-    pub(crate) fn result(
+    pub fn result(
         &self,
         reference: &Reference,
         policy: &Policy,
@@ -266,7 +266,7 @@ impl Store {
         Ok(ready)
     }
 
-    pub(crate) fn result_published(&self, reference: &Reference, sequence: u64) -> Result<()> {
+    pub fn result_published(&self, reference: &Reference, sequence: u64) -> Result<()> {
         if reference.source == "review" {
             return Ok(());
         }

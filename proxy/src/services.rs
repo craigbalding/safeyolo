@@ -975,7 +975,7 @@ impl GatewaySnapshot {
 
     /// Answer one advertised collaboration label without copying token,
     /// credential, account, host or route inventories out of this owner.
-    pub(crate) fn room_capability_authorized(
+    pub fn room_capability_authorized(
         &self,
         agent: &str,
         id: &str,
@@ -1018,12 +1018,7 @@ impl GatewaySnapshot {
 
     /// Select only a saved token for this exact adopted check dependency.
     /// Normal selection still verifies its current route, host and authority.
-    pub(crate) fn capability_token(
-        &self,
-        agent: &str,
-        service: &str,
-        capability: &str,
-    ) -> Option<Secret> {
+    pub fn capability_token(&self, agent: &str, service: &str, capability: &str) -> Option<Secret> {
         self.tokens
             .iter()
             .zip(&self.token_timestamps)
@@ -1215,7 +1210,7 @@ impl GatewaySnapshot {
     /// Project the existing caller-visible catalog without copying secret fields
     /// into discovery output. Definition effects stay undisclosed when their
     /// configured contents have no existing disclosure grant.
-    pub(crate) fn policy_capabilities(&self, agent: &str) -> Result<Value, ServiceViewError> {
+    pub fn policy_capabilities(&self, agent: &str) -> Result<Value, ServiceViewError> {
         let encoded = self.agent_services_json(agent)?;
         let visible = GatewayJson(
             serde_json::from_str(encoded.expose_secret())
@@ -1237,7 +1232,7 @@ impl GatewaySnapshot {
 
     /// Call only after `agent_services_json` succeeds for the same agent. This
     /// borrows binding names without parsing or copying the returned secrets.
-    pub(crate) fn available_services(&self, agent: &str) -> Value {
+    pub fn available_services(&self, agent: &str) -> Value {
         let Some(registry) = &self.registry else {
             return Value::Array(Vec::new());
         };

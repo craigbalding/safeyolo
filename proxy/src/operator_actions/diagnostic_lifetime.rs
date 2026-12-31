@@ -5,7 +5,7 @@ use crate::approvals::{Result, invalid};
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum Lifetime {
+pub enum Lifetime {
     Timed {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         calls: Option<u32>,
@@ -75,7 +75,7 @@ impl Lifetime {
     }
 }
 
-pub(crate) fn standing_action(action: &Value) -> bool {
+pub fn standing_action(action: &Value) -> bool {
     super::diagnostic_action(&action["action_id"])
         && Lifetime::parse(&action["diagnostic_lifetime"]).is_ok_and(Lifetime::standing)
 }
