@@ -421,7 +421,19 @@ pub(crate) fn resolve(
             if triage && reviewer.is_some() {
                 return Err(invalid("host diagnostics require a host operator decision"));
             }
-            let delegated = reviewer.map(|(run, name)| pending::delegation::authorize(&policy, record, run, name, option.unwrap_or("once"))).transpose()?;
+            let outcomes = crate::approvals::outcome_port::for_state(Some(state));
+            let delegated = reviewer
+                .map(|(run, name)| {
+                    pending::delegation::authorize(
+                        &policy,
+                        record,
+                        run,
+                        name,
+                        option.unwrap_or("once"),
+                        outcomes.as_ref(),
+                    )
+                })
+                .transpose()?;
             if record.status != "pending" { return Ok(()); }
             if matches!(decision, Decision::Approve) {
                 let receipt = match record.committed(&policy)? {

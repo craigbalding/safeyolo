@@ -66,8 +66,12 @@ pub(crate) struct Ready {
 }
 
 impl Record {
-    fn review_references(&self, policy: &Policy) -> Result<Vec<Ready>> {
-        if self.status != "pending" || self.current_status(policy)? != "pending" {
+    fn review_references(
+        &self,
+        policy: &Policy,
+        outcomes: &dyn crate::approvals::outcome_port::ApprovalOutcomePort,
+    ) -> Result<Vec<Ready>> {
+        if self.status != "pending" || self.current_status_with(policy, outcomes)? != "pending" {
             return Ok(vec![]);
         }
         let mut reviewers = std::collections::BTreeMap::new();
@@ -228,7 +232,7 @@ impl Store {
                 result.scan_position = position;
                 ready.push(result);
             }
-            for mut result in record.review_references(policy)? {
+            for mut result in record.review_references(policy, outcomes)? {
                 result.scan_position = position;
                 ready.push(result);
             }
@@ -250,7 +254,7 @@ impl Store {
         self.decide(&reference.approval_id, |record| {
             if reference.source == "review" {
                 ready = record
-                    .review_references(policy)?
+                    .review_references(policy, outcomes)?
                     .into_iter()
                     .find(|ready| ready.reference == *reference);
             }

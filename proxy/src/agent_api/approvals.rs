@@ -503,8 +503,20 @@ async fn delegated<B: Body<Data = Bytes> + Unpin>(
             if input.decision=="defer" {
                 let policy=state.read().map_err(|_| crate::approvals::invalid("runtime unavailable"))?.policy.clone().ok_or_else(||crate::approvals::invalid("policy unavailable"))?;
                 let record=pending::lookup(&writer,&id)?.ok_or_else(||crate::approvals::invalid("approval unavailable"))?;
-                delegation::authorize(&policy,&record,&reviewer,&input.delegation,&input.option)?;
-                let mut view=json!({"approval_id":record.approval_id,"status":record.current_status(&policy)?,"permission_changed":false});
+                let outcomes = crate::approvals::outcome_port::for_state(Some(&state));
+                delegation::authorize(
+                    &policy,
+                    &record,
+                    &reviewer,
+                    &input.delegation,
+                    &input.option,
+                    outcomes.as_ref(),
+                )?;
+                let mut view = json!({
+                    "approval_id": record.approval_id,
+                    "status": record.current_status_with(&policy, outcomes.as_ref())?,
+                    "permission_changed": false,
+                });
                 if record.authority.action["kind"]=="operator_action" {
                     let current=pending::current_view(&writer,&policy,&record,Some(&state))?;
                     view["status"]=current["status"].clone();
@@ -620,7 +632,8 @@ pub(crate) async fn remote(
             let record = pending::lookup(writer, id)?
                 .ok_or_else(|| crate::approvals::invalid("approval unavailable"))?;
             if !reading {
-                if delegation::eligible(&policy, &record, &caller).is_empty() {
+                let outcomes = crate::approvals::outcome_port::for_state(Some(state));
+                if delegation::eligible(&policy, &record, &caller, outcomes.as_ref()).is_empty() {
                     return Err(crate::approvals::invalid("reviewer authority changed"));
                 }
                 return Ok(serde_json::Value::Null);

@@ -15,17 +15,6 @@ pub(crate) fn authorize(
     reviewer: &crate::peer_support::Caller,
     name: &str,
     option: &str,
-) -> Result<IssuedAccess> {
-    let outcomes = crate::approvals::outcome_port::default_outcomes();
-    authorize_with(policy, record, reviewer, name, option, outcomes.as_ref())
-}
-
-pub(crate) fn authorize_with(
-    policy: &Policy,
-    record: &Record,
-    reviewer: &crate::peer_support::Caller,
-    name: &str,
-    option: &str,
     outcomes: &dyn crate::approvals::outcome_port::ApprovalOutcomePort,
 ) -> Result<IssuedAccess> {
     if !reviewer.current(policy) {
@@ -134,13 +123,14 @@ pub(crate) fn eligible(
     policy: &Policy,
     record: &Record,
     reviewer: &crate::peer_support::Caller,
+    outcomes: &dyn crate::approvals::outcome_port::ApprovalOutcomePort,
 ) -> Vec<(String, String)> {
     policy
         .delegations()
-        .iter()
-        .flat_map(|(name, _)| {
+        .keys()
+        .flat_map(|name| {
             record.authority.options.iter().filter_map(|option| {
-                authorize(policy, record, reviewer, name, &option.id)
+                authorize(policy, record, reviewer, name, &option.id, outcomes)
                     .ok()
                     .map(|_| (name.clone(), option.id.clone()))
             })
@@ -154,9 +144,10 @@ pub(crate) fn list(
     state: &crate::RuntimeState,
     reviewer: &crate::peer_support::Caller,
 ) -> Result<Value> {
+    let outcomes = crate::approvals::outcome_port::for_state(Some(state));
     let mut views = vec![];
     writer.approvals().for_each_stored_pending(|record| {
-        let choices = eligible(policy, record, reviewer);
+        let choices = eligible(policy, record, reviewer, outcomes.as_ref());
         if choices.is_empty() {
             return Ok(());
         }
@@ -170,6 +161,7 @@ pub(crate) fn list(
                 reviewer,
                 &choices,
                 Some(&current),
+                outcomes.as_ref(),
             )?);
         }
         Ok(())
@@ -187,13 +179,24 @@ pub(crate) fn view(
     state: &crate::RuntimeState,
     reviewer: &crate::peer_support::Caller,
 ) -> Result<Value> {
-    let choices = eligible(policy, record, reviewer);
+    let outcomes = crate::approvals::outcome_port::for_state(Some(state));
+    let choices = eligible(policy, record, reviewer, outcomes.as_ref());
     if choices.is_empty() {
         return Err(invalid("approval unavailable"));
     }
-    reviewer_view(writer, policy, record, state, reviewer, &choices, None)
+    reviewer_view(
+        writer,
+        policy,
+        record,
+        state,
+        reviewer,
+        &choices,
+        None,
+        outcomes.as_ref(),
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn reviewer_view(
     writer: &crate::audit::Writer,
     policy: &Policy,
@@ -202,6 +205,7 @@ fn reviewer_view(
     reviewer: &crate::peer_support::Caller,
     choices: &[(String, String)],
     current: Option<&Value>,
+    outcomes: &dyn crate::approvals::outcome_port::ApprovalOutcomePort,
 ) -> Result<Value> {
     let option = Some(choices[0].1.as_str());
     let mut view = match current {
@@ -213,7 +217,7 @@ fn reviewer_view(
     // Authority may change during explanation I/O. Recheck each offered choice
     // immediately before returning its delegation-specific details.
     let choices: Vec<_>=choices.iter().map(|(name,option)| {
-        let issued=authorize(policy,record,reviewer,name,option)?;
+        let issued=authorize(policy,record,reviewer,name,option,outcomes)?;
         let mut choice = json!({"delegation":name,"delegation_revision":issued.delegation_revision,"option":option,
             "grant_expires_if_issued_now":issued.expires_at,"grant_seconds":policy.delegations()[name].grant_seconds,"worker_run":issued.beneficiary,
             "delegation_expires_at":policy.delegations()[name].expires_at});

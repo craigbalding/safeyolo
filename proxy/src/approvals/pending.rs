@@ -1548,7 +1548,9 @@ pub(crate) fn check_active(state: &crate::RuntimeState, record: &Record) -> Resu
         Vec::new()
     };
     Ok(matches!(
-        record.current_status(policy)?.as_str(),
+        record
+            .current_status_with(policy, runtime.approval_outcomes().as_ref())?
+            .as_str(),
         "pending" | "challenged"
     ) && gateway::credentials_current(&runtime, record)?
         && route_challenge::assessment_current(policy, record, &grants)?)
@@ -1608,11 +1610,12 @@ pub(crate) fn check_saved_grants(
             return Ok(false);
         }
     }
+    let outcomes = runtime.approval_outcomes().as_ref();
     Ok(matches!(
-        record.current_status(policy)?.as_str(),
+        record.current_status_with(policy, outcomes)?.as_str(),
         "pending" | "challenged"
     ) && matches!(
-        record.current_status(&saved)?.as_str(),
+        record.current_status_with(&saved, outcomes)?.as_str(),
         "pending" | "challenged"
     ) && gateway::credentials_current(&runtime, record)?
         && route_challenge::assessment_current(policy, record, grants)?
@@ -1691,7 +1694,7 @@ pub(crate) fn resolve_as(
         }
         let delegated = reviewer
             .map(|(reviewer, name)| {
-                delegation::authorize_with(
+                delegation::authorize(
                     &policy,
                     record,
                     reviewer,

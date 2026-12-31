@@ -335,7 +335,7 @@ impl ApprovalOutcomePort for RuntimeApprovalOutcomes {
                     .map(|caller| (caller, reviewer.delegation.as_str()))
             })
             .transpose()
-            .map_err(unavailable)?;
+            .map_err(|_| invalid("reviewer identity unavailable"))?;
         let caller_ref = caller
             .as_ref()
             .map(|(caller, delegation)| (caller, *delegation));
@@ -427,8 +427,13 @@ pub fn default_outcomes() -> Arc<dyn ApprovalOutcomePort> {
 /// to the default implementation when called without a live runtime.
 pub(crate) fn for_state(state: Option<&RuntimeState>) -> Arc<dyn ApprovalOutcomePort> {
     state
-        .and_then(|state| state.read().ok())
-        .map(|runtime| runtime.approval_outcomes().clone())
+        .map(|state| {
+            state
+                .read()
+                .unwrap_or_else(|error| error.into_inner())
+                .approval_outcomes()
+                .clone()
+        })
         .unwrap_or_else(default_outcomes)
 }
 
@@ -680,8 +685,14 @@ mod tests {
         .await
         .unwrap();
 
-        // Reload removing alice must preserve the injected port and invoke revocation through it.
-        std::fs::write(&policy_path, "[agents]\n").unwrap();
+        // Reload removing alice (while keeping bob) must preserve the injected
+        // port and invoke revocation through it.
+        let bob_id = "ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        std::fs::write(
+            &policy_path,
+            format!("[agents.bob]\nagent_id = \"{bob_id}\"\n"),
+        )
+        .unwrap();
         proxy.reload(config).await.unwrap();
         assert_eq!(
             *port.revoked_identities.lock().unwrap(),
@@ -693,7 +704,7 @@ mod tests {
         let writer = runtime.audit().clone();
         let policy = runtime.policy.as_deref().unwrap();
         let authority = crate::approvals::pending::Authority {
-            action: json!({"kind": "signal_response", "agent": "alice", "agent_id": "agent-1"}),
+            action: json!({"kind": "signal_response", "agent": "bob", "agent_id": bob_id}),
             revision: "signal-rev-stub".into(),
             method: "POST".into(),
             scheme: "https".into(),
@@ -712,6 +723,42 @@ mod tests {
             .approvals()
             .submit(authority, "req-stub", policy)
             .unwrap();
+
+        // current_view and inspect with Some(&state) use the injected port
+        // (matching "signal-rev-stub" -> "pending"), whereas None falls back to
+        // default_outcomes() (no live signal -> "superseded").
+        let live_view =
+            crate::approvals::pending::current_view(&writer, policy, &record, Some(&state))
+                .unwrap();
+        assert_eq!(live_view["status"], json!("pending"));
+        let fallback_view =
+            crate::approvals::pending::current_view(&writer, policy, &record, None).unwrap();
+        assert_eq!(fallback_view["status"], json!("superseded"));
+        let inspected =
+            crate::approvals::pending::inspect(&writer, policy, &record, Some(&state)).unwrap();
+        assert_eq!(inspected["status"], json!("pending"));
+
+        // Store::result_page and Store::result route refresh_result and
+        // review_references status checks through the supplied port.
+        let before_revs = port.signal_revisions.load(Ordering::SeqCst);
+        let (_next, _ready) = writer
+            .approvals()
+            .result_page(policy, 0, port.as_ref())
+            .unwrap();
+        assert!(port.signal_revisions.load(Ordering::SeqCst) > before_revs);
+        let before_result_revs = port.signal_revisions.load(Ordering::SeqCst);
+        let review_ref = crate::approvals::pending::results::Reference {
+            approval_id: record.approval_id.clone(),
+            source: "review".into(),
+            agent_id: "agent-1".into(),
+            attention_id: "att-1".into(),
+        };
+        let _ = writer
+            .approvals()
+            .result(&review_ref, policy, port.as_ref())
+            .unwrap();
+        assert!(port.signal_revisions.load(Ordering::SeqCst) > before_result_revs);
+
         let result = crate::approvals::pending::resolve_as(
             &state,
             &writer,
@@ -726,6 +773,58 @@ mod tests {
         assert_eq!(result.0, 200);
         assert_eq!(result.1["stubbed"], json!(true));
         assert_eq!(port.signal_resolves.load(Ordering::SeqCst), 1);
+
+        // Malformed DelegationReviewer returns ErrorKind::Invalid (not Io).
+        let malformed = DelegationReviewer {
+            caller: json!({"unexpected": true}),
+            delegation: "support".into(),
+        };
+        let err = RuntimeApprovalOutcomes
+            .resolve_operator_action(
+                &state,
+                &writer,
+                &record.approval_id,
+                Decision::Approve,
+                Some("once"),
+                Some(&malformed),
+            )
+            .unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Invalid);
+
         proxy.shutdown().await;
+    }
+
+    #[test]
+    fn delegation_reviewer_caller_round_trip_preserves_local_and_remote_identities() {
+        let local = crate::peer_support::Caller::local(&crate::host_runs::AgentRun {
+            agent: "alice".into(),
+            agent_id: "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+            run_id: "11111111111111111111111111111111".into(),
+        });
+        let local_value = serde_json::to_value(&local).unwrap();
+        let local_back: crate::peer_support::Caller = serde_json::from_value(local_value).unwrap();
+        assert_eq!(local_back.run, local.run);
+        assert!(local_back.remote.is_none());
+
+        let remote = crate::peer_support::Caller {
+            run: local.run.clone(),
+            remote: Some(crate::coord_rooms::federation::RemoteAgent {
+                instance_id: "inst-remote".into(),
+                agent_id: "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+                principal_id: "principal-remote".into(),
+                display_name: "Alice Remote".into(),
+                epoch: 42,
+            }),
+        };
+        let remote_value = serde_json::to_value(&remote).unwrap();
+        let remote_back: crate::peer_support::Caller =
+            serde_json::from_value(remote_value).unwrap();
+        assert_eq!(remote_back.run, remote.run);
+        let back_remote = remote_back.remote.expect("remote identity preserved");
+        assert_eq!(back_remote.instance_id, "inst-remote");
+        assert_eq!(back_remote.agent_id, "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        assert_eq!(back_remote.principal_id, "principal-remote");
+        assert_eq!(back_remote.display_name, "Alice Remote");
+        assert_eq!(back_remote.epoch, 42);
     }
 }
