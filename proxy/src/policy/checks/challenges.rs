@@ -227,11 +227,11 @@ pub(crate) fn binding(policy: &Policy, action: &Value) -> Value {
     json!({"challenges":selected,"checks":definitions,"specifications":specifications})
 }
 
-pub(crate) fn current(policy: &Policy, action: &Value) -> bool {
+pub fn current(policy: &Policy, action: &Value) -> bool {
     action["control_update"] == binding(policy, action)
 }
 
-pub(crate) fn evidence_current(policy: &Policy, record: &pending::Record) -> bool {
+pub fn evidence_current(policy: &Policy, record: &pending::Record) -> bool {
     let checks = policy.named_checks();
     for (name, challenge) in checks
         .route_challenges
@@ -309,7 +309,7 @@ pub(crate) fn evidence_current(policy: &Policy, record: &pending::Record) -> boo
     true
 }
 
-pub(crate) struct Assessment {
+pub struct Assessment {
     pub ready: bool,
     pub denied: bool,
     pub view: Value,
@@ -318,7 +318,7 @@ pub(crate) struct Assessment {
 
 /// Execute in authored order. Questions and findings remain untrusted context
 /// and never create permission; normal approval/current-policy checks follow.
-pub(crate) async fn assess(
+pub async fn assess(
     authority_digest: &str,
     action: &Value,
     answers: &BTreeMap<String, String>,

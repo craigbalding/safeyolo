@@ -13,7 +13,8 @@ use config::{Config, Room, coord_id, hex64, mm_id};
 use recovery::{Failure, Kind, SyncStatus, blocked};
 use render::{OPERATOR_SCHEMA, PROJECTION_SCHEMA};
 use rusqlite::params;
-use safeyolo_proxy::{Error, agent_api::coord::OperatorCoord};
+use safeyolo_coord_runtime::agent_api::coord::OperatorCoord;
+use safeyolo_proxy::Error;
 use serde_json::{Value, json};
 use state::{State, now};
 use std::{

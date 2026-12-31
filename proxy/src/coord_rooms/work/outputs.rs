@@ -10,7 +10,7 @@ pub enum ExecutionOutcome {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct Publication {
+pub struct Publication {
     #[serde(default)]
     pub context: context::Binding,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -28,7 +28,7 @@ pub(crate) struct Publication {
     pub published_at: i64,
 }
 
-pub(crate) fn list(
+pub fn list(
     conn: &mut Connection,
     room: &str,
     actor: Actor<'_>,
@@ -39,7 +39,7 @@ pub(crate) fn list(
     list_with_policy(conn, room, actor, work_id, after_version, limit, None)
 }
 
-pub(crate) fn list_with_policy(
+pub fn list_with_policy(
     conn: &mut Connection,
     room: &str,
     actor: Actor<'_>,

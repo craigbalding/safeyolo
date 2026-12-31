@@ -301,6 +301,33 @@ pub(super) struct Client {
     confirmation_pending: bool,
 }
 
+#[cfg(feature = "runtime-tests")]
+#[doc(hidden)]
+pub struct TestDelegation(Client);
+
+#[cfg(feature = "runtime-tests")]
+impl TestDelegation {
+    pub async fn open(
+        config: &Path,
+        gate_id: &str,
+        run_id: &str,
+        socket_path: PathBuf,
+    ) -> Result<Self, Error> {
+        let delegation = Delegation {
+            gate_id: gate_id.into(),
+            run_id: run_id.into(),
+            socket_path,
+            checks: Vec::new(),
+            bind_policy: false,
+        };
+        Ok(Self(Client::open(config, &delegation).await?))
+    }
+
+    pub async fn close(self) -> Result<(), Error> {
+        self.0.close().await
+    }
+}
+
 impl Client {
     pub(crate) async fn connect_with_checks(
         config: &Path,

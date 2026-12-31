@@ -18,7 +18,8 @@ use tokio::task::{JoinHandle, JoinSet};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Configuration {
+#[doc(hidden)]
+pub struct Configuration {
     spec: PathBuf,
     schedule: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -26,7 +27,7 @@ pub(crate) struct Configuration {
     #[serde(skip_serializing_if = "Option::is_none")]
     window_seconds: Option<u64>,
     #[serde(default)]
-    paused: bool,
+    pub paused: bool,
     #[serde(default)]
     results: Vec<Destination>,
 }
@@ -50,7 +51,8 @@ enum When {
     Failure,
 }
 
-pub(crate) fn configuration(value: &Value) -> Result<Configuration, Error> {
+#[doc(hidden)]
+pub fn configuration(value: &Value) -> Result<Configuration, Error> {
     let config: Configuration = serde_json::from_value(value.clone())?;
     crate::host_lifecycle::scheduled::validate_schedule(
         &config.schedule,
@@ -82,7 +84,8 @@ pub(crate) fn configuration(value: &Value) -> Result<Configuration, Error> {
     Ok(config)
 }
 
-fn configurations(policy: &Path) -> Result<BTreeMap<String, Configuration>, Error> {
+#[doc(hidden)]
+pub fn configurations(policy: &Path) -> Result<BTreeMap<String, Configuration>, Error> {
     let source = std::fs::read_to_string(policy)?;
     let document = crate::policy::parse_toml_with_timestamps(&source)?.0;
     document
@@ -94,7 +97,8 @@ fn configurations(policy: &Path) -> Result<BTreeMap<String, Configuration>, Erro
         .collect()
 }
 
-fn adopted(policy: &Path, config: &Configuration) -> Result<(JobSpec, String), Error> {
+#[doc(hidden)]
+pub fn adopted(policy: &Path, config: &Configuration) -> Result<(JobSpec, String), Error> {
     let path = policy
         .parent()
         .ok_or("job policy has no parent")?
@@ -109,7 +113,8 @@ fn adopted(policy: &Path, config: &Configuration) -> Result<(JobSpec, String), E
     Ok((spec, revision))
 }
 
-fn subject(name: &str) -> String {
+#[doc(hidden)]
+pub fn subject(name: &str) -> String {
     format!(
         "SY_LIFECYCLE.job.schedule.{}",
         crate::policy::checks::content_digest(name.as_bytes())
@@ -123,11 +128,13 @@ fn target(name: &str) -> String {
     )
 }
 
-fn now() -> i64 {
+#[doc(hidden)]
+pub fn now() -> i64 {
     (crate::circuit_runtime::now() * 1000.0) as i64
 }
 
-fn load(conn: &Connection, name: &str) -> Result<Value, Error> {
+#[doc(hidden)]
+pub fn load(conn: &Connection, name: &str) -> Result<Value, Error> {
     let value: Option<String> = conn
         .query_row(
             "SELECT document_json FROM coord_job_schedules WHERE name=?1",
@@ -153,7 +160,8 @@ fn save_run(conn: &Connection, run: &Value) -> Result<(), Error> {
     Ok(())
 }
 
-async fn reconcile(
+#[doc(hidden)]
+pub async fn reconcile(
     root: &Path,
     policy: &Path,
     configs: &BTreeMap<String, Configuration>,
@@ -260,8 +268,10 @@ async fn reconcile_job(
 }
 
 #[derive(Default)]
-pub(crate) struct Follow {
-    task: Option<JoinHandle<Result<(), Error>>>,
+#[doc(hidden)]
+pub struct Follow {
+    #[doc(hidden)]
+    pub task: Option<JoinHandle<Result<(), Error>>>,
     last_error: Option<String>,
 }
 
@@ -274,7 +284,8 @@ impl Drop for Follow {
 }
 
 impl Follow {
-    pub(crate) async fn poll(&mut self, runtime: RuntimeState) -> Result<(), Error> {
+    #[doc(hidden)]
+    pub async fn poll(&mut self, runtime: RuntimeState) -> Result<(), Error> {
         let config = crate::operator_actions::config_path(&runtime)?;
         let root = config
             .parent()
@@ -330,7 +341,8 @@ impl Follow {
 
 /// Claim the broker occurrence before any external effect. A lost executor is
 /// retained as interrupted; neither broker redelivery nor restart repeats it.
-fn claim(
+#[doc(hidden)]
+pub fn claim(
     root: &Path,
     name: &str,
     config: &Configuration,
@@ -369,7 +381,8 @@ fn finish(root: &Path, run: &Value) -> Result<(), Error> {
     save_run(&coord_rooms::open(root)?, run)
 }
 
-fn interrupted(root: &Path) -> Result<(), Error> {
+#[doc(hidden)]
+pub fn interrupted(root: &Path) -> Result<(), Error> {
     let conn = coord_rooms::open(root)?;
     let runs = conn.prepare("SELECT document_json FROM coord_job_runs WHERE json_extract(document_json,'$.state')='running'")?
         .query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
@@ -432,7 +445,8 @@ async fn run(root: PathBuf, runtime: RuntimeState) -> Result<(), Error> {
     }
 }
 
-async fn execute(
+#[doc(hidden)]
+pub async fn execute(
     root: &Path,
     runtime: &RuntimeState,
     name: &str,
@@ -469,13 +483,20 @@ async fn execute(
     run["ended_at"] = json!(now());
     // Persist the complete job evidence before delivering to optional destinations.
     finish(root, &run)?;
-    deliver(root, name, &config, &mut run, &output, failed).await?;
+    let coord = runtime
+        .read()
+        .map_err(|_| -> Error { "runtime read lock poisoned".into() })?
+        .coord
+        .clone();
+    deliver(root, &*coord, name, &config, &mut run, &output, failed).await?;
     run["state"] = json!("completed");
     finish(root, &run)
 }
 
-async fn deliver(
+#[doc(hidden)]
+pub async fn deliver(
     root: &Path,
+    coord: &dyn crate::coord_support::CoordRuntimePort,
     name: &str,
     config: &Configuration,
     run: &mut Value,
@@ -506,13 +527,15 @@ async fn deliver(
                         .unwrap_or("none"),
                     String::from_utf8_lossy(&output[..output.len().min(2048)])
                 );
-                match crate::agent_api::coord::OperatorCoord::open(&host_platform::config_path()) {
-                    Ok(client) => client
-                        .send_job_result(destination.room.as_deref().unwrap(), name, &body)
-                        .await
-                        .map_err(|e| -> Error { e.into() }),
-                    Err(error) => Err(error),
-                }
+                coord
+                    .send_job_result(
+                        &host_platform::config_path(),
+                        destination.room.as_deref().unwrap(),
+                        name,
+                        &body,
+                    )
+                    .await
+                    .map_err(|e| -> Error { Box::new(e) })
             };
             delivery = run["deliveries"].as_array_mut().unwrap().pop().unwrap();
             match effect {
@@ -522,7 +545,7 @@ async fn deliver(
                 }
                 Err(error) => {
                     delivery["state"] = json!(if error
-                        .downcast_ref::<crate::agent_api::coord::OperatorCoordError>()
+                        .downcast_ref::<crate::coord_support::JobDeliveryError>()
                         .is_some_and(|e| e.unknown)
                     {
                         "unknown"
@@ -539,7 +562,8 @@ async fn deliver(
     Ok(())
 }
 
-fn status(root: &Path, name: &str, config: &Configuration) -> Result<Value, Error> {
+#[doc(hidden)]
+pub fn status(root: &Path, name: &str, config: &Configuration) -> Result<Value, Error> {
     coord_rooms::bootstrap(root)?;
     let conn = coord_rooms::open(root)?;
     let receipt = load(&conn, name)?;
@@ -608,7 +632,8 @@ fn write_output(path: &Path, output: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
-pub(crate) async fn command(config_path: &Path, args: &[String]) -> Result<i32, Error> {
+#[doc(hidden)]
+pub async fn command(config_path: &Path, args: &[String]) -> Result<i32, Error> {
     let (name, operation, file) = match args {
         [operation, name, file] if operation == "configure" => {
             (name, operation.as_str(), Some(file))
@@ -674,6 +699,3 @@ pub(crate) async fn command(config_path: &Path, args: &[String]) -> Result<i32, 
         Ok(0)
     }).await
 }
-
-#[cfg(test)]
-mod tests;

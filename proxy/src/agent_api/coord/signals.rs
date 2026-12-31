@@ -169,13 +169,16 @@ pub async fn with_operator_store(
     state: &crate::RuntimeState,
     read: impl FnOnce(&rusqlite::Connection) -> Result<Value, SignalError> + Send + 'static,
 ) -> Result<Value, SignalError> {
-    let db = state
-        .read()
-        .map_err(|_| SignalError(503, "runtime unavailable".into()))?
-        .coord
-        .owner
-        .data_dir
-        .join("v0.db");
+    let db = {
+        let runtime = state
+            .read()
+            .map_err(|_| SignalError(503, "runtime unavailable".into()))?;
+        crate::try_coord_client(&runtime)
+            .ok_or_else(|| SignalError(503, "signal store unavailable".into()))?
+            .owner
+            .data_dir
+            .join("v0.db")
+    };
     tokio::task::spawn_blocking(move || {
         let mut conn =
             open_db(&db, false).map_err(|_| SignalError(503, "signal store unavailable".into()))?;

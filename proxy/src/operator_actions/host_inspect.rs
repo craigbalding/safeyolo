@@ -21,11 +21,11 @@ use serde_json::{Value, json};
 
 use crate::approvals::{Result, invalid};
 
-pub(crate) const ACTION: &str = "host.inspect";
+pub const ACTION: &str = "host.inspect";
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Parameters {
+pub struct Parameters {
     target: Target,
     #[serde(default = "default_ttl")]
     pub ttl_seconds: u32,
@@ -465,7 +465,7 @@ impl Parameters {
     }
 }
 
-pub(crate) fn discovery(grant: Value) -> Value {
+pub fn discovery(grant: Value) -> Value {
     let targets = [
         json!({"type":"object","additionalProperties":false,"required":["kind","id"],
             "properties":{"kind":{"const":"docker_workload"},"id":{"type":"string","pattern":"^[a-f0-9]{64}$"}}}),
@@ -526,18 +526,18 @@ pub(crate) fn available() -> bool {
     cfg!(target_os = "linux") && std::path::Path::new("/proc/stat").is_file()
 }
 
-pub(crate) fn deferred_target(parameters: &Value) -> bool {
+pub fn deferred_target(parameters: &Value) -> bool {
     matches!(
         parameters["target"]["kind"].as_str(),
         Some("disk" | "hardware")
     )
 }
 
-pub(crate) fn instance_id(state: &crate::RuntimeState) -> Option<String> {
+pub fn instance_id(state: &crate::RuntimeState) -> Option<String> {
     instance::current_id(state)
 }
 
-pub(crate) fn check_instance(parameters: &Parameters, state: &crate::RuntimeState) -> Result<()> {
+pub fn check_instance(parameters: &Parameters, state: &crate::RuntimeState) -> Result<()> {
     if let Target::Instance { id } = &parameters.target
         && instance_id(state).as_deref() != Some(id)
     {
@@ -546,7 +546,7 @@ pub(crate) fn check_instance(parameters: &Parameters, state: &crate::RuntimeStat
     Ok(())
 }
 
-pub(crate) fn request_pin(parameters: &Parameters) -> Result<Value> {
+pub fn request_pin(parameters: &Parameters) -> Result<Value> {
     if matches!(
         parameters.target,
         Target::Disk { .. } | Target::Hardware { .. }
@@ -622,7 +622,7 @@ pub(crate) fn validate_pin(parameters: &Parameters, pin: &Value) -> bool {
     }
 }
 
-pub(crate) async fn observe(
+pub async fn observe(
     parameters: Parameters,
     pin: Value,
     view: &str,

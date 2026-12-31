@@ -143,7 +143,7 @@ pub(super) fn validate(config: &Configuration) -> Result<(), Error> {
                     return Err("notification needs explicit recipients".into());
                 }
                 for recipient in recipients {
-                    if !crate::agent_api::coord::valid_agent_id(recipient) {
+                    if !crate::coord_support::valid_agent_id(recipient) {
                         return Err("notification recipients need durable agent IDs".into());
                     }
                 }
@@ -155,7 +155,7 @@ pub(super) fn validate(config: &Configuration) -> Result<(), Error> {
                 requirement,
             } => {
                 name(room)?;
-                if !crate::agent_api::coord::valid_agent_id(assignee)
+                if !crate::coord_support::valid_agent_id(assignee)
                     || title.is_empty()
                     || title.len() > 400
                     || requirement.is_empty()
@@ -1078,6 +1078,7 @@ async fn apply(
             requirement,
         } => {
             let evidence = notify(
+                live.coord.as_ref(),
                 root,
                 config_path,
                 rule_name,
@@ -1117,6 +1118,7 @@ async fn apply(
         }
         Response::Notify { room, recipients } => {
             let receipt = notify(
+                live.coord.as_ref(),
                 root,
                 config_path,
                 rule_name,
@@ -1138,6 +1140,7 @@ async fn apply(
 
 #[allow(clippy::too_many_arguments)]
 async fn notify(
+    coord: &dyn crate::coord_support::CoordRuntimePort,
     root: &Path,
     config_path: &Path,
     rule_name: &str,
@@ -1148,9 +1151,8 @@ async fn notify(
     requirement: Option<&String>,
     reaction: &mut Reaction,
 ) -> Result<Value, Error> {
-    let coord = crate::agent_api::coord::OperatorCoord::open(config_path)?;
     let prepared = if reaction.result["prepared"].is_object() {
-        serde_json::from_value(reaction.result["prepared"].clone())?
+        reaction.result["prepared"].clone()
     } else {
         let assessment = crate::guest_commands::read_state(
             &path(root, rule_name, agent).with_extension("status.json"),
@@ -1161,17 +1163,22 @@ async fn notify(
             "requirement":requirement,"authority":"Evidence and notification grant no execution authority. Execute only within the adopted owner policy."}),
         )?;
         let prepared = coord
-            .prepare_for_agent_ids(room, &body, "text/plain", recipients)
+            .prepare_signal_message(config_path, room, &body, recipients)
             .await?;
         reaction.result = json!({"prepared":prepared});
         save(&path(root, rule_name, agent), reaction)?;
         prepared
     };
-    coord.authorize_prepared(room, &prepared).await?;
-    if let Some(sequence) = coord.find_prepared(room, &prepared).await? {
-        return Ok(json!({"sequence":sequence,"envelope":prepared.envelope,
+    coord
+        .authorize_prepared_signal(config_path, room, &prepared)
+        .await?;
+    if let Some(sequence) = coord
+        .find_prepared_signal(config_path, room, &prepared)
+        .await?
+    {
+        return Ok(json!({"sequence":sequence,"envelope":prepared["envelope"],
             "attention_intent":{"mode":"targeted"},
-            "attention_recipients":prepared.attention_manifest["recipients"],
+            "attention_recipients":prepared["attention_manifest"]["recipients"],
             "attention_status":"not_verified","publication":"reconciled_from_history"}));
     }
     if reaction.result["publish_attempted"] == true {
@@ -1183,7 +1190,9 @@ async fn notify(
     // broker's finite duplicate window. Missing history never permits replay.
     reaction.result["publish_attempted"] = json!(true);
     save(&path(root, rule_name, agent), reaction)?;
-    Ok(coord.publish_prepared(room, &prepared).await?)
+    coord
+        .publish_prepared_signal(config_path, room, &prepared)
+        .await
 }
 
 pub(crate) fn approval_revision(policy: &Policy, action: &Value) -> Option<String> {

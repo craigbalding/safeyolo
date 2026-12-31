@@ -45,16 +45,11 @@ fn append(conn: &Connection, invocation: &mut Invocation) -> Result<(), WorkErro
     Ok(())
 }
 
-pub(crate) fn read(
-    conn: &Connection,
-    room: &str,
-    actor: Actor<'_>,
-    id: &str,
-) -> Result<Value, WorkError> {
+pub fn read(conn: &Connection, room: &str, actor: Actor<'_>, id: &str) -> Result<Value, WorkError> {
     read_with_policy(conn, room, actor, id, None)
 }
 
-pub(crate) fn read_with_policy(
+pub fn read_with_policy(
     conn: &Connection,
     room: &str,
     actor: Actor<'_>,

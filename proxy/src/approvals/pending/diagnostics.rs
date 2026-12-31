@@ -70,12 +70,7 @@ pub(crate) fn revision(policy: &Policy, action: &Value) -> Option<String> {
     Some(digest(&json!([instance, grant.support, grant.targets])))
 }
 
-pub(crate) fn submit(
-    writer: &Writer,
-    policy: &Policy,
-    run: &AgentRun,
-    input: Request,
-) -> Result<Record> {
+pub fn submit(writer: &Writer, policy: &Policy, run: &AgentRun, input: Request) -> Result<Record> {
     if !run.current(policy)
         || input.instance_id != crate::peer_support::instance_id().map_err(unavailable)?
     {
@@ -303,7 +298,7 @@ fn expiry_subset(selected: Option<&str>, original: Option<&str>) -> bool {
     }
 }
 
-pub(crate) fn grant_subset(selected: &Grant, original: &Grant) -> bool {
+pub fn grant_subset(selected: &Grant, original: &Grant) -> bool {
     let (Some(selected_scope), Some(original_scope)) =
         (&selected.diagnostics, &original.diagnostics)
     else {

@@ -4,26 +4,26 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub(crate) mod acceptance;
-pub(crate) mod actions;
+pub mod acceptance;
+pub mod actions;
 pub mod assessment;
-pub(crate) mod attestations;
+pub mod attestations;
 pub mod automatic;
-pub(crate) mod challenges;
-pub(crate) mod checks;
-pub(crate) mod context;
-pub(crate) mod continuation;
-mod factory_policy;
-pub(crate) mod github;
-pub(crate) mod outputs;
-pub(crate) mod reviews;
-pub(crate) mod subjects;
+pub mod challenges;
+pub mod checks;
+pub mod context;
+pub mod continuation;
+pub mod factory_policy;
+pub mod github;
+pub mod outputs;
+pub mod reviews;
+pub mod subjects;
 pub mod timeline;
 pub mod watch;
 
 // Reuse the Coord message content bound for a complete work mutation.
-pub(crate) const MAX_REQUEST_BYTES: usize = 256 * 1024;
-pub(crate) const MAX_PAGE: usize = 200;
+pub const MAX_REQUEST_BYTES: usize = 256 * 1024;
+pub const MAX_PAGE: usize = 200;
 
 #[derive(Debug)]
 pub struct WorkError(pub u16, pub String);
@@ -287,7 +287,7 @@ pub enum Mutation {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct Work {
+pub struct Work {
     pub work_id: String,
     pub room_id: String,
     pub title: String,
@@ -340,7 +340,7 @@ pub(crate) fn authorize(
     authorize_with_policy(conn, room, actor, write, None)
 }
 
-pub(crate) fn authorize_with_policy(
+pub fn authorize_with_policy(
     conn: &Connection,
     room: &str,
     actor: Actor<'_>,
@@ -397,7 +397,7 @@ fn member_with_policy(
     Ok(())
 }
 
-pub(crate) fn read(
+pub fn read(
     conn: &mut Connection,
     room: &str,
     actor: Actor<'_>,
@@ -420,7 +420,7 @@ pub fn read_with_policy(
     describe_with_policy(&tx, current(&tx, &room_id, work_id)?, policy)
 }
 
-pub(crate) fn read_at_version(
+pub fn read_at_version(
     conn: &mut Connection,
     room: &str,
     actor: Actor<'_>,
@@ -430,7 +430,7 @@ pub(crate) fn read_at_version(
     read_at_version_with_policy(conn, room, actor, work_id, version, None)
 }
 
-pub(crate) fn read_at_version_with_policy(
+pub fn read_at_version_with_policy(
     conn: &mut Connection,
     room: &str,
     actor: Actor<'_>,
@@ -466,7 +466,7 @@ pub fn list(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn list_with_policy(
+pub fn list_with_policy(
     conn: &mut Connection,
     room: &str,
     actor: Actor<'_>,
@@ -520,7 +520,7 @@ pub(super) fn current(conn: &Connection, room_id: &str, work_id: &str) -> Result
     Ok(serde_json::from_str(&document)?)
 }
 
-pub(crate) fn describe(conn: &Connection, work: Work) -> Result<Value, WorkError> {
+pub fn describe(conn: &Connection, work: Work) -> Result<Value, WorkError> {
     describe_with_policy(conn, work, None)
 }
 
@@ -591,7 +591,7 @@ fn new_work(
     }
 }
 
-pub(crate) fn revision(
+pub fn revision(
     conn: &Connection,
     room_id: &str,
     work_id: &str,
@@ -692,13 +692,13 @@ pub(super) enum Validation {
     Commit,
 }
 
-pub(super) enum Preflight {
+pub enum Preflight {
     Replay(Value),
     Ready(Option<Box<Work>>),
 }
 
 /// Validate a proposed change against one read snapshot without recording it.
-pub(super) fn preflight(
+pub fn preflight(
     factory_files: Option<(&std::path::Path, &std::path::Path)>,
     configured: &automatic::Configuration,
     conn: &mut Connection,
@@ -781,7 +781,7 @@ fn current_delivery_action(
         .ok_or_else(|| conflict("work action is no longer current for this participant"))
 }
 
-pub(crate) fn mutate(
+pub fn mutate(
     factory_files: Option<(&std::path::Path, &std::path::Path)>,
     conn: &mut Connection,
     room: &str,
@@ -1600,7 +1600,7 @@ fn stage_attention(
     Ok(())
 }
 
-pub(crate) fn offline(mut value: Value) -> Value {
+pub fn offline(mut value: Value) -> Value {
     if let Some(items) = value.get_mut("items").and_then(Value::as_array_mut) {
         for item in items {
             *item = offline(std::mem::take(item));
@@ -1623,6 +1623,3 @@ pub(crate) fn offline(mut value: Value) -> Value {
     }
     value
 }
-
-#[cfg(test)]
-mod tests;

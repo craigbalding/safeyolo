@@ -10,7 +10,7 @@ use std::io::Write;
 
 const LEDGER: &str = "github.check.publication";
 
-pub(crate) fn read(
+pub fn read(
     conn: &rusqlite::Connection,
     room_id: &str,
     id: &str,

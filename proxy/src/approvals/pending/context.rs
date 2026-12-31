@@ -10,23 +10,23 @@ use crate::{
     policy::Policy,
 };
 
-pub(crate) const MAX_FIELD_BYTES: usize = 2048;
+pub const MAX_FIELD_BYTES: usize = 2048;
 const RESPONSE_SECONDS: i64 = 120;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fields {
     #[serde(default)]
-    pub(crate) task: String,
+    pub task: String,
     pub(crate) reason: String,
     #[serde(default)]
     pub(crate) next_step: String,
     #[serde(default)]
-    pub(crate) fallback: String,
+    pub fallback: String,
 }
 
 impl Fields {
-    pub(crate) fn validate(&self) -> Result<()> {
+    pub fn validate(&self) -> Result<()> {
         if self.reason.trim().is_empty()
             || [&self.task, &self.reason, &self.next_step, &self.fallback]
                 .iter()
@@ -43,8 +43,8 @@ impl Fields {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Answer {
-    pub(crate) context_id: String,
-    pub(crate) context: Fields,
+    pub context_id: String,
+    pub context: Fields,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -102,7 +102,7 @@ fn require_pending(
     Ok(())
 }
 
-pub(crate) fn owner(policy: &Policy, record: &Record, caller: &str) -> bool {
+pub fn owner(policy: &Policy, record: &Record, caller: &str) -> bool {
     record.authority.action["agent"] == caller
         && policy.evidence_agent_id(caller) == record.authority.action["agent_id"].as_str()
 }
@@ -195,7 +195,7 @@ pub fn view(
     )
 }
 
-pub(crate) fn answer(
+pub fn answer(
     writer: &Writer,
     policy: &Policy,
     state: Option<&crate::RuntimeState>,

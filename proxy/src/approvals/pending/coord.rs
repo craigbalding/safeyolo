@@ -10,13 +10,13 @@ use serde_json::{Value, json};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Request {
+pub struct Request {
     room_name: String,
     permissions: Vec<String>,
     operation_id: String,
 }
 
-pub(crate) fn submit(runtime: &Runtime, run: &AgentRun, request: Request) -> Result<Record> {
+pub fn submit(runtime: &Runtime, run: &AgentRun, request: Request) -> Result<Record> {
     let policy = runtime
         .policy
         .as_deref()
@@ -206,7 +206,7 @@ fn submit_collaboration(
         .submit_with(authority, &request_id, policy, outcomes)
 }
 
-pub(crate) async fn request(
+pub async fn request(
     state: &crate::RuntimeState,
     run: &AgentRun,
     payload: &[u8],

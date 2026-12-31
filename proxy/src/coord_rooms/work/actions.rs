@@ -2,7 +2,7 @@
 //! Receiving an action never claims work, changes a verdict or accepts an output.
 use super::*;
 
-pub(crate) use safeyolo_coord_client::work_action::Action;
+pub use safeyolo_coord_client::work_action::Action;
 
 fn push(
     actions: &mut Vec<Action>,
@@ -38,7 +38,7 @@ pub(crate) fn for_work(
     for_work_with_status(work, actor, &acceptance::status(conn, work)?)
 }
 
-pub(crate) fn for_work_with_status(
+pub fn for_work_with_status(
     work: &Work,
     actor: Actor<'_>,
     status: &Value,
@@ -186,8 +186,8 @@ pub(crate) fn for_work_with_status(
     Ok(actions)
 }
 
-#[cfg(test)]
-pub(super) fn for_source(
+#[cfg(any(test, feature = "runtime-tests"))]
+pub fn for_source(
     conn: &Connection,
     room: &str,
     actor: Actor<'_>,
@@ -227,8 +227,8 @@ pub(super) fn for_source_with_policy(
     Ok(actions)
 }
 
-#[cfg(test)]
-pub(crate) fn read(
+#[cfg(any(test, feature = "runtime-tests"))]
+pub fn read(
     conn: &mut Connection,
     room: &str,
     actor: Actor<'_>,
@@ -238,7 +238,7 @@ pub(crate) fn read(
     read_with_policy(conn, room, actor, id, include_received, None)
 }
 
-pub(crate) fn read_with_policy(
+pub fn read_with_policy(
     conn: &mut Connection,
     room: &str,
     actor: Actor<'_>,

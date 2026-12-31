@@ -14,7 +14,7 @@ use crate::Error;
 
 pub(crate) const DEFAULT_CPUS: i64 = 4;
 
-pub(crate) const CONFIGURATION_FIELDS: &[&str] = &[
+pub const CONFIGURATION_FIELDS: &[&str] = &[
     "agent_id",
     "folder",
     "launcher",
@@ -44,11 +44,11 @@ pub struct Agent {
     #[serde(rename(deserialize = "agent_id"))]
     pub id: String,
     pub folder: Option<String>,
-    pub(crate) launcher: Option<String>,
-    pub(crate) host_script: Option<String>,
+    pub launcher: Option<String>,
+    pub host_script: Option<String>,
     pub(crate) authentication: Option<String>,
     pub(crate) cpus: Option<i64>,
-    pub(crate) memory_mb: Option<i64>,
+    pub memory_mb: Option<i64>,
     pub(crate) kfence_sample_interval_ms: Option<i64>,
     #[serde(default)]
     pub(crate) vmcore: bool,
@@ -58,14 +58,14 @@ pub struct Agent {
     #[serde(default)]
     pub(crate) nested_docker: bool,
     #[serde(default)]
-    pub(crate) user_default_args: Vec<String>,
+    pub user_default_args: Vec<String>,
     #[serde(default)]
     pub(crate) mounts: Vec<String>,
     #[serde(default)]
     pub(crate) disks: Vec<String>,
     #[serde(default)]
-    pub(crate) dangerously_allow_unowned: bool,
-    pub(crate) lifecycle: Option<crate::host_lifecycle::scheduled::Configuration>,
+    pub dangerously_allow_unowned: bool,
+    pub lifecycle: Option<crate::host_lifecycle::scheduled::Configuration>,
 }
 
 impl Agent {
@@ -262,7 +262,7 @@ pub(crate) fn check_project(source: &str) -> Result<(), Error> {
     Ok(())
 }
 
-pub(crate) fn policy_path() -> Result<PathBuf, Error> {
+pub fn policy_path() -> Result<PathBuf, Error> {
     let path = crate::host_platform::config_path();
     if path.is_file() {
         return crate::native_config::read(&path)?
@@ -692,7 +692,7 @@ pub async fn configure(
 
 /// Prepare the saved selection without changing authority or repeating a
 /// completed host setup. The ordinary setup lock also serializes start.
-pub(crate) async fn prepare_saved(agent: &Agent) -> Result<serde_json::Value, Error> {
+pub async fn prepare_saved(agent: &Agent) -> Result<serde_json::Value, Error> {
     let directory = crate::host_platform::config_dir()
         .join("agents")
         .join(&agent.name);

@@ -14,15 +14,21 @@ from pathlib import Path
 import pytest
 
 
-@pytest.fixture(scope="session")
-def scheduler_binary():
-    selected = os.environ.get("SAFEYOLO_SCHEDULER_TEST_BINARY")
+def _load_binary(env_var: str) -> tuple[Path, str]:
+    selected = os.environ.get(env_var)
     if not selected:
-        pytest.skip("select the instrumented runtime library test executable")
+        pytest.skip(f"select {env_var}")
     binary = Path(selected).resolve(strict=True)
     with binary.open("rb") as source:
         digest = hashlib.file_digest(source, "sha256").hexdigest()
     return binary, digest
+
+
+@pytest.fixture(scope="session")
+def scheduler_binary():
+    runtime = _load_binary("SAFEYOLO_SCHEDULER_TEST_BINARY")
+    coord = _load_binary("SAFEYOLO_COORD_SCHEDULER_TEST_BINARY")
+    return {"runtime": runtime, "coord": coord}
 
 
 @pytest.mark.parametrize("case,scopes,guards", [
@@ -36,7 +42,10 @@ def scheduler_binary():
      {"lifecycle_cutoff"}, {"cutoff_current_run"}),
 ])
 def test_scheduler_runtime_policy_accounting(tmp_path, scheduler_binary, case, scopes, guards):
-    binary, digest = scheduler_binary
+    if isinstance(scheduler_binary, dict):
+        binary, digest = scheduler_binary["coord" if case.startswith("jobs::scheduled::") else "runtime"]
+    else:
+        binary, digest = scheduler_binary
     events = tmp_path / "policy-events.tsv"
     report = {"case": case, "executable": str(binary), "sha256": digest,
               "revision": os.environ["SAFEYOLO_BUILD_REVISION"]}

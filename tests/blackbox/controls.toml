@@ -590,9 +590,9 @@ paths = ["proxy/src/host_execution/gateway/tests.rs"]
 controls = ["BB-38"]
 kind = "cargo"
 target = "lib"
-package = "safeyolo-proxy-runtime"
+package = "safeyolo-http-proxy"
 module = "host_execution::gateway::tests"
-owner = "proxy/src/host_execution/gateway.rs"
+owner = "proxy/src/http_proxy/host_execution_gateway_tests.rs"
 scope = "Controlled gateway authentication, scope, dispatch and reply-loss fixtures"
 adapter = "Real gateway request parsing and controlled upstream; not a deployed target or native boundary"
 
@@ -601,7 +601,7 @@ paths = ["proxy/src/host_execution/gateway/task_action_tests.rs"]
 controls = ["BB-38"]
 kind = "cargo"
 target = "lib"
-package = "safeyolo-proxy-runtime"
+package = "safeyolo-http-proxy"
 module = "host_execution::gateway::tests::configured_task_action"
 owner = "proxy/src/host_execution/gateway/tests.rs"
 scope = "Configured task/action admission and bounded checker fixtures"
@@ -1164,9 +1164,9 @@ kind = "cargo"
 scope = "Native Rust; host OS/cfg and ignore attributes are retained per source"
 adapter = "Real wire; independently owned local endpoints"
 target = "lib"
-package = "safeyolo-proxy-runtime"
+package = "safeyolo-http-proxy"
 module = "external_ingress::tests"
-owner = "proxy/src/external_ingress.rs"
+owner = "proxy/src/http_proxy/external_ingress_tests.rs"
 
 [[witnesses]]
 paths = ["proxy/src/http_proxy/http/policy_checks/execution_tests.rs"]
@@ -1532,7 +1532,7 @@ kind = "cargo"
 scope = "Native Work and HTTP service boundaries; process fixtures"
 adapter = "Real proxy/SQLite with independent helper-launch and service/effect counters; crash child and restart; uncertain dispatch is never automatically replayed"
 target = "lib"
-package = "safeyolo-proxy-runtime"
+package = "safeyolo-coord-runtime"
 module = "coord_rooms::work::tests::automatic_tests"
 owner = "proxy/src/coord_rooms/work/tests.rs"
 

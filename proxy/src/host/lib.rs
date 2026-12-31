@@ -26,6 +26,18 @@ pub async fn run_host(config: &Path, arguments: &[String]) -> Result<i32, Error>
         })
         .await;
     }
+    if let [kind, operation, rest @ ..] = arguments
+        && kind == "agent"
+        && operation == "launch"
+    {
+        return safeyolo_proxy::host_platform::in_config(config, async {
+            if let Some(code) = safeyolo_coord_runtime::project::launch(rest).await? {
+                return Ok(code);
+            }
+            safeyolo_proxy::host_launch::run(rest).await
+        })
+        .await;
+    }
     safeyolo_proxy::host_commands::run(config, arguments).await
 }
 

@@ -86,7 +86,7 @@ struct RegistryState {
 }
 
 impl Registry {
-    pub(crate) fn install_active(&self, task_id: &str, document: Value) -> Result<(), Error> {
+    pub fn install_active(&self, task_id: &str, document: Value) -> Result<(), Error> {
         crate::policy::validate_task_id(task_id).map_err(|_| Error::InvalidId)?;
         crate::policy::validate_task_document(&document).map_err(|_| Error::InvalidPolicy)?;
         let task = Arc::new(RawTask { document });
@@ -205,7 +205,8 @@ impl Registry {
     }
 
     /// Return the selected document for Runtime reload publication.
-    pub(crate) fn active(&self) -> Result<Option<(String, Arc<RawTask>)>, Error> {
+    #[doc(hidden)]
+    pub fn active(&self) -> Result<Option<(String, Arc<RawTask>)>, Error> {
         let state = self.state.lock().map_err(|_| Error::Poisoned)?;
         Ok(state
             .active

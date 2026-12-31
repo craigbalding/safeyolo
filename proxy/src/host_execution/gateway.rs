@@ -6,13 +6,11 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use std::{path::PathBuf, sync::Arc};
 
-#[cfg(all(test, target_os = "linux"))]
-mod tests;
 mod transport;
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Binding {
+pub struct Binding {
     pub target: Target,
     pub issuer_id: String,
     pub grant_id: String,
@@ -40,7 +38,7 @@ pub(crate) struct Binding {
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "transport", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum Endpoint {
+pub enum Endpoint {
     Unix {
         socket: PathBuf,
         executor_uid: u32,
@@ -82,7 +80,8 @@ impl Endpoint {
     }
 }
 
-pub(crate) fn bindings(document: &Value) -> Result<BTreeMap<String, Binding>, Error> {
+#[doc(hidden)]
+pub fn bindings(document: &Value) -> Result<BTreeMap<String, Binding>, Error> {
     let Some(raw) = document.get("host_bindings") else {
         return Ok(BTreeMap::new());
     };
@@ -125,7 +124,8 @@ impl Binding {
             .as_deref()
             == Some(self.issuer_id.as_str())
     }
-    pub(super) fn grant(&self) -> Result<&Grant, Refusal> {
+    #[doc(hidden)]
+    pub fn grant(&self) -> Result<&Grant, Refusal> {
         self.target
             .issuers
             .get(&self.issuer_id)
@@ -165,11 +165,7 @@ impl Binding {
         Ok(())
     }
 
-    pub(crate) fn principal(
-        &self,
-        runtime: &Runtime,
-        run: &AgentRun,
-    ) -> Result<Principal, Refusal> {
+    pub fn principal(&self, runtime: &Runtime, run: &AgentRun) -> Result<Principal, Refusal> {
         let principal = self.eligible_run(runtime, run)?;
         let grant = self.grant()?;
         let active = runtime
@@ -188,11 +184,7 @@ impl Binding {
         Ok(principal)
     }
 
-    pub(crate) fn eligible_run(
-        &self,
-        runtime: &Runtime,
-        run: &AgentRun,
-    ) -> Result<Principal, Refusal> {
+    pub fn eligible_run(&self, runtime: &Runtime, run: &AgentRun) -> Result<Principal, Refusal> {
         let policy = runtime
             .policy
             .as_ref()
@@ -229,7 +221,8 @@ impl Binding {
         Ok(principal)
     }
 
-    fn request(&self, principal: Principal, input: &Input) -> Result<Request, Refusal> {
+    #[doc(hidden)]
+    pub fn request(&self, principal: Principal, input: &Input) -> Result<Request, Refusal> {
         let issuer = &self.target.issuers[&self.issuer_id];
         // A stable expiry is part of operation identity. Repeating identical
         // client input must not acquire a new signed request after a lost reply.
@@ -299,7 +292,13 @@ impl Binding {
         })
     }
 
-    fn permission(&self, policy: &Policy, run: &AgentRun, action: &Action) -> Result<(), Refusal> {
+    #[doc(hidden)]
+    pub fn permission(
+        &self,
+        policy: &Policy,
+        run: &AgentRun,
+        action: &Action,
+    ) -> Result<(), Refusal> {
         // Current gateway/task hard denials remain effective. Native bounds are
         // additional requirements, never a replacement policy evaluator.
         let decision = policy.evaluate_gateway_request(crate::policy::GatewayRequest {
@@ -319,11 +318,7 @@ impl Binding {
     }
 }
 
-pub(crate) async fn resume(
-    state: &RuntimeState,
-    run: &AgentRun,
-    name: &str,
-) -> Result<Value, Error> {
+pub async fn resume(state: &RuntimeState, run: &AgentRun, name: &str) -> Result<Value, Error> {
     let runtime = state
         .read()
         .map_err(|_| "host runtime unavailable")?
@@ -394,7 +389,7 @@ pub(crate) async fn resume(
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Input {
+pub struct Input {
     pub request_id: String,
     pub expected: Option<AuthorityRevisions>,
     pub action: Action,
@@ -408,10 +403,10 @@ pub(crate) struct Input {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct WorkLink {
-    room: String,
-    work_id: String,
-    claim_generation: i64,
+pub struct WorkLink {
+    pub room: String,
+    pub work_id: String,
+    pub claim_generation: i64,
 }
 
 impl WorkLink {
@@ -471,7 +466,7 @@ impl WorkLink {
     }
 }
 
-pub(crate) fn binding(policy: &Policy, name: &str) -> Result<Binding, Refusal> {
+pub fn binding(policy: &Policy, name: &str) -> Result<Binding, Refusal> {
     policy
         .host_bindings()
         .map_err(|_| refused(RefusalCode::Unavailable, "host bindings unavailable"))?
@@ -573,7 +568,7 @@ pub(crate) fn approval_revision(policy: &Policy, action: &Value) -> Option<Strin
     Some(revision(action))
 }
 
-pub(crate) struct Reply {
+pub struct Reply {
     pub status: u16,
     pub value: Value,
 }
@@ -589,7 +584,7 @@ impl Reply {
         }
     }
 }
-pub(crate) fn status(code: RefusalCode) -> u16 {
+pub fn status(code: RefusalCode) -> u16 {
     match code {
         RefusalCode::Malformed
         | RefusalCode::Protocol
@@ -604,7 +599,7 @@ pub(crate) fn status(code: RefusalCode) -> u16 {
 
 /// No caller-supplied issuer, target, credential, principal or lifetime enters
 /// the signed protocol. All target operations pass the same owner checks.
-pub(crate) async fn execute(
+pub async fn execute(
     state: &RuntimeState,
     run: &AgentRun,
     name: &str,
@@ -954,7 +949,8 @@ async fn dispatch(
     }
 }
 
-async fn unavailable_result(
+#[doc(hidden)]
+pub async fn unavailable_result(
     runtime: &Runtime,
     name: &str,
     binding: &Binding,
@@ -1017,7 +1013,8 @@ async fn unavailable_result(
 
 /// Full operator-adopted authority, rather than an example payload. The
 /// existing policy assessment owns its audience and never probes an endpoint.
-pub(crate) fn assess(policy: &Policy) -> Result<Value, Error> {
+#[doc(hidden)]
+pub fn assess(policy: &Policy) -> Result<Value, Error> {
     let entries=policy.host_bindings()?.into_iter().map(|(name,binding)| {
         let grant=binding.grant()?;
         let checkers = policy.named_checks().route_challenges.iter().flat_map(|(name,challenge)| {
@@ -1053,7 +1050,8 @@ pub(crate) fn assess(policy: &Policy) -> Result<Value, Error> {
     Ok(json!(entries))
 }
 
-fn validate_response(
+#[doc(hidden)]
+pub fn validate_response(
     binding: &Binding,
     request: &Request,
     response: &Response,
@@ -1198,7 +1196,8 @@ fn validate_response(
     }
 }
 
-async fn admission(
+#[doc(hidden)]
+pub async fn admission(
     state: &RuntimeState,
     runtime: &Arc<Runtime>,
     action: Value,

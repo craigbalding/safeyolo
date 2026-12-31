@@ -387,7 +387,7 @@ pub fn read(
     read_with_policy(conn, room, actor, work_id, None)
 }
 
-pub(crate) fn read_with_policy(
+pub fn read_with_policy(
     conn: &mut Connection,
     room: &str,
     actor: Actor<'_>,

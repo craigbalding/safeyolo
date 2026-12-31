@@ -100,10 +100,7 @@ fn default_name(workspace: &Path) -> String {
 
 /// Scripted project launch uses the same saved-agent option checks as the
 /// ordinary terminal path. Explicit runtime selections cannot be ignored.
-pub(crate) fn project_agent(
-    args: &[String],
-    name: &str,
-) -> Result<(host_agents::Agent, bool), Error> {
+pub fn project_agent(args: &[String], name: &str) -> Result<(host_agents::Agent, bool), Error> {
     let options = Options::parse(args)?;
     let inventory = host_agents::list()?;
     let agent = inventory
@@ -588,7 +585,7 @@ pub(crate) fn harness_setup(root: &Path, harness: &str) -> Result<(PathBuf, &'st
     crate::host_harness::setup(root, harness)
 }
 
-pub(crate) async fn run(args: &[String]) -> Result<i32, Error> {
+pub async fn run(args: &[String]) -> Result<i32, Error> {
     let result = run_inner(args).await;
     if result.as_ref().is_err_and(|error| {
         error

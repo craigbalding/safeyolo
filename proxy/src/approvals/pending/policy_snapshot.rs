@@ -46,7 +46,7 @@ fn current(state: &crate::RuntimeState, record: &Record) -> Result<bool> {
         && source_revision(&saved) == record.authority.action["snapshot"]["saved_source_revision"])
 }
 
-pub(crate) fn request(
+pub fn request(
     state: &crate::RuntimeState,
     writer: &Writer,
     run: &AgentRun,
@@ -111,7 +111,7 @@ pub(crate) fn request(
         .submit_retained(authority, operation_id, &policy, "pending", Some(&encoded))
 }
 
-pub(crate) fn approval_view(
+pub fn approval_view(
     writer: &Writer,
     policy: &Policy,
     record: &Record,
@@ -147,7 +147,7 @@ pub(crate) fn approval_view(
     Ok(view)
 }
 
-pub(crate) fn read_snapshot(
+pub fn read_snapshot(
     state: &crate::RuntimeState,
     writer: &Writer,
     run: &AgentRun,
@@ -278,7 +278,7 @@ pub(crate) fn resolve(
     Ok((200, view))
 }
 
-pub(crate) fn event(record: &Record, name: &'static str) -> Event {
+pub fn event(record: &Record, name: &'static str) -> Event {
     let mut event = Event::new(
         name,
         if name == "agent.policy_snapshot_requested" {

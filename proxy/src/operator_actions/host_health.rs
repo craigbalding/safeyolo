@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub(crate) const ACTION: &str = "host.health";
+pub const ACTION: &str = "host.health";
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -30,7 +30,7 @@ pub(crate) fn available() -> bool {
     cfg!(target_os = "linux") && std::path::Path::new("/proc/stat").is_file()
 }
 
-pub(crate) async fn observe(view: &str) -> Result<Value, &'static str> {
+pub async fn observe(view: &str) -> Result<Value, &'static str> {
     #[cfg(target_os = "linux")]
     {
         let read = match view {

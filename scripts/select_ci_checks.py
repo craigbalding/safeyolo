@@ -311,7 +311,6 @@ EMBEDDED_PROXY_INPUTS = {"install.sh", "contrib/codex-command.sh", "contrib/safe
 # These files belong to cfg(test) modules in coord_rooms/federation.rs,
 # http.rs and http/traffic.rs. Their mixed production parents stay native inputs.
 PROXY_LIBRARY_TEST_INPUTS = {
-    "proxy/src/coord_rooms/federation/tests.rs",
     "proxy/src/host_platform/tests.rs",
     "proxy/src/tls_identity/tests.rs",
     "proxy/src/tls_identity/server/tests.rs",
@@ -500,37 +499,47 @@ FOCUSED_COMPONENTS = {
     "host_platform_tests": ("safeyolo-host-platform", "proxy/src/host_platform/"),
     "admin_api_tests": ("safeyolo-admin-api", "proxy/src/admin_api/"),
     "http_proxy_tests": ("safeyolo-http-proxy", "proxy/src/http_proxy/"),
+    "coord_runtime_tests": ("safeyolo-coord-runtime", "proxy/src/coord_runtime/"),
 }
 
 # These files are compiled only by their owning component's test targets.
 # Production parents and manifests remain ordinary dependency inputs.
 COMPONENT_PRIVATE_TESTS = {
-    "proxy/component-tests/http-proxy.rs": "http_proxy_tests",
-    "proxy/component-tests/audit/": "audit_tests",
-    "proxy/component-tests/boot.rs": "boot_tests",
-    "proxy/component-tests/guest_archive/": "archive_tests",
-    "proxy/component-tests/inspection/": "inspection_tests",
-    "proxy/src/dispatch/content_tests.rs": "dispatch_component_tests",
-    "proxy/src/traffic_view/tests.rs": "traffic_view_tests",
-    "proxy/src/traffic_view/export/har_tests.rs": "traffic_view_tests",
-    "proxy/src/traffic_view/filter/tests.rs": "traffic_view_tests",
-    "proxy/src/traffic_view/filter/tests/": "traffic_view_tests",
-    "proxy/src/host/tests/": "host_component_tests",
-    "proxy/src/observations/observations/tests.rs": "observations_tests",
-    "proxy/src/observations/packet_capture/tests.rs": "observations_tests",
-    "proxy/src/observations/packet_capture/pcapng/tests.rs": "observations_tests",
-    "proxy/src/observations/metrics/tests.rs": "observations_tests",
+    "proxy/component-tests/http-proxy.rs": ("http_proxy_tests", "coord_runtime_tests"),
+    "proxy/component-tests/audit/": ("audit_tests",),
+    "proxy/component-tests/boot.rs": ("boot_tests",),
+    "proxy/component-tests/guest_archive/": ("archive_tests",),
+    "proxy/component-tests/inspection/": ("inspection_tests",),
+    "proxy/src/dispatch/content_tests.rs": ("dispatch_component_tests",),
+    "proxy/src/traffic_view/tests.rs": ("traffic_view_tests",),
+    "proxy/src/traffic_view/export/har_tests.rs": ("traffic_view_tests",),
+    "proxy/src/traffic_view/filter/tests.rs": ("traffic_view_tests",),
+    "proxy/src/traffic_view/filter/tests/": ("traffic_view_tests",),
+    "proxy/src/host/tests/": ("host_component_tests",),
+    "proxy/src/observations/observations/tests.rs": ("observations_tests",),
+    "proxy/src/observations/packet_capture/tests.rs": ("observations_tests",),
+    "proxy/src/observations/packet_capture/pcapng/tests.rs": ("observations_tests",),
+    "proxy/src/observations/metrics/tests.rs": ("observations_tests",),
+    "proxy/src/coord_rooms/federation/tests.rs": ("coord_runtime_tests",),
+    "proxy/src/coord_rooms/membership/tests.rs": ("coord_runtime_tests",),
+    "proxy/src/coord_rooms/room_status/tests.rs": ("coord_runtime_tests",),
+    "proxy/src/coord_rooms/signals/tests.rs": ("coord_runtime_tests",),
+    "proxy/src/coord_rooms/work/tests.rs": ("coord_runtime_tests",),
 }
 
 
-def private_component_test(path: str) -> str | None:
+def private_component_test(path: str) -> tuple[str, ...]:
     # These HTTP modules contain only tests selected by cfg(test).
     if path.startswith("proxy/src/http_proxy/") and (
         "tests" in Path(path).parts or path.endswith(("tests.rs", "_tests.rs"))
     ):
-        return "http_proxy_tests"
-    return next((flag for prefix, flag in COMPONENT_PRIVATE_TESTS.items()
-                 if path == prefix or (prefix.endswith("/") and path.startswith(prefix))), None)
+        return ("http_proxy_tests",)
+    if path.startswith(("proxy/src/coord_runtime/", "proxy/src/agent_api/")) and (
+        "tests" in Path(path).parts or path.endswith(("tests.rs", "_tests.rs"))
+    ):
+        return ("coord_runtime_tests",)
+    return next((flags for prefix, flags in COMPONENT_PRIVATE_TESTS.items()
+                 if path == prefix or (prefix.endswith("/") and path.startswith(prefix))), ())
 
 FULL_NATIVE_CHECKS = (
     "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "delegated_expiry_tests",
@@ -563,8 +572,29 @@ def focused_native_checks(paths: list[str], head: str) -> dict[str, bool]:
     storage = ("proxy/src/flow_store/", "proxy/src/trace/", "proxy/component-tests/flow-store/", "proxy/component-tests/request-trace/")
     if paths and all(path.startswith(storage) for path in paths):
         return {}  # The existing storage job already tests both crates and their callers.
-    selected = {flag: True for path in paths if (flag := private_component_test(path))}
+    selected = {flag: True for path in paths for flag in private_component_test(path)}
     components = (*FOCUSED_COMPONENTS.values(),
+                  ("safeyolo-coord-runtime", "proxy/src/coord_runtime.rs"),
+                  ("safeyolo-coord-runtime", "proxy/src/agent_api"),
+                  ("safeyolo-coord-runtime", "proxy/src/agent_watch.rs"),
+                  ("safeyolo-coord-runtime", "proxy/src/factory_proposals.rs"),
+                  ("safeyolo-coord-runtime", "proxy/src/dispatch/request.rs"),
+                  ("safeyolo-coord-runtime", "proxy/src/coord_rooms/inventory.rs"),
+                  ("safeyolo-coord-runtime", "proxy/src/coord_rooms/records_cli.rs"),
+                  ("safeyolo-coord-runtime", "proxy/src/coord_rooms/signals_cli.rs"),
+                  ("safeyolo-coord-runtime", "proxy/src/coord_rooms/timeline_cli.rs"),
+                  ("safeyolo-coord-runtime", "proxy/src/coord_rooms/watch_cli.rs"),
+                  ("safeyolo-coord-runtime", "proxy/src/coord_rooms/work_cli.rs"),
+                  ("safeyolo-coord-runtime", "proxy/src/peer_support/audit_delivery.rs"),
+                  ("safeyolo-coord-runtime", "proxy/src/peer_support/authority/collection.rs"),
+                  ("safeyolo-coord-runtime", "proxy/src/peer_support/diagnostics.rs"),
+                  ("safeyolo-coord-runtime", "proxy/src/peer_support/events.rs"),
+                  ("safeyolo-coord-runtime", "proxy/src/peer_support/grants.rs"),
+                  ("safeyolo-coord-runtime", "proxy/src/peer_support/operations.rs"),
+                  ("safeyolo-coord-runtime", "proxy/src/peer_support/operations/"),
+                  ("safeyolo-coord-runtime", "proxy/src/project/workflow.rs"),
+                  ("safeyolo-coord-runtime", "proxy/src/project/lifecycle.rs"),
+                  ("safeyolo-coord-runtime", "proxy/src/factory/setup.rs"),
                   ("safeyolo-host", "proxy/src/host_doctor"),
                   ("safeyolo-operator-cli", "proxy/src/operator_cli/"),
                   ("safeyolo-policy", "proxy/src/policy/"),
@@ -593,8 +623,9 @@ def focused_native_checks(paths: list[str], head: str) -> dict[str, bool]:
         "proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway/task_action_tests.rs",
         "proxy/src/project/reconciliation.rs", "proxy/src/project/contributions.rs",
     }
-    if production_changed.intersection({"safeyolo-observations", "safeyolo-traffic-view", "safeyolo-credentials", "safeyolo-tls-identity", "safeyolo-host-platform", "safeyolo-admin-api", "safeyolo-http-proxy"}) or any(path in RUNTIME_PRIVATE_TEST_INPUTS or path == "proxy/src/policy/contracts.rs" or
+    if production_changed.intersection({"safeyolo-observations", "safeyolo-traffic-view", "safeyolo-credentials", "safeyolo-tls-identity", "safeyolo-host-platform", "safeyolo-admin-api", "safeyolo-http-proxy", "safeyolo-coord-runtime"}) or any(path in RUNTIME_PRIVATE_TEST_INPUTS or path == "proxy/src/policy/contracts.rs" or
            (path.startswith("proxy/src/") and path not in separately_tested_paths
+            and not private_component_test(path)
             and not path.startswith((*component_paths, "proxy/src/bin/")))
            for path in paths):
         selected["runtime_private_tests"] = True
@@ -947,12 +978,17 @@ def proxy_dependency_workflow_checks(key: str, old: dict, new: dict) -> dict[str
         if len(positions) == 1:
             index = positions[0]
             step = steps[index]
-            target = "-p safeyolo-proxy --lib"
-            if step.get("run", "").count(target) == 1:
-                replacement = step | {"run": step["run"].replace(target, "-p safeyolo-proxy-runtime --lib")}
-                if new == old | {"steps": [*steps[:index], replacement, *steps[index + 1:]]}:
-                    return ({"coord": True, "coord_tests": True, "proxy_dependency_tests": True}
-                            if key == "coord-client" else {"gateway_tests": True})
+            targets = ("-p safeyolo-proxy --lib",) if key == "coord-client" else (
+                "-p safeyolo-proxy --lib", "-p safeyolo-proxy-runtime --lib",
+            )
+            destination = ("-p safeyolo-proxy-runtime --lib" if key == "coord-client"
+                           else "-p safeyolo-http-proxy --lib")
+            for target in targets:
+                if step.get("run", "").count(target) == 1:
+                    replacement = step | {"run": step["run"].replace(target, destination)}
+                    if new == old | {"steps": [*steps[:index], replacement, *steps[index + 1:]]}:
+                        return ({"coord": True, "coord_tests": True, "proxy_dependency_tests": True}
+                                if key == "coord-client" else {"gateway_tests": True})
         return None
     if key not in {"focused-pr", "focused-pr-rust-tests", "focused-pr-runtime-tests", "macos-pr", "macos-pr-runtime-tests"}:
         return None
@@ -1005,7 +1041,12 @@ def policy_watch_runtime_tests_added(old: dict, new: dict) -> bool:
     run = runtime.get("run", "")
     replacements = (
         ("active_policy_tests:: policy_runtime::tests::",
-         "active_policy_tests:: policy_runtime::tests:: policy::watch:: service_catalog_tests::policy_watch:: policy_adoption_tests::"),
+         "active_policy_tests:: policy_runtime::tests:: policy::watch:: policy_adoption_tests::"),
+        ('  grep -Eq \'^test result: ok[.] [1-9][0-9]* passed; 0 failed;\' "$RUNNER_TEMP/runtime-unit-tests.txt"\n',
+         '  scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \\\n'
+         '    -p safeyolo-http-proxy --lib -- service_catalog_tests::policy_watch:: \\\n'
+         '    --nocapture | tee -a "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
+         '  grep -Eq \'^test result: ok[.] [1-9][0-9]* passed; 0 failed;\' "$RUNNER_TEMP/runtime-unit-tests.txt"\n'),
         ("network_guard::trace_tests; do",
          "network_guard::trace_tests policy::watch service_catalog_tests::policy_watch policy_adoption_tests; do"),
     )
@@ -1028,8 +1069,10 @@ def scheduled_runtime_tests_added(old: dict, new: dict) -> bool:
          '    test -x "$SAFEYOLO_COORD_NATS_BINARY"\n  fi\n'),
         (' | tee "$RUNNER_TEMP/runtime-unit-tests.txt"',
          ' \\\n'
-         '    jobs::scheduled::tests host_lifecycle::scheduled:: signals::responses::tests::startup_ \\\n'
+         '    host_lifecycle::scheduled:: signals::responses::tests::startup_ \\\n'
          '    --nocapture | tee "$RUNNER_TEMP/runtime-unit-tests.txt"'),
+        ('-p safeyolo-coord-runtime --lib -- agent_api::',
+         '-p safeyolo-coord-runtime --lib -- agent_api:: jobs::scheduled::tests'),
         ('  grep -Eq \'^test result: ok[.] [1-9][0-9]* passed; 0 failed;\' "$RUNNER_TEMP/runtime-unit-tests.txt"\n',
          '  grep -Eq \'^test result: ok[.] [1-9][0-9]* passed; 0 failed;\' "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
          '  # Private-only changes do not select the existing NATS producer.\n'
@@ -1105,7 +1148,7 @@ def coord_policy_accounting_checks(old: dict, new: dict) -> dict[str, bool] | No
             "coord_rooms::work::tests::automatic_tests::automatic_current_authority_read_invalidates_a_previously_accepted_finding",
         )
         run = previous_runtime.get("run", "")
-        filters = "policy_adoption_tests:: \\\n"
+        filters = "-p safeyolo-coord-runtime --lib -- agent_api:: jobs::scheduled::tests \\\n"
         boundary = "fi\n# A full native selection covers changed build inputs."
         if run.count(filters) != 1 or run.count(boundary) != 1:
             return None
@@ -1697,8 +1740,10 @@ def focused_runtime_steps() -> list[dict]:
         "timeout-minutes": 10,
         "run": "set -o pipefail\n"
                "scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \\\n"
-               "  -p safeyolo-proxy-runtime --lib -- agent_api:: tls::tests \\\n"
+               "  -p safeyolo-proxy-runtime --lib -- tls::tests \\\n"
                '  native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests network_guard::trace_tests | tee "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
+               "scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \\\n"
+               '  -p safeyolo-coord-runtime --lib -- agent_api:: | tee -a "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
                'grep -Eq \'^test result: ok[.] [1-9][0-9]* passed; 0 failed;\' "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
                "for module in agent_api::audit_tests agent_api::read_tests agent_api::agents_tests agent_api::declarations_tests agent_api::explain_tests agent_api::flow_details_tests agent_api::flows_tests agent_api::memory_tests agent_api::trace_tests tls::tests native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests network_guard::trace_tests; do\n"
                '  grep -Eq "^test ${module}::.* [.]{3} ok$" "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
@@ -1821,9 +1866,10 @@ def focused_runtime_steps() -> list[dict]:
              'CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \\\n'
              '  scripts/cargo_with_space.sh test --release --locked \\\n'
              '  --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 \\\n'
+             '  --config profile.release.package.safeyolo-coord-runtime.opt-level=0 \\\n'
              '  --manifest-path "$accounting_source/proxy/Cargo.toml" \\\n'
-             '  -p safeyolo-proxy-runtime --lib --no-run --message-format=json > "$output/cargo.jsonl"\n'
-             "printf 'Source: %s\\nProfile: release; safeyolo-proxy-runtime opt-level=0\\nBuild seconds: "
+             '  -p safeyolo-proxy-runtime -p safeyolo-coord-runtime --lib --no-run --message-format=json > "$output/cargo.jsonl"\n'
+             "printf 'Source: %s\\nProfile: release; safeyolo-proxy-runtime and safeyolo-coord-runtime opt-level=0\\nBuild seconds: "
              "%s\\nInstrumented source: %s\\n' \\\n"
              '  "$SAFEYOLO_BUILD_REVISION" "$((SECONDS-started))" "$accounting_source" > "$output/build.txt"\n'
              'rustc -vV >> "$output/build.txt"\n'
@@ -1835,13 +1881,15 @@ def focused_runtime_steps() -> list[dict]:
              "artifacts = [row for row in rows if row.get('reason') == 'compiler-artifact']\n"
              "assert not any('bin' in row['target']['kind'] for row in artifacts), 'application binary "
              "selected'\n"
-             "hits = [row['executable'] for row in artifacts if row['target']['name'] == 'safeyolo_proxy'\n"
-             "        and row['profile']['test'] and row.get('executable')]\n"
-             'assert len(hits) == 1, hits\n'
-             "shutil.copy2(hits[0], output / 'scheduler-tests')\n"
+             "for target_name, dest in (('safeyolo_proxy', 'scheduler-tests'), ('safeyolo_coord_runtime', 'coord-scheduler-tests')):\n"
+             "    hits = [row['executable'] for row in artifacts if row['target']['name'] == target_name\n"
+             "            and row['profile']['test'] and row.get('executable')]\n"
+             '    assert len(hits) == 1, (target_name, hits)\n'
+             "    shutil.copy2(hits[0], output / dest)\n"
              'PYTHON\n'
-             'sha256sum "$output/scheduler-tests" > "$output/SHA256SUMS"\n'
+             'sha256sum "$output/scheduler-tests" "$output/coord-scheduler-tests" > "$output/SHA256SUMS"\n'
              'export SAFEYOLO_SCHEDULER_TEST_BINARY="$output/scheduler-tests"\n'
+             'export SAFEYOLO_COORD_SCHEDULER_TEST_BINARY="$output/coord-scheduler-tests"\n'
              'uv run --frozen pytest -q -s \\\n'
              '  tests/proxy_contracts/fixtures/policy_accounting/test_scheduler_policy.py \\\n'
              '  --basetemp "$output/tests"\n'},
@@ -1854,14 +1902,14 @@ def focused_runtime_steps() -> list[dict]:
                'retention-days': 7}}])
     names = {"inspection_tests": "inspection", "audit_tests": "audit", "archive_tests": "guest archive",
              "boot_tests": "boot", "flow_tests": "flow store", "trace_tests": "request trace", "client_tests": "Coord client",
-             "dispatch_component_tests": "Dispatch", "observations_tests": "observations", "traffic_view_tests": "traffic view", "credentials_tests": "credentials", "tls_identity_tests": "TLS identity", "host_platform_tests": "host platform", "admin_api_tests": "admin API", "http_proxy_tests": "HTTP proxy"}
+             "dispatch_component_tests": "Dispatch", "observations_tests": "observations", "traffic_view_tests": "traffic view", "credentials_tests": "credentials", "tls_identity_tests": "TLS identity", "host_platform_tests": "host platform", "admin_api_tests": "admin API", "http_proxy_tests": "HTTP proxy", "coord_runtime_tests": "Coord runtime"}
     for flag, name in names.items():
         guard = f"needs.native-changes.outputs.{flag} == 'true'"
         if flag == "client_tests":
             guard += " && needs.native-changes.outputs.coord_tests != 'true'"
         test_target = " --lib" if flag == "dispatch_component_tests" else ""
         steps.append({"name": f"Test the affected {name} component", "if": guard,
-                      "run": "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p " + FOCUSED_COMPONENTS[flag][0] + {"observations_tests": " --no-deps", "traffic_view_tests": " --no-deps", "credentials_tests": " --no-deps", "tls_identity_tests": " --no-deps", "host_platform_tests": " --no-deps", "admin_api_tests": " --no-deps", "http_proxy_tests": " --no-deps"}.get(flag, "") + " --all-targets -- -D warnings\n"
+                      "run": "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p " + FOCUSED_COMPONENTS[flag][0] + {"observations_tests": " --no-deps", "traffic_view_tests": " --no-deps", "credentials_tests": " --no-deps", "tls_identity_tests": " --no-deps", "host_platform_tests": " --no-deps", "admin_api_tests": " --no-deps", "http_proxy_tests": " --no-deps", "coord_runtime_tests": " --no-deps"}.get(flag, "") + " --all-targets -- -D warnings\n"
                              "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p " + FOCUSED_COMPONENTS[flag][0] + test_target + "\n"})
     for name, flag, packages, guard in (
         ("operator CLI", "operator_cli_component_tests", "safeyolo-operator-cli -p safeyolo-operator-output", ""),
@@ -2438,6 +2486,7 @@ def check_changed_lock_roots(before: dict, after: dict, base: str, head: str, pa
         "safeyolo-host-platform": "proxy/src/host_platform/Cargo.toml",
         "safeyolo-admin-api": "proxy/src/admin_api/Cargo.toml",
         "safeyolo-http-proxy": "proxy/src/http_proxy/Cargo.toml",
+        "safeyolo-coord-runtime": "proxy/src/coord_runtime/Cargo.toml",
         "safeyolo-cli-commands": "proxy/src/cli_commands/Cargo.toml",
     }
     for name in before.keys() ^ after.keys():
@@ -2646,12 +2695,12 @@ def classify_native_inputs(paths: list[str], base: str, head: str, event: str) -
             changed_dependencies = changed_proxy_dependencies(base, head, event, paths)
         except (ValueError, KeyError, TypeError) as error:
             raise ValueError(f"invalid Cargo dependency comparison: {error}") from error
-        for flag in ("cli_commands_tests", "host_component_tests", "observations_tests", "traffic_view_tests", "credentials_tests", "tls_identity_tests", "host_platform_tests", "admin_api_tests", "http_proxy_tests"):
+        for flag in ("cli_commands_tests", "host_component_tests", "observations_tests", "traffic_view_tests", "credentials_tests", "tls_identity_tests", "host_platform_tests", "admin_api_tests", "http_proxy_tests", "coord_runtime_tests"):
             if FOCUSED_COMPONENTS[flag][0] in changed_dependencies:
                 workflow_checks.update({flag: True, "component_tests": True})
         if (not changed_dependencies or (
             "safeyolo-proxy-runtime" in changed_dependencies
-            and set(changed_dependencies) <= {"safeyolo-proxy", "safeyolo-proxy-runtime", "safeyolo-cli-commands", "safeyolo-host", "safeyolo-observations", "safeyolo-traffic-view", "safeyolo-credentials", "safeyolo-tls-identity", "safeyolo-host-platform", "safeyolo-admin-api", "safeyolo-http-proxy"}
+            and set(changed_dependencies) <= {"safeyolo-proxy", "safeyolo-proxy-runtime", "safeyolo-coord-runtime", "safeyolo-cli-commands", "safeyolo-host", "safeyolo-observations", "safeyolo-traffic-view", "safeyolo-credentials", "safeyolo-tls-identity", "safeyolo-host-platform", "safeyolo-admin-api", "safeyolo-http-proxy"}
         )):
             native_paths.remove("proxy/Cargo.lock")
             if changed_dependencies:

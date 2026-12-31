@@ -107,14 +107,7 @@ impl Observation {
     }
 }
 
-pub(crate) fn instance(root: &Path) -> Result<String, Error> {
-    let instance = std::fs::read_to_string(root.join("data/instance_id"))?;
-    let instance = instance.trim();
-    if instance.is_empty() {
-        return Err("owning instance identity missing".into());
-    }
-    Ok(instance.into())
-}
+pub use safeyolo_proxy::peer_support::events::instance;
 
 fn observation_path(root: &Path, name: &str) -> PathBuf {
     root.join("agents")

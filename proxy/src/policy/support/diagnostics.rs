@@ -13,7 +13,7 @@ pub struct History {
     pub future: bool,
 }
 
-pub(crate) fn timestamp(value: &str) -> Option<time::OffsetDateTime> {
+pub fn timestamp(value: &str) -> Option<time::OffsetDateTime> {
     time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339).ok()
 }
 
@@ -128,7 +128,7 @@ impl Scope {
         Ok(())
     }
 
-    pub(crate) fn contains_time(&self, value: &str) -> bool {
+    pub fn contains_time(&self, value: &str) -> bool {
         timestamp(value).is_some_and(|time| {
             self.history
                 .since

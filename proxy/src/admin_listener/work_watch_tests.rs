@@ -2,17 +2,13 @@
 //! Commander / shutdown boundaries.
 
 use super::*;
-use crate::{
-    Proxy,
-    command_centre::devices,
-    coord_rooms::{self, work},
-    operator_events,
-};
+use crate::{Proxy, command_centre::devices, operator_events};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ring::{
     rand::SystemRandom,
     signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair},
 };
+use safeyolo_coord_runtime::coord_rooms::{self, work};
 use serde_json::{Value, json};
 use std::time::Instant;
 use tokio::net::{TcpStream, UnixStream};
@@ -831,7 +827,7 @@ async fn work_wait_enforces_concurrent_watcher_limit_and_releases_permits() {
 
     // Exhaust all 64 concurrent watcher permits, verify the 65th gets 503,
     // release one permit, and verify the next watcher succeeds with 200.
-    let owner = proxy.runtime.read().unwrap().coord.owner();
+    let owner = safeyolo_coord_runtime::coord_client(&proxy.runtime.read().unwrap()).owner();
     let mut permits = Vec::new();
     while let Some(permit) = owner.try_acquire_work_watch() {
         permits.push(permit);

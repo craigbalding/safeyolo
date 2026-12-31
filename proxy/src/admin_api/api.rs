@@ -32,8 +32,10 @@ pub use safeyolo_proxy::admin_support::{
 mod approvals;
 #[path = "audit_events.rs"]
 mod audit_events;
+#[cfg(feature = "coord-runtime")]
 #[path = "coord_signals.rs"]
 mod coord_signals;
+#[cfg(feature = "coord-runtime")]
 #[path = "coord_work_wait.rs"]
 mod coord_work_wait;
 #[path = "expiring_access.rs"]
@@ -42,6 +44,7 @@ mod expiring_access;
 mod gateway;
 #[path = "services.rs"]
 mod services;
+#[cfg(feature = "coord-runtime")]
 #[path = "support.rs"]
 mod support;
 #[path = "traffic.rs"]
@@ -259,6 +262,7 @@ impl Outcome {
     pub fn status(&self) -> StatusCode {
         self.response.status()
     }
+    #[cfg_attr(not(feature = "coord-runtime"), allow(dead_code))]
     pub fn headers(&self) -> &HeaderMap {
         self.response.headers()
     }
@@ -710,6 +714,7 @@ async fn reset_circuit<B: Body<Data = Bytes>>(
 /// rejected by Hyper are a separate transport compatibility difference.
 /// Body parsing occurs only after method, authentication, route and empty-ID
 /// checks. Startup token bytes are borrowed and never copied into an outcome.
+#[cfg_attr(not(feature = "coord-runtime"), allow(dead_code))]
 pub async fn respond<B>(
     request: Request<B>,
     expected_token: &str,
@@ -827,6 +832,8 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
         task_state,
         shutdown,
     } = context;
+    #[cfg(not(feature = "coord-runtime"))]
+    let _ = shutdown;
     let policy = policy_snapshot.map(Arc::as_ref);
     let method = request.method();
     if !matches!(
@@ -908,9 +915,14 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
             json!({"schema_version":1,"state":"active","instance_id":instance_id}),
         ));
     }
+    #[cfg(feature = "coord-runtime")]
     if method == Method::GET && path == "/admin/coord/diagnostics" {
-        let client =
-            task_state.and_then(|state| state.read().ok().map(|runtime| runtime.coord.clone()));
+        let client = task_state.and_then(|state| {
+            state
+                .read()
+                .ok()
+                .and_then(|runtime| safeyolo_coord_runtime::try_coord_client(&runtime).cloned())
+        });
         return Ok(match client {
             Some(client) => match client.diagnostics().await {
                 Ok(value) => response(StatusCode::OK, value),
@@ -925,9 +937,11 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
             ),
         });
     }
+    #[cfg(feature = "coord-runtime")]
     if path == "/admin/coord/signals" || path.starts_with("/admin/coord/signals/") {
         return coord_signals::respond(request, &path, task_state).await;
     }
+    #[cfg(feature = "coord-runtime")]
     if let Some(room) = path
         .strip_prefix("/admin/coord/rooms/")
         .and_then(|p| p.strip_suffix("/work/wait"))
@@ -1187,10 +1201,12 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
             .await
             {
                 Ok(value) => {
+                    #[cfg(feature = "coord-runtime")]
                     if let Some(room_id) = value.pointer("/work/room_id").and_then(Value::as_str)
                         && let Ok(active) = state.read()
+                        && let Some(client) = safeyolo_coord_runtime::try_coord_client(&active)
                     {
-                        active.coord.owner().notify_work_changed(room_id);
+                        client.owner().notify_work_changed(room_id);
                     }
                     response(StatusCode::OK, value)
                 }
@@ -1201,6 +1217,7 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
             },
         );
     }
+    #[cfg(feature = "coord-runtime")]
     if let Some(room) = path
         .strip_prefix("/admin/coord/rooms/")
         .and_then(|path| path.strip_suffix("/state"))
@@ -1217,7 +1234,7 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
         };
         let room = services::decode_name(room)?;
         return Ok(
-            match safeyolo_proxy::agent_api::coord::operator_state(state, &room).await {
+            match safeyolo_coord_runtime::agent_api::coord::operator_state(state, &room).await {
                 Ok(value) => response(StatusCode::OK, value),
                 Err(error) => response(
                     if error.unavailable {
@@ -1479,6 +1496,7 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
             }),
         ));
     }
+    #[cfg(feature = "coord-runtime")]
     if path == "/admin/support-grants"
         || path.starts_with("/admin/support-grants/")
         || path == "/admin/support-operations"
@@ -3094,7 +3112,7 @@ pub fn route<'a>(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "coord-runtime"))]
 mod tests {
     use super::*;
 

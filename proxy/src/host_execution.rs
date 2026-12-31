@@ -1,6 +1,6 @@
 //! Gateway projections validate through the existing service-definition owner.
 mod authority_effects;
-pub(crate) mod gateway;
+pub mod gateway;
 pub mod semantics;
 pub mod setup;
 use crate::services::ServiceDefinition;
@@ -309,7 +309,7 @@ fn observe_agent_code(
     Ok(true)
 }
 
-pub(crate) fn check_agent_catalogue(
+pub fn check_agent_catalogue(
     policy: &crate::policy::Policy,
     observed: &SignedCatalogue,
 ) -> Result<(), Error> {
@@ -325,7 +325,7 @@ pub(crate) fn check_agent_catalogue(
     Err("issuer has no adopted catalogue for this task-code revision".into())
 }
 
-pub(crate) fn reconcile_agent_catalogue(
+pub fn reconcile_agent_catalogue(
     state: &crate::RuntimeState,
     observed: &SignedCatalogue,
 ) -> Result<bool, Error> {

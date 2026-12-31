@@ -6,8 +6,12 @@ pub(crate) struct Proxy {
 impl Proxy {
     pub(crate) async fn start(config: Config) -> Result<Self, Error> {
         let inner = crate::start_proxy(config).await?;
+        Ok(Self::from_inner(inner))
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_inner(inner: safeyolo_proxy::Proxy) -> Self {
         let runtime = inner.runtime_for_test();
-        Ok(Self { inner, runtime })
+        Self { inner, runtime }
     }
     pub(crate) async fn shutdown(self) {
         self.inner.shutdown().await;

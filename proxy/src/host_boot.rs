@@ -217,7 +217,7 @@ pub(crate) fn validate_disks_and_mounts(disks: &[String], mounts: &[String]) -> 
     Ok(())
 }
 
-pub(crate) fn validate(agent: &Agent) -> Result<(), Error> {
+pub fn validate(agent: &Agent) -> Result<(), Error> {
     validate_sandbox(agent, crate::host_lifecycle::PolicySource::Saved)?;
     if agent.launcher.is_some() {
         let launcher = crate::host_lifecycle::selected_launcher(agent)?;

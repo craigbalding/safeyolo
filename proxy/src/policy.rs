@@ -20,14 +20,14 @@ use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-pub(crate) mod authority;
+pub mod authority;
 mod baseline;
 pub mod capabilities;
 pub mod checks;
 pub(crate) mod circuit_settings;
-pub(crate) mod delegation;
+pub mod delegation;
 pub use delegation::IssuedAccess;
-pub(crate) mod evidence;
+pub mod evidence;
 pub(crate) mod expiry;
 mod model_json;
 pub mod native;
@@ -40,7 +40,7 @@ mod test_context_targets;
 pub mod toml_format;
 pub(crate) mod watch;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "runtime-tests"))]
 thread_local! {
     static AFTER_BASELINE_READ: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         std::cell::RefCell::new(None);
@@ -48,21 +48,23 @@ thread_local! {
         std::cell::RefCell::new(None);
 }
 
-#[cfg(test)]
-pub(crate) fn after_next_baseline_read(callback: impl FnOnce() + 'static) {
+#[cfg(any(test, feature = "runtime-tests"))]
+#[doc(hidden)]
+pub fn after_next_baseline_read(callback: impl FnOnce() + 'static) {
     AFTER_BASELINE_READ.with(|pending| {
         assert!(pending.replace(Some(Box::new(callback))).is_none());
     });
 }
 
-#[cfg(test)]
-pub(crate) fn after_next_expiry_read(callback: impl FnOnce() + 'static) {
+#[cfg(any(test, feature = "runtime-tests"))]
+#[doc(hidden)]
+pub fn after_next_expiry_read(callback: impl FnOnce() + 'static) {
     AFTER_EXPIRY_READ.with(|pending| {
         assert!(pending.replace(Some(Box::new(callback))).is_none());
     });
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "runtime-tests"))]
 fn run_after_expiry_read() {
     AFTER_EXPIRY_READ.with(|pending| {
         if let Some(callback) = pending.borrow_mut().take() {
@@ -315,8 +317,8 @@ impl Policy {
         Self::parse_at(source, format, current_time_ms())
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_baseline_path_for_test(mut self, path: PathBuf) -> Self {
+    #[cfg(any(test, feature = "runtime-tests"))]
+    pub fn with_baseline_path_for_test(mut self, path: PathBuf) -> Self {
         self.baseline_path = Some(path);
         self
     }
@@ -437,7 +439,8 @@ impl Policy {
     /// activation boundary. Serialization is only the bridge from the raw
     /// JSON owner to the existing canonical task loader; the loader remains
     /// the sole validator and matcher compiler.
-    pub(crate) fn with_task_document(&self, document: &Value) -> Result<Self> {
+    #[doc(hidden)]
+    pub fn with_task_document(&self, document: &Value) -> Result<Self> {
         let source = serde_json::to_string(document)
             .map_err(|error| invalid(format!("task policy JSON encoding failed: {error}")))?;
         self.with_task_source(&source, Format::Json)
@@ -518,7 +521,7 @@ impl Policy {
                 },
             )
         })?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "runtime-tests"))]
         AFTER_BASELINE_READ.with(|pending| {
             if let Some(callback) = pending.borrow_mut().take() {
                 callback();
@@ -1610,7 +1613,7 @@ fn local_list_members(source: &str) -> Vec<String> {
     members
 }
 
-pub(crate) use safeyolo_inspection::text::python_whitespace;
+pub use safeyolo_inspection::text::python_whitespace;
 
 pub fn current_time_ms() -> f64 {
     time::OffsetDateTime::now_utc().unix_timestamp_nanos() as f64 / 1_000_000.0
@@ -1669,7 +1672,8 @@ pub(crate) use safeyolo_python_json::document::LargeIntegerContext;
 pub fn parse_toml_document(source: &str) -> Result<Value> {
     Ok(safeyolo_python_json::document::parse_toml_document(source)?)
 }
-pub(crate) fn parse_toml_with_timestamps(source: &str) -> Result<(Value, TimestampPaths)> {
+#[doc(hidden)]
+pub fn parse_toml_with_timestamps(source: &str) -> Result<(Value, TimestampPaths)> {
     Ok(safeyolo_python_json::document::parse_toml_with_timestamps(
         source,
     )?)

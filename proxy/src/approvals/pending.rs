@@ -17,16 +17,16 @@ use crate::{
 
 pub mod attention;
 pub mod context;
-pub(crate) mod coord;
-pub(crate) mod delegation;
+pub mod coord;
+pub mod delegation;
 pub mod diagnostics;
 mod explanation;
 mod gateway;
 pub mod policy_assessment;
 pub mod policy_change;
-pub(crate) mod policy_snapshot;
-pub(crate) mod results;
-pub(crate) mod route_challenge;
+pub mod policy_snapshot;
+pub mod results;
+pub mod route_challenge;
 pub use explanation::{explain, explain_policy_changes};
 pub use gateway::{bind_agent_request, bind_risky};
 
@@ -54,7 +54,7 @@ pub struct Authority {
     #[serde(deserialize_with = "crate::policy::deserialize_json_value")]
     pub action: Value,
     pub(crate) revision: String,
-    pub(crate) method: String,
+    pub method: String,
     pub(crate) scheme: String,
     pub(crate) port: Option<u16>,
     /// Traffic or action correlation, without raw query or bearer values.
@@ -133,15 +133,15 @@ pub(super) fn run_option(effect: &str) -> OptionScope {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Record {
-    pub(crate) approval_id: String,
-    pub(crate) request_id: String,
+    pub approval_id: String,
+    pub request_id: String,
     pub authority: Authority,
-    pub(crate) authority_digest: String,
+    pub authority_digest: String,
     pub(crate) created_at: i64,
-    pub(crate) status: String,
-    pub(crate) option: Option<String>,
-    pub(crate) result: Value,
-    pub(crate) untrusted_reason_text: Option<String>,
+    pub status: String,
+    pub option: Option<String>,
+    pub result: Value,
+    pub untrusted_reason_text: Option<String>,
     pub(crate) request_count: u64,
     pub(crate) last_requested_at: i64,
     pub(crate) decided_at: Option<i64>,
@@ -153,7 +153,7 @@ pub struct Record {
         default,
         skip_serializing_if = "crate::approvals::pending::zero_diagnostic_calls"
     )]
-    pub(crate) diagnostic_calls: u32,
+    pub diagnostic_calls: u32,
 }
 
 fn zero_diagnostic_calls(value: &u32) -> bool {
@@ -177,7 +177,7 @@ fn canonical(value: &Value) -> Value {
     }
 }
 
-pub(crate) fn digest(value: &Value) -> String {
+pub fn digest(value: &Value) -> String {
     let mut ordered = canonical(value);
     let bytes = zeroize::Zeroizing::new(serde_json::to_vec(&ordered).expect("JSON value"));
     crate::credentials::wipe_json(&mut ordered);
@@ -301,7 +301,8 @@ impl Store {
         self.submit_retained_with(authority, request_id, policy, "pending", None, outcomes)
     }
 
-    pub(crate) fn submit_status(
+    #[doc(hidden)]
+    pub fn submit_status(
         &self,
         authority: Authority,
         request_id: &str,
@@ -442,8 +443,9 @@ impl Store {
         self.claim_attention_with(id, &format!("reviewer:{reviewer}"), policy, outcomes)
     }
 
-    #[cfg(all(test, target_os = "linux"))]
-    pub(crate) fn list(&self) -> Result<Vec<Record>> {
+    #[cfg(all(any(test, feature = "runtime-tests"), target_os = "linux"))]
+    #[doc(hidden)]
+    pub fn list(&self) -> Result<Vec<Record>> {
         let connection = self.connect()?;
         let mut statement = connection
             .prepare("SELECT record FROM approvals ORDER BY rowid")
@@ -455,7 +457,7 @@ impl Store {
             .collect()
     }
 
-    pub(crate) fn challenged(&self, authority: &str) -> Result<Option<Record>> {
+    pub fn challenged(&self, authority: &str) -> Result<Option<Record>> {
         let encoded: Option<String> = self.connect()?.query_row(
             "SELECT record FROM approvals WHERE authority_digest=?1 AND status='challenged' ORDER BY rowid LIMIT 1",
             [authority], |row| row.get(0),
@@ -463,7 +465,7 @@ impl Store {
         encoded.map(|row| decode_record(&row)).transpose()
     }
 
-    pub(crate) fn host_operation_history(
+    pub fn host_operation_history(
         &self,
         run: &crate::host_runs::AgentRun,
         request_id: &str,
@@ -494,7 +496,7 @@ impl Store {
     /// Reserve a model attempt in the existing approval transaction before
     /// sending data. A new request ID cannot reset an unresolved episode;
     /// a completed check ends that episode without erasing its history.
-    pub(crate) fn reserve_task_action_attempt(
+    pub fn reserve_task_action_attempt(
         &self,
         authority: &str,
         key: &str,
@@ -575,7 +577,7 @@ impl Store {
         })
     }
 
-    pub(crate) fn instance_backlog(
+    pub fn instance_backlog(
         &self,
         writer: &Writer,
         policy: &Policy,
@@ -652,7 +654,7 @@ impl Store {
     /// The database serializes competing resolvers. A policy commit also stores
     /// its receipt beside the effect. A restart after that commit can finish the
     /// receipt without creating a second grant, even when the audit was lost.
-    pub(crate) fn decide(
+    pub fn decide(
         &self,
         id: &str,
         resolve: impl FnOnce(&mut Record) -> Result<()>,
@@ -726,12 +728,13 @@ impl Record {
         )
     }
 
-    pub(crate) fn current_status(&self, policy: &Policy) -> Result<String> {
+    #[doc(hidden)]
+    pub fn current_status(&self, policy: &Policy) -> Result<String> {
         let outcomes = super::outcome_port::default_outcomes();
         self.current_status_with(policy, outcomes.as_ref())
     }
 
-    pub(crate) fn current_status_with(
+    pub fn current_status_with(
         &self,
         policy: &Policy,
         outcomes: &dyn super::outcome_port::ApprovalOutcomePort,
@@ -1568,7 +1571,7 @@ pub(crate) fn saved_policy(state: &crate::RuntimeState, policy: &Policy) -> Resu
         .map_err(unavailable)
 }
 
-pub(crate) fn check_active(state: &crate::RuntimeState, record: &Record) -> Result<bool> {
+pub fn check_active(state: &crate::RuntimeState, record: &Record) -> Result<bool> {
     let runtime = state
         .read()
         .map_err(|_| invalid("runtime unavailable"))?
@@ -1683,7 +1686,7 @@ pub fn resolve(
     )
 }
 
-pub(crate) fn resolve_as(
+pub fn resolve_as(
     state: &crate::RuntimeState,
     writer: &Writer,
     id: &str,

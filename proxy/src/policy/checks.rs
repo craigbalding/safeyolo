@@ -544,7 +544,7 @@ pub struct FileVersion {
     modified_nanoseconds: i64,
 }
 impl FileVersion {
-    pub(crate) fn from_metadata(metadata: &std::fs::Metadata) -> Self {
+    pub fn from_metadata(metadata: &std::fs::Metadata) -> Self {
         Self {
             device: metadata.dev(),
             inode: metadata.ino(),

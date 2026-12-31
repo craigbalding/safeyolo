@@ -9,8 +9,13 @@ license-file = "../../../LICENSE"
 [lib]
 path = "lib.rs"
 
+[features]
+default = ["coord-runtime"]
+coord-runtime = ["dep:safeyolo-coord-runtime"]
+
 [dependencies]
 safeyolo-proxy-runtime.workspace = true
+safeyolo-coord-runtime = { workspace = true, optional = true }
 safeyolo-coord-timeline.workspace = true
 serde.workspace = true
 time.workspace = true

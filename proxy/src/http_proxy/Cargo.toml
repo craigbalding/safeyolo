@@ -9,11 +9,16 @@ license-file = "../../../LICENSE"
 [lib]
 path = "lib.rs"
 
+[features]
+default = ["agent-api"]
+agent-api = []
+
 [dependencies]
 indexmap.workspace = true
 safeyolo-audit-log.workspace = true
 unicode-normalization.workspace = true
 safeyolo-admin-api.workspace = true
+safeyolo-coord-runtime.workspace = true
 libc.workspace = true
 num-bigint.workspace = true
 safeyolo-proxy-runtime.workspace = true
@@ -38,6 +43,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 rusqlite.workspace = true
+safeyolo-host-executor.workspace = true
 safeyolo-proxy-runtime = { workspace = true, features = ["runtime-tests"] }
 safeyolo-traffic-view = { workspace = true, features = ["runtime-tests"] }
 safeyolo-observations = { workspace = true, features = ["runtime-tests"] }
@@ -46,4 +52,5 @@ ring.workspace = true
 flate2.workspace = true
 tempfile.workspace = true
 toml.workspace = true
+toml_edit.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

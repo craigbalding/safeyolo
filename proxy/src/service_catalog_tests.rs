@@ -1,11 +1,18 @@
 //! Owned Runtime publication and authenticated H1 catalog reads. No injection.
 
+#[path = "service_catalog_tests/diagnostics.rs"]
 mod diagnostics;
+#[path = "service_catalog_tests/metadata.rs"]
 mod metadata;
+#[path = "service_catalog_tests/policy_events.rs"]
 mod policy_events;
+#[path = "service_catalog_tests/policy_expiry.rs"]
 mod policy_expiry;
+#[path = "service_catalog_tests/policy_watch.rs"]
 mod policy_watch;
+#[path = "service_catalog_tests/reload.rs"]
 mod reload;
+#[path = "service_catalog_tests/wss.rs"]
 mod wss;
 
 use super::*;

@@ -75,7 +75,7 @@ impl Assessment {
 
 /// The action owner supplies a minimized typed projection, never raw host logs.
 /// The complete canonical identity still binds data withheld from the model.
-pub(crate) fn subject(
+pub fn subject(
     action: &Value,
     authority_digest: &str,
     check: &Check,
@@ -135,7 +135,7 @@ pub(crate) fn budget_key(action: &Value, check: &Check, revision: &str) -> Strin
 
 /// Prior model signals are retained facts about this reconsideration, not task
 /// instructions. Bind the exact prefix observed before the current attempt.
-pub(crate) fn reconsideration(
+pub fn reconsideration(
     subject: Subject,
     context: &Value,
 ) -> std::result::Result<Subject, crate::Error> {
@@ -167,7 +167,7 @@ pub(crate) fn reconsideration_context(
 
 /// Retained approval decisions supply refusal history without another store.
 /// The audit owner supplies observations of admitted and completed operations.
-pub(crate) fn history(
+pub fn history(
     runtime: &crate::Runtime,
     run: &crate::host_runs::AgentRun,
     request_id: &str,

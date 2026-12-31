@@ -185,7 +185,8 @@ pub(super) fn validate_source(source: &mut EvidenceSource) -> Result<()> {
 }
 
 impl Checks {
-    pub(crate) fn invoke_challenge<'a>(
+    #[doc(hidden)]
+    pub fn invoke_challenge<'a>(
         &'a self,
         name: &'a str,
         subject: Subject,
@@ -206,7 +207,7 @@ impl Checks {
 
     /// Manual invocation is still an adopted check. Callers supply no host
     /// paths, expected values, implementation or authoritative result.
-    pub(crate) fn invoke_named<'a>(
+    pub fn invoke_named<'a>(
         &'a self,
         name: &'a str,
         caller: &'a str,

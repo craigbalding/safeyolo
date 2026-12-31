@@ -485,13 +485,9 @@ mod tests {
         }))
         .unwrap();
         config.native_config_dir = Some(root.path().to_owned());
-        let mut proxy = crate::Proxy::start(config).await.unwrap();
-        let client = proxy
-            .runtime
-            .read()
-            .unwrap()
-            .coord
-            .with_runtime(Some(&proxy.runtime));
+        let mut proxy = crate::start_proxy_with_local_coord(config).await.unwrap();
+        let client =
+            crate::coord_client(&proxy.runtime.read().unwrap()).with_runtime(Some(&proxy.runtime));
         assert!(remote_hint_allowed(&client, peer, &principal, attention, 1).unwrap());
         fs::write(&path, "{").unwrap();
         assert!(proxy.reload_policy_if_changed().await.is_err());

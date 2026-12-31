@@ -7,11 +7,11 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub(crate) const MAX_REQUEST_BYTES: usize = 32 * 1024;
+pub const MAX_REQUEST_BYTES: usize = 32 * 1024;
 const MAX_SUMMARY_BYTES: usize = 1024;
-const MAX_PAGE_BYTES: usize = 64 * 1024;
+pub const MAX_PAGE_BYTES: usize = 64 * 1024;
 const MAX_PAGE: usize = 100;
-const PAGE_WINDOW_MS: i64 = 60_000;
+pub const PAGE_WINDOW_MS: i64 = 60_000;
 const AUTHOR_PAGES: i64 = 5;
 const ROOM_PAGES: i64 = 20;
 
@@ -47,7 +47,7 @@ fn conflict(message: &str) -> SignalError {
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Kind {
+pub enum Kind {
     Blocker,
     Decision,
     Result,
@@ -55,19 +55,19 @@ pub(crate) enum Kind {
 }
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Basis {
+pub enum Basis {
     Observed,
     Inferred,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Supersedes {
+pub struct Supersedes {
     pub signal_id: String,
     pub expected_revision: i64,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum Mutation {
+pub enum Mutation {
     Create {
         kind: Kind,
         summary: String,
@@ -83,7 +83,7 @@ pub(crate) enum Mutation {
     },
 }
 #[derive(Serialize, Deserialize)]
-pub(crate) struct Signal {
+pub struct Signal {
     pub signal_id: String,
     pub room_id: String,
     pub revision: i64,
@@ -110,7 +110,7 @@ fn current(conn: &Connection, room: Option<&str>, id: &str) -> Result<Signal, Si
     Ok(serde_json::from_str(&document)?)
 }
 
-pub(crate) fn revision(
+pub fn revision(
     conn: &Connection,
     room_id: Option<&str>,
     id: &str,
@@ -165,7 +165,7 @@ pub fn revisions(conn: &Connection, keys: &[RevisionKey]) -> Result<Value, Signa
     Ok(Value::Array(values))
 }
 
-pub(crate) fn read(
+pub fn read(
     conn: &mut Connection,
     room: &str,
     actor: Actor<'_>,
@@ -175,7 +175,7 @@ pub(crate) fn read(
     read_with_policy(conn, room, actor, id, rev, None)
 }
 
-pub(crate) fn read_with_policy(
+pub fn read_with_policy(
     conn: &mut Connection,
     room: &str,
     actor: Actor<'_>,
@@ -192,7 +192,7 @@ pub(crate) fn read_with_policy(
     revision(&tx, Some(&room_id), id, rev)
 }
 
-pub(crate) fn list(
+pub fn list(
     conn: &mut Connection,
     room: &str,
     actor: Actor<'_>,
@@ -205,7 +205,7 @@ pub(crate) fn list(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn list_with_policy(
+pub fn list_with_policy(
     conn: &mut Connection,
     room: &str,
     actor: Actor<'_>,
@@ -228,14 +228,14 @@ pub(crate) fn list_with_policy(
     )
 }
 
-pub(crate) enum PageView {
+pub enum PageView {
     Full,
     Metadata { include_total: bool },
 }
 
 // The same bounded selection feeds Agent API, room_state and operator reads.
 // A continuation is an ID, not a snapshot across pages.
-pub(crate) fn page(
+pub fn page(
     conn: &Connection,
     room_id: Option<&str>,
     after: &str,
@@ -308,7 +308,7 @@ pub(crate) fn page(
     Ok(page)
 }
 
-pub(crate) fn latest_results(conn: &Connection, room: &str) -> Result<Value, SignalError> {
+pub fn latest_results(conn: &Connection, room: &str) -> Result<Value, SignalError> {
     let filter = "FROM coord_signals s JOIN coord_signal_revisions r ON s.signal_id=r.signal_id AND s.revision=r.revision WHERE s.room_id=?1 AND s.state='current' AND json_extract(s.document_json,'$.kind') IN ('result','correction')";
     let total: i64 = conn.query_row(&format!("SELECT count(*) {filter}"), [room], |r| r.get(0))?;
     let mut query = conn.prepare(&format!("SELECT s.document_json,r.content_hash {filter} ORDER BY json_extract(s.document_json,'$.updated_at') DESC,s.signal_id LIMIT ?2"))?;
@@ -352,7 +352,7 @@ fn metadata_for(signal: &Value, content_hash: &str) -> Value {
     json!({"signal_id":signal["signal_id"],"room_id":signal["room_id"],"revision":signal["revision"],"kind":signal["kind"],"author":signal["author"],"basis":signal["basis"],"state":signal["state"],"needs_operator":signal["needs_operator"],"content_hash":content_hash})
 }
 
-pub(crate) fn mutate(
+pub fn mutate(
     conn: &mut Connection,
     room: &str,
     actor: Actor<'_>,
@@ -364,7 +364,7 @@ pub(crate) fn mutate(
 
 /// Commit a host receipt under its original Work claim. An existing delivery
 /// needs only current read permission; a new signal needs the active claim.
-pub(crate) fn host_result(
+pub fn host_result(
     conn: &mut Connection,
     room: &str,
     agent_id: &str,
@@ -391,7 +391,7 @@ pub(crate) fn host_result(
     )
 }
 
-pub(crate) fn mutate_with_policy(
+pub fn mutate_with_policy(
     conn: &mut Connection,
     room: &str,
     actor: Actor<'_>,
@@ -636,7 +636,7 @@ fn can_page(
                     .any(|p| p == "page_operator")
         }))
 }
-fn page_limited(
+pub fn page_limited(
     conn: &Connection,
     room: &str,
     actor: Actor<'_>,
@@ -684,6 +684,3 @@ fn store(
     conn.execute("INSERT INTO coord_outbox(event_id,destination,event_type,payload_json,created_at) VALUES(?1,'audit-jsonl',?2,?3,?4)",params![event_id,event_type,event.to_string(),at])?;
     Ok(content_hash)
 }
-
-#[cfg(test)]
-mod tests;

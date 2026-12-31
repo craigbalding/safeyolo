@@ -398,29 +398,37 @@ async fn context<B: Body<Data = Bytes>>(
         Err(error) => return Ok(context_error(error)),
     };
     if created {
-        let coord = state
-            .as_ref()
-            .and_then(|state| state.read().ok().map(|runtime| runtime.coord.clone()));
-        let delivery = if let Some(coord) = coord {
-            let question =
-                pending::context::question(&record, exchange.as_ref().expect("new exchange"));
-            match tokio::time::timeout(
-                std::time::Duration::from_secs(3),
-                coord.send_approval_notice(
-                    record.authority.action["agent"].as_str().unwrap_or(""),
-                    record.authority.action["agent_id"].as_str().unwrap_or(""),
-                    &question,
-                ),
-            )
-            .await
-            {
-                Ok(Ok(_)) => "sent",
-                Ok(Err(error)) if !error.unknown => "unavailable",
-                _ => "unknown",
+        #[cfg(feature = "coord-runtime")]
+        let delivery = {
+            let coord = state.as_ref().and_then(|state| {
+                state
+                    .read()
+                    .ok()
+                    .and_then(|runtime| safeyolo_coord_runtime::try_coord_client(&runtime).cloned())
+            });
+            if let Some(coord) = coord {
+                let question =
+                    pending::context::question(&record, exchange.as_ref().expect("new exchange"));
+                match tokio::time::timeout(
+                    std::time::Duration::from_secs(3),
+                    coord.send_approval_notice(
+                        record.authority.action["agent"].as_str().unwrap_or(""),
+                        record.authority.action["agent_id"].as_str().unwrap_or(""),
+                        &question,
+                    ),
+                )
+                .await
+                {
+                    Ok(Ok(_)) => "sent",
+                    Ok(Err(error)) if !error.unknown => "unavailable",
+                    _ => "unknown",
+                }
+            } else {
+                "unavailable"
             }
-        } else {
-            "unavailable"
         };
+        #[cfg(not(feature = "coord-runtime"))]
+        let delivery = "unavailable";
         let (work_writer, work_record) = (writer.clone(), record.clone());
         let context_id = exchange.as_ref().expect("new exchange").context_id.clone();
         tokio::task::spawn_blocking(move || {
@@ -548,11 +556,29 @@ pub(super) async fn delegations<B: Body<Data = Bytes>>(
                     // Ordinary approval reads use the published policy.
                     let saved_policy = safeyolo_proxy::peer_support::current_policy(&state).map_err(|_| safeyolo_proxy::approvals::invalid("saved policy unavailable for delegation preview"))?;
                     let mut view = safeyolo_proxy::approvals::delegations::preview(&saved_policy, &name, &input, &state)?;
-                    let prepared = serde_json::from_value(view["after"].clone()).map_err(|_| safeyolo_proxy::approvals::invalid("prepared delegation unavailable"))?;
-                    let report = safeyolo_proxy::peer_support::authority::delegation_report(&state, &input.authority, &name, &prepared).await
-                        .map_err(|error| safeyolo_proxy::approvals::invalid(error.to_string()))?;
-                    if operation == "apply" {
-                        if !safeyolo_proxy::peer_support::authority::acknowledged(&input.authority, &report) {
+                    #[cfg(feature = "coord-runtime")]
+                    {
+                        let prepared = serde_json::from_value(view["after"].clone()).map_err(|_| safeyolo_proxy::approvals::invalid("prepared delegation unavailable"))?;
+                        let report = safeyolo_coord_runtime::peer_support::authority::delegation_report(&state, &input.authority, &name, &prepared).await
+                            .map_err(|error| safeyolo_proxy::approvals::invalid(error.to_string()))?;
+                        if operation == "apply" {
+                            if !safeyolo_proxy::peer_support::authority::acknowledged(&input.authority, &report) {
+                                let before = saved_policy.delegations().get(&name).cloned();
+                                let record = safeyolo_proxy::decision_assessment::assess_approval_delegation_preview(
+                                    &saved_policy,
+                                    &name,
+                                    before.as_ref(),
+                                    &prepared,
+                                    &report,
+                                    &view["acknowledgment"],
+                                );
+                                safeyolo_proxy::peer_support::authority::attach(&mut view, &input.authority, report);
+                                view["decision_record"] = json!(record);
+                                view["error"] = json!("authority evidence changed or was not acknowledged; inspect and acknowledge this refreshed preview");
+                                return Ok(view);
+                            }
+                            safeyolo_proxy::approvals::delegations::apply(&state, &name, input, &report)
+                        } else {
                             let before = saved_policy.delegations().get(&name).cloned();
                             let record = safeyolo_proxy::decision_assessment::assess_approval_delegation_preview(
                                 &saved_policy,
@@ -564,23 +590,13 @@ pub(super) async fn delegations<B: Body<Data = Bytes>>(
                             );
                             safeyolo_proxy::peer_support::authority::attach(&mut view, &input.authority, report);
                             view["decision_record"] = json!(record);
-                            view["error"] = json!("authority evidence changed or was not acknowledged; inspect and acknowledge this refreshed preview");
-                            return Ok(view);
+                            Ok(view)
                         }
-                        safeyolo_proxy::approvals::delegations::apply(&state, &name, input, &report)
-                    } else {
-                        let before = saved_policy.delegations().get(&name).cloned();
-                        let record = safeyolo_proxy::decision_assessment::assess_approval_delegation_preview(
-                            &saved_policy,
-                            &name,
-                            before.as_ref(),
-                            &prepared,
-                            &report,
-                            &view["acknowledgment"],
-                        );
-                        safeyolo_proxy::peer_support::authority::attach(&mut view, &input.authority, report);
-                        view["decision_record"] = json!(record);
-                        Ok(view)
+                    }
+                    #[cfg(not(feature = "coord-runtime"))]
+                    {
+                        let _ = (&mut view, input, &operation);
+                        Err(safeyolo_proxy::approvals::invalid("coord runtime unavailable"))
                     }
                 }))),
                 Err(_)=>Err(safeyolo_proxy::approvals::invalid("invalid delegation proposal; unknown fields and unsupported bounds are rejected")),

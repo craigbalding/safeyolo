@@ -69,12 +69,7 @@ fn run_directory(root: &Path, agent_id: &str, run: &str) -> Result<PathBuf, Erro
     Ok(directory(root, agent_id)?.join("incidents").join(run))
 }
 
-pub(crate) fn manifest(
-    root: &Path,
-    instance: &str,
-    agent_id: &str,
-    run: &str,
-) -> Result<Value, Error> {
+pub fn manifest(root: &Path, instance: &str, agent_id: &str, run: &str) -> Result<Value, Error> {
     let path = run_directory(root, agent_id, run)?.join("incident.json");
     let value = crate::guest_commands::read_state_bounded(&path, MANIFEST_LIMIT)?
         .ok_or("incident is unavailable or expired; list retained incidents again")?;
@@ -90,7 +85,7 @@ pub(crate) fn manifest(
     Ok(value)
 }
 
-pub(crate) fn list(root: &Path, instance: &str, agent_id: &str) -> Result<Value, Error> {
+pub fn list(root: &Path, instance: &str, agent_id: &str) -> Result<Value, Error> {
     let path = directory(root, agent_id)?.join("incidents");
     let entries = match fs::read_dir(&path) {
         Ok(entries) => entries,
@@ -165,7 +160,7 @@ fn artifact_file(name: &str) -> Result<&'static str, Error> {
 /// Verify the complete artifact before disclosing a bounded range. Neither the
 /// manifest nor a caller can select a host path. Terminal clients decode only
 /// after explicitly selecting an artifact; normal discovery contains no bytes.
-pub(crate) fn read_artifact(
+pub fn read_artifact(
     root: &Path,
     incident: &Value,
     artifact: &str,
@@ -245,7 +240,7 @@ pub(crate) fn instance(root: &Path) -> Result<String, Error> {
 
 /// The existing audit recovery worker delivers compact incident references.
 /// The helper's host capture remains independent of this best-effort delivery.
-pub(crate) async fn deliver_pending(
+pub async fn deliver_pending(
     writer: &crate::audit::Writer,
     position: &mut usize,
 ) -> Result<(), Error> {

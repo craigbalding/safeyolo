@@ -226,7 +226,8 @@ pub(crate) async fn run(config: &Path, args: &[String]) -> Result<(), Error> {
     run_with_writer(config, args, operator_output::json_requested(), &mut stdout).await
 }
 
-pub(crate) async fn run_with_writer<W: Write>(
+#[doc(hidden)]
+pub async fn run_with_writer<W: Write>(
     config: &Path,
     args: &[String],
     json_mode: bool,

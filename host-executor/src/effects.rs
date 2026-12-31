@@ -98,7 +98,9 @@ pub struct Enforcement {
 
 impl Enforcement {
     pub fn contract_operation_name(&self) -> &str {
-        self.contract_operation.as_deref().unwrap_or(&self.operation)
+        self.contract_operation
+            .as_deref()
+            .unwrap_or(&self.operation)
     }
 }
 

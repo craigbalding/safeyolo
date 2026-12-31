@@ -15,10 +15,10 @@ use crate::{
 #[serde(deny_unknown_fields)]
 pub struct NetworkAction {
     kind: ActionKind,
-    pub(crate) agent: String,
+    pub agent: String,
     pub(crate) agent_id: String,
-    pub(crate) host: String,
-    pub(crate) port: u16,
+    pub host: String,
+    pub port: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) run: Option<crate::host_runs::AgentRun>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -110,7 +110,7 @@ pub fn bind(event: &mut Event, policy: &Policy) {
 }
 
 pub struct Record {
-    pub(crate) action: NetworkAction,
+    pub action: NetworkAction,
     status: String,
     reason: Option<String>,
 }
@@ -124,13 +124,7 @@ impl Record {
         value
     }
 
-    pub(crate) fn readable(
-        &self,
-        policy: &Policy,
-        caller: &str,
-        request_id: &str,
-        read: Read,
-    ) -> bool {
+    pub fn readable(&self, policy: &Policy, caller: &str, request_id: &str, read: Read) -> bool {
         policy.evidence_agent_id(&self.action.agent) == Some(self.action.agent_id.as_str())
             && ((caller == self.action.agent)
                 || policy.evidence_reader(caller, request_id, read).as_deref()
@@ -265,7 +259,7 @@ pub struct Preparation {
 
 /// Produce a preparation event for the same immutable pending request. The
 /// reason is literal untrusted text and never enters a summary or notification.
-pub(crate) fn prepare(
+pub fn prepare(
     writer: &Writer,
     policy: &Policy,
     caller: &str,

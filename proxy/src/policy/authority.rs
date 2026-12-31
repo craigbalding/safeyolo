@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Disclosure {
+pub struct Disclosure {
     pub instance_id: String,
     /// Null names the operator authenticated by that instance's Admin API.
     pub agent_id: Option<String>,
@@ -52,7 +52,7 @@ pub(super) fn validate(document: &Value) -> Result<()> {
 }
 
 impl Policy {
-    pub(crate) fn authority_disclosure(
+    pub fn authority_disclosure(
         &self,
         source: &str,
         agent: Option<&str>,
@@ -451,7 +451,7 @@ enum AuthoritySource {
     Authored,
 }
 
-pub(crate) fn delegation_facts(
+pub fn delegation_facts(
     policy: &Policy,
     instance: &str,
     name: &str,
@@ -532,7 +532,7 @@ fn delegation_facts_inputs(
     facts
 }
 
-pub(crate) fn support_facts(
+pub fn support_facts(
     policy: &Policy,
     instance: &str,
     name: &str,

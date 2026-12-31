@@ -46,7 +46,7 @@ pub(crate) struct Health {
 }
 
 impl Health {
-    pub(crate) fn observation(&self) -> Value {
+    pub fn observation(&self) -> Value {
         let age = |instant: Option<std::time::Instant>| {
             instant.map(|at| at.elapsed().as_millis().min(u128::from(u64::MAX)) as u64)
         };
@@ -209,7 +209,7 @@ fn pending(state: &RuntimeState) -> (Option<[u8; 32]>, Option<[u8; 32]>) {
     let Ok(runtime) = state.read().map(|r| r.clone()) else {
         return (None, None);
     };
-    let signals = crate::agent_api::coord::signals::operator_fingerprint(&runtime.coord).ok();
+    let signals = runtime.coord.operator_signal_fingerprint().ok();
     let approvals = if runtime.audit.approvals_enabled() {
         runtime.policy.as_ref().and_then(|policy| {
             runtime
@@ -259,7 +259,7 @@ pub(crate) fn is_signal(event: &serde_json::Value) -> bool {
     )
 }
 
-pub(crate) fn is_operator_event(event: &serde_json::Value) -> bool {
+pub fn is_operator_event(event: &serde_json::Value) -> bool {
     if is_signal(event) {
         return true;
     }

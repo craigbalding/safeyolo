@@ -246,6 +246,12 @@ pub(super) async fn respond(
             .remote
             .as_ref()
             .map_or(Actor::Agent(principal), Actor::Remote);
+        let caller_check = {
+            let caller = client.clone();
+            std::sync::Arc::new(move |policy: &crate::policy::Policy| {
+                caller.work_caller_current(policy)
+            })
+        };
         return match work::automatic::mutate(
             state,
             root,
@@ -253,7 +259,7 @@ pub(super) async fn respond(
             actor,
             mutation,
             operation.as_deref(),
-            Some(client.clone()),
+            Some(caller_check),
         )
         .await
         {

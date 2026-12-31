@@ -98,7 +98,7 @@ async fn verify(
                     && receipt["instance_id"] == grants["instance_id"]
             );
             view["inspection"] = receipt["result"].clone();
-            view["receipt"] = safeyolo_proxy::peer_support::operations::receipts::summary(&receipt);
+            view["receipt"] = safeyolo_coord_runtime::peer_support::operations::receipts::summary(&receipt);
         }
         Err(error) => {
             view["inspection"] = unavailable(
@@ -161,7 +161,7 @@ pub(super) async fn run(root: &Path, options: &Options) -> Result<(), Error> {
         ["notices"] => notices(root, options).await?,
         ["result", id] => {
             let receipt = client(root, options)?.call("read_support_operation", &json!({"operation_id":id})).await?;
-            let mut value = json!({"receipt":safeyolo_proxy::peer_support::operations::receipts::summary(&receipt),"output_included":options.output});
+            let mut value = json!({"receipt":safeyolo_coord_runtime::peer_support::operations::receipts::summary(&receipt),"output_included":options.output});
             if options.output { value["recorded_result"] = receipt["result"].clone(); }
             value
         }

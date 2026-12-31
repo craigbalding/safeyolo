@@ -210,7 +210,15 @@ async fn origin(root: &Path, tls: bool) -> Origin {
             } else {
                 Box::new(stream)
             };
-            let head = crate::connection_events::tests::head(&mut stream).await;
+            let head = timeout(LIMIT, async {
+                let mut bytes = Vec::new();
+                while !bytes.ends_with(b"\r\n\r\n") {
+                    bytes.push(stream.read_u8().await.unwrap());
+                }
+                bytes
+            })
+            .await
+            .unwrap();
             requests
                 .lock()
                 .unwrap()

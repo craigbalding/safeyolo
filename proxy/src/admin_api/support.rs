@@ -58,9 +58,9 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         };
         return Ok(safeyolo_proxy::host_platform::in_config(config, async {
             let result = if path.ends_with("/list") {
-                safeyolo_proxy::peer_support::operations::receipts::list(input.limit, input.target_id.as_deref())
+                safeyolo_coord_runtime::peer_support::operations::receipts::list(input.limit, input.target_id.as_deref())
             } else if let Some(id) = input.operation_id {
-                safeyolo_proxy::peer_support::operations::receipts::detail(state, &id, input.initiator.as_deref(), input.include_output, input.current).await
+                safeyolo_coord_runtime::peer_support::operations::receipts::detail(state, &id, input.initiator.as_deref(), input.include_output, input.current).await
             } else { return response(StatusCode::BAD_REQUEST, json!({"error":"original operation_id required; list support receipts first"})); };
             match result {
                 Ok(value) => response(StatusCode::OK, value),
@@ -70,9 +70,9 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
     }
     if request.method() == Method::GET && path == "/admin/support-grants" {
         return Ok(safeyolo_proxy::host_platform::in_config(config, async {
-            match safeyolo_proxy::peer_support::current_policy(state).and_then(|policy| {
-                let instance = safeyolo_proxy::peer_support::instance_id()?;
-                Ok(json!({"instance_id":instance,"grants":policy.support_grants().into_iter().map(|(name,grant)| safeyolo_proxy::peer_support::grant_view(&policy, &name, &grant, &instance)).collect::<Vec<_>>()}))
+            match safeyolo_coord_runtime::peer_support::current_policy(state).and_then(|policy| {
+                let instance = safeyolo_coord_runtime::peer_support::instance_id()?;
+                Ok(json!({"instance_id":instance,"grants":policy.support_grants().into_iter().map(|(name,grant)| safeyolo_coord_runtime::peer_support::grant_view(&policy, &name, &grant, &instance)).collect::<Vec<_>>()}))
             }) {
                 Ok(value) => response(StatusCode::OK, value),
                 Err(_) => response(StatusCode::SERVICE_UNAVAILABLE, json!({"error":"support policy unavailable"})),
@@ -120,42 +120,42 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
                 #[serde(deny_unknown_fields)]
                 struct Revoke { expected_revision: String }
                 match serde_json::from_value::<Revoke>(value) {
-                    Ok(input) => safeyolo_proxy::peer_support::grants::revoke(&state, &name, &input.expected_revision),
+                    Ok(input) => safeyolo_coord_runtime::peer_support::grants::revoke(&state, &name, &input.expected_revision),
                     Err(_) => Err(safeyolo_proxy::approvals::invalid("supply expected_revision only")),
                 }
             } else if operation == "report" {
                 #[derive(serde::Deserialize)]
                 #[serde(deny_unknown_fields)]
-                struct Inspect { #[serde(default)] owners: Vec<safeyolo_proxy::peer_support::authority::Owner>, #[serde(default)] remove: bool }
+                struct Inspect { #[serde(default)] owners: Vec<safeyolo_coord_runtime::peer_support::authority::Owner>, #[serde(default)] remove: bool }
                 match serde_json::from_value::<Inspect>(value) {
                     Ok(input) => {
-                        let policy = safeyolo_proxy::peer_support::current_policy(&state).map_err(|_| safeyolo_proxy::approvals::invalid("support policy unavailable"))?;
+                        let policy = safeyolo_coord_runtime::peer_support::current_policy(&state).map_err(|_| safeyolo_proxy::approvals::invalid("support policy unavailable"))?;
                         let grant = policy.support_grants().remove(&name).ok_or_else(|| safeyolo_proxy::approvals::invalid("support grant unavailable"))?;
-                        let instance = safeyolo_proxy::peer_support::instance_id().map_err(|_| safeyolo_proxy::approvals::invalid("owner identity unavailable"))?;
-                        let subject = safeyolo_proxy::peer_support::authority::Principal::new(grant.support_instance_id.as_deref().unwrap_or(&instance), &grant.support.agent_id);
-                        let selection = safeyolo_proxy::peer_support::authority::Selection { owners: input.owners, considered: None };
-                        let report = safeyolo_proxy::peer_support::authority::report(&state, &selection, input.remove.then_some(name.as_str()), None, Some(subject)).await
+                        let instance = safeyolo_coord_runtime::peer_support::instance_id().map_err(|_| safeyolo_proxy::approvals::invalid("owner identity unavailable"))?;
+                        let subject = safeyolo_coord_runtime::peer_support::authority::Principal::new(grant.support_instance_id.as_deref().unwrap_or(&instance), &grant.support.agent_id);
+                        let selection = safeyolo_coord_runtime::peer_support::authority::Selection { owners: input.owners, considered: None };
+                        let report = safeyolo_coord_runtime::peer_support::authority::report(&state, &selection, input.remove.then_some(name.as_str()), None, Some(subject)).await
                             .map_err(|error| safeyolo_proxy::approvals::invalid(error.to_string()))?;
                         let mut view = json!({"name":name,"revision":grant.revision(),"remove":input.remove});
-                        safeyolo_proxy::peer_support::authority::attach(&mut view, &selection, report);
+                        safeyolo_coord_runtime::peer_support::authority::attach(&mut view, &selection, report);
                         Ok(view)
                     }
                     Err(_) => Err(safeyolo_proxy::approvals::invalid("report requires selected owners and optional remove")),
                 }
             } else {
-                match serde_json::from_value::<safeyolo_proxy::peer_support::grants::Proposal>(value) {
+                match serde_json::from_value::<safeyolo_coord_runtime::peer_support::grants::Proposal>(value) {
                     Ok(proposal) => {
-                        let policy = safeyolo_proxy::peer_support::current_policy(&state)
+                        let policy = safeyolo_coord_runtime::peer_support::current_policy(&state)
                             .map_err(|_| safeyolo_proxy::approvals::invalid("support policy unavailable"))?;
-                        let mut view = safeyolo_proxy::peer_support::grants::preview(&policy, &name, &proposal)?;
+                        let mut view = safeyolo_coord_runtime::peer_support::grants::preview(&policy, &name, &proposal)?;
                         let prepared: safeyolo_proxy::policy::support::Grant = serde_json::from_value(view["after"].clone())
                             .map_err(|_| safeyolo_proxy::approvals::invalid("prepared support grant unavailable"))?;
-                        let subject = safeyolo_proxy::peer_support::authority::Principal::new(
+                        let subject = safeyolo_coord_runtime::peer_support::authority::Principal::new(
                             prepared.support_instance_id.as_deref().unwrap_or(&prepared.instance_id), &prepared.support.agent_id);
-                        let report = safeyolo_proxy::peer_support::authority::report(&state, &proposal.authority, Some(&name), Some(&prepared), Some(subject)).await
+                        let report = safeyolo_coord_runtime::peer_support::authority::report(&state, &proposal.authority, Some(&name), Some(&prepared), Some(subject)).await
                             .map_err(|error| safeyolo_proxy::approvals::invalid(error.to_string()))?;
                         if operation == "apply" {
-                            if !safeyolo_proxy::peer_support::authority::acknowledged(&proposal.authority, &report) {
+                            if !safeyolo_coord_runtime::peer_support::authority::acknowledged(&proposal.authority, &report) {
                                 let before = policy.support_grants().remove(&name);
                                 let record = safeyolo_proxy::decision_assessment::assess_support_grant_preview(
                                     &policy,
@@ -165,12 +165,12 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
                                     &report,
                                     &view["acknowledgment"],
                                 );
-                                safeyolo_proxy::peer_support::authority::attach(&mut view, &proposal.authority, report);
+                                safeyolo_coord_runtime::peer_support::authority::attach(&mut view, &proposal.authority, report);
                                 view["decision_record"] = json!(record);
                                 view["error"] = json!("authority evidence changed or was not acknowledged; inspect this refreshed preview and acknowledge its report before apply");
                                 return Ok(view);
                             }
-                            safeyolo_proxy::peer_support::grants::apply(&state, &name, proposal, &report)
+                            safeyolo_coord_runtime::peer_support::grants::apply(&state, &name, proposal, &report)
                         } else {
                             let before = policy.support_grants().remove(&name);
                             let record = safeyolo_proxy::decision_assessment::assess_support_grant_preview(
@@ -181,7 +181,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
                                 &report,
                                 &view["acknowledgment"],
                             );
-                            safeyolo_proxy::peer_support::authority::attach(&mut view, &proposal.authority, report);
+                            safeyolo_coord_runtime::peer_support::authority::attach(&mut view, &proposal.authority, report);
                             view["decision_record"] = json!(record);
                             Ok(view)
                         }
@@ -193,8 +193,8 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
                 Ok(mut value) => {
                     if matches!(operation.as_str(), "apply" | "revoke")
                         && let Some(id) = value["audit_event_id"].as_str()
-                        && safeyolo_proxy::peer_support::audit_delivery::deliver_grant(&writer, id).await.is_err() {
-                        value["audit_status"] = json!(safeyolo_proxy::peer_support::audit_delivery::PENDING);
+                        && safeyolo_coord_runtime::peer_support::audit_delivery::deliver_grant(&writer, id).await.is_err() {
+                        value["audit_status"] = json!(safeyolo_coord_runtime::peer_support::audit_delivery::PENDING);
                     }
                     if matches!(operation.as_str(), "preview" | "report") {
                         let mut event = safeyolo_proxy::audit::Event::new("admin.support_authority_preview", safeyolo_proxy::audit::Kind::Admin, safeyolo_proxy::audit::Severity::Low, "Support authority preview generated");

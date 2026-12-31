@@ -3,7 +3,7 @@ use super::*;
 use subjects::{Principal, Subject, SubjectRef};
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct Check {
+pub struct Check {
     pub requester: Principal,
     pub subject: Subject,
     pub criterion: String,
@@ -13,7 +13,7 @@ pub(crate) struct Check {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct Answer {
+pub struct Answer {
     pub author: Principal,
     pub verdict: attestations::Verdict,
     pub summary: String,

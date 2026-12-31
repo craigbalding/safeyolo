@@ -1,6 +1,7 @@
 //! Optional, read-only narratives. Canonical room state is always displayed first.
 use crate::coord_timeline;
-use safeyolo_proxy::{Error, agent_api::coord::OperatorCoord, coord_rooms::room_status};
+use safeyolo_coord_runtime::agent_api::coord::OperatorCoord;
+use safeyolo_proxy::{Error, coord_rooms::room_status};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, io::Read, path::Path, time::Duration};

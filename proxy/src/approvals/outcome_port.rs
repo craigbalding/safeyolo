@@ -679,6 +679,7 @@ mod tests {
             config.clone(),
             crate::admin_api::route,
             crate::http::handler(),
+            crate::coord_support::noop_coord(),
             Box::new(crate::proxy_lifecycle::NoopProxyLifecycle),
             port.clone(),
         )

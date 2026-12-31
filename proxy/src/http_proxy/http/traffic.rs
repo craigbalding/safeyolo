@@ -144,6 +144,7 @@ impl Traffic {
         });
     }
 
+    #[cfg_attr(not(feature = "agent-api"), allow(dead_code))]
     pub(super) fn memory_request_size(
         &self,
         decoded_size: impl FnOnce() -> Result<u64, ContentError>,
@@ -544,7 +545,7 @@ pub(super) fn local_reply<B: hyper::body::Body>(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "agent-api"))]
 mod local_tests;
 
 #[cfg(test)]

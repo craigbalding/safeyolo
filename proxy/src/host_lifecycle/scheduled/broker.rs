@@ -11,7 +11,8 @@ fn activation_subject(id: &str) -> String {
     format!("{PREFIX}.schedule.{id}.activation")
 }
 
-pub(crate) async fn stream(root: &Path) -> Result<stream::Stream, Error> {
+#[doc(hidden)]
+pub async fn stream(root: &Path) -> Result<stream::Stream, Error> {
     let js = coord_rooms::jetstream(root).await?;
     Ok(js
         .get_or_create_stream(stream::Config {
@@ -168,8 +169,10 @@ async fn reconcile_agent(root: &Path, stream: &stream::Stream, agent: &Agent) ->
 }
 
 #[derive(Default)]
-pub(crate) struct Follow {
-    task: Option<JoinHandle<Result<(), Error>>>,
+#[doc(hidden)]
+pub struct Follow {
+    #[doc(hidden)]
+    pub task: Option<JoinHandle<Result<(), Error>>>,
     last_error: Option<String>,
 }
 
@@ -182,7 +185,8 @@ impl Drop for Follow {
 }
 
 impl Follow {
-    pub(crate) async fn poll(&mut self, runtime: RuntimeState) -> Result<(), Error> {
+    #[doc(hidden)]
+    pub async fn poll(&mut self, runtime: RuntimeState) -> Result<(), Error> {
         let config = crate::operator_actions::config_path(&runtime)?;
         let root = config
             .parent()

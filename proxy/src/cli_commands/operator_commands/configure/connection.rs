@@ -373,7 +373,7 @@ async fn broker(root: &Path) -> Result<(), Error> {
         instance_id: source.instance_id.clone(),
         credential_file: credential.clone(),
     });
-    let status = safeyolo_proxy::coord_rooms::status(root).await?;
+    let status = safeyolo_coord_runtime::coord_rooms::status(root).await?;
     let port = ask(
         label("label_broker_client_port"),
         &status["process"]["client_port"]
@@ -812,7 +812,7 @@ pub(super) async fn run(root: &Path) -> Result<(), Error> {
 }
 
 async fn activate(root: &Path) -> Result<(), Error> {
-    let state = safeyolo_proxy::coord_rooms::status(root).await?;
+    let state = safeyolo_coord_runtime::coord_rooms::status(root).await?;
     let client = ask(
         label("label_broker_client_port"),
         &state["process"]["client_port"]

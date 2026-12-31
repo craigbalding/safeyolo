@@ -14,7 +14,7 @@ pub fn read(name: &str) -> Result<Option<Value>, Error> {
 
 pub use safeyolo_host_executor::AgentRun;
 
-pub(crate) fn authority(root: &std::path::Path, name: &str, agent_id: &str) -> Option<AgentRun> {
+pub fn authority(root: &std::path::Path, name: &str, agent_id: &str) -> Option<AgentRun> {
     let run =
         crate::guest_commands::read_state(&root.join("agents").join(name).join("runtime.json"))
             .ok()??;
