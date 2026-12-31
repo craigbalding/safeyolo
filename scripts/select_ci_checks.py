@@ -978,14 +978,17 @@ def proxy_dependency_workflow_checks(key: str, old: dict, new: dict) -> dict[str
         if len(positions) == 1:
             index = positions[0]
             step = steps[index]
-            target = "-p safeyolo-proxy --lib"
-            if step.get("run", "").count(target) == 1:
-                destination = ("-p safeyolo-proxy-runtime --lib" if key == "coord-client"
-                               else "-p safeyolo-http-proxy --lib")
-                replacement = step | {"run": step["run"].replace(target, destination)}
-                if new == old | {"steps": [*steps[:index], replacement, *steps[index + 1:]]}:
-                    return ({"coord": True, "coord_tests": True, "proxy_dependency_tests": True}
-                            if key == "coord-client" else {"gateway_tests": True})
+            targets = ("-p safeyolo-proxy --lib",) if key == "coord-client" else (
+                "-p safeyolo-proxy --lib", "-p safeyolo-proxy-runtime --lib",
+            )
+            destination = ("-p safeyolo-proxy-runtime --lib" if key == "coord-client"
+                           else "-p safeyolo-http-proxy --lib")
+            for target in targets:
+                if step.get("run", "").count(target) == 1:
+                    replacement = step | {"run": step["run"].replace(target, destination)}
+                    if new == old | {"steps": [*steps[:index], replacement, *steps[index + 1:]]}:
+                        return ({"coord": True, "coord_tests": True, "proxy_dependency_tests": True}
+                                if key == "coord-client" else {"gateway_tests": True})
         return None
     if key not in {"focused-pr", "focused-pr-rust-tests", "focused-pr-runtime-tests", "macos-pr", "macos-pr-runtime-tests"}:
         return None
