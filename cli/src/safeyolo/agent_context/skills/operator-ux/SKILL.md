@@ -29,7 +29,10 @@ If the checkout or contract is unavailable, report the missing review basis.
   and the owner of its authorization, state changes and recovery.
 - Apply the selected clauses to the whole affected journey, including help,
   examples and errors. Check whether the system can carry context or supply
-  inputs that the proposed design asks the operator to reconstruct.
+  inputs that the proposed design asks the operator to reconstruct. Follow the
+  contract's anti-boilerplate rule and three-tier presentation rule for security
+  decisions; do not append catch-all disclaimers or dump raw JSON/identifiers
+  into Tier-1 human output.
 - Keep explicit commands and application programming interfaces (APIs) complete.
   Do not copy generic confirmation or force flags into SafeYOLO's authorization
   model. Use the existing authority and the operator's stated policy.
@@ -45,6 +48,9 @@ If the checkout or contract is unavailable, report the missing review basis.
 2. Exercise changed interactions independently. An API response or the owner's
    test report alone does not establish the human experience. Inspect selection,
    decision information, cancellation and outcome feedback in the affected path.
+   Flag any violation of the contract's anti-boilerplate rule or three-tier
+   presentation boundary (untriggered warnings, catch-all caveats, leaked
+   internal IDs or raw JSON in Tier 1).
 3. Check relevant failure cases: new arrivals during selection, changed review
    state, an interrupted effect or redirected input. Choose cases that could
    change this result; do not require a fixed matrix for every edit.

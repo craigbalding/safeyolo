@@ -92,6 +92,14 @@ pub enum Condition {
 pub struct Enforcement {
     pub capability: String,
     pub operation: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract_operation: Option<String>,
+}
+
+impl Enforcement {
+    pub fn contract_operation_name(&self) -> &str {
+        self.contract_operation.as_deref().unwrap_or(&self.operation)
+    }
 }
 
 #[derive(schemars::JsonSchema, Clone, Debug, Deserialize, Serialize)]

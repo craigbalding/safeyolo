@@ -708,11 +708,11 @@ nodes:
         - path: proxy/src/peer_support/operations.rs
           sha256: c99d9b8cbc4866fda8c1fdc4681dd147954d4c3a0f4039ce15b97724fc0a0475
         - path: proxy/src/peer_support/grants.rs
-          sha256: 1b1604a420fa505220d902b1a4536307b647bd76bb66e7671a72659763d348a1
+          sha256: 170dd5577a36ed46b323b0fe9955b25b6d4b01fe47cc0547fefccdc01f666395
         - path: proxy/src/peer_support/events.rs
           sha256: 09ea04878ea7832269059a785ea1bc614c13e48b2d22ca8f7baaf265f264c520
         - path: proxy/src/policy/support.rs
-          sha256: a473ae0b9f205ae9f534eeee5919fe258864a17b74f98241a7942c81f5902ca1
+          sha256: 08e6a9b818a0fbc1a21a3fde02f5a8643a306be90097279422aa59a1f7ac4ef3
         - path: proxy/tests/native_coord/federation/reliability.rs
           sha256: 4007cf013367767ddaea471f1dda9ee133a50bf0999af04b10d3ea5d86c159eb
         - path: proxy/tests/native_coord/federation/guided.rs
@@ -748,7 +748,7 @@ nodes:
         - path: proxy/src/native_client.rs
           sha256: 03083eb6c4683aa6f131d74b3b6c04cef3182fb1d5908a6c1b34b7b6864f3ac2
         - path: cli/src/safeyolo/services/github.yaml
-          sha256: af8a7bd26225e5fa4eb1d06a11a2909b9049eccd2f51addfac1fd77228e1ed8c
+          sha256: 5c6ce8ac9f72b6ff15729afb707d1fd2c43ebc035e5fe9afcfd64b940704ca53
         - path: proxy/tests/native_coord/upgrade.rs
           sha256: ead31ae0e2e33003970a4456492c417957c111a3a04247852bddf132867235bb
         - path: proxy/tests/native_coord/stage0.rs

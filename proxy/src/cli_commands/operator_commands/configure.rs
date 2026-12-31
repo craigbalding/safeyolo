@@ -422,11 +422,12 @@ fn show_authority(value: &Value) -> Result<(), Error> {
         }
     }
     for label in ["before", "after"] {
-        if let Some(control) = report[label].get("common_control") {
+        if let Some(control) = report[label].get("common_control")
+            && control.as_array().is_some_and(|items| !items.is_empty())
+        {
             println!("  {label} reviewer control: {}", context_json(control)?);
         }
     }
-    println!("{}", safe(text(&report["limits"])));
     Ok(())
 }
 
@@ -702,37 +703,25 @@ fn decision_preview(value: &Value, approvals: bool) -> Result<(), Error> {
             "signal_rooms",
             "factory_directions",
         ] {
-            if after[field]
-                .as_array()
-                .is_some_and(|items| !items.is_empty())
-            {
-                println!(
-                    "  {}: {}",
-                    field.replace('_', " "),
+            if let Some(items) = after[field].as_array().filter(|items| !items.is_empty()) {
+                let formatted = if items.iter().all(Value::is_string) {
+                    safe(&strings(&after[field]))
+                } else {
                     context_json(&after[field])?
-                );
+                };
+                println!("  {}: {}", field.replace('_', " "), formatted);
             }
         }
     }
     let authority = &value["authority"]["considered"];
-    let unresolved = authority["unresolved_frontier"]
-        .as_array()
-        .is_some_and(|items| !items.is_empty())
-        || authority["coverage"].as_array().is_some_and(|items| {
-            items
-                .iter()
-                .any(|coverage| coverage["status"] != "observed")
-        });
-    let other = authority["remaining"]
-        .as_array()
-        .is_some_and(|items| !items.is_empty());
-    if unresolved || other || authority.is_null() {
+    if needs_full_authority_in_tier1(authority) {
         show_authority(value)?;
     } else {
-        println!(
-            "{}",
-            human("authority", &[("finding", &human("authority_none", &[]))])
-        );
+        let added = authority["added"].as_array().map_or(0, Vec::len);
+        let removed = authority["removed"].as_array().map_or(0, Vec::len);
+        if added > 0 || removed > 0 {
+            println!("  Authority changes: +{added} / -{removed} effects (press d for details)");
+        }
     }
     for warning in value["warnings"].as_array().into_iter().flatten() {
         println!("Review: {}", safe(text(warning)));
@@ -1045,10 +1034,7 @@ async fn support(root: &Path, name: &str) -> Result<(), Error> {
                 "control_availability",
                 "guest control became available/unavailable",
             ),
-            (
-                "sandbox_recovered",
-                "sandbox returned; does not establish model progress",
-            ),
+            ("sandbox_recovered", "sandbox returned"),
             ("command_exit", "coding command exited"),
             ("command_restart", "coding command restarted"),
             ("command_failed", "coding command failed"),
@@ -1060,7 +1046,7 @@ async fn support(root: &Path, name: &str) -> Result<(), Error> {
             ),
             (
                 "observation_health",
-                "owner observation/notification health changed; gaps remain explicit",
+                "owner observation/notification health changed",
             ),
             (
                 "guest_incident",
@@ -1115,10 +1101,8 @@ fn factory_directions(root: &Path, owner: &Identity, grant: &mut Value) -> Resul
     }
     approved.sort_by(|a, b| a.0.cmp(&b.0));
     if approved.is_empty() {
-        println!("Factory directions: no approved factories on this owner.");
         return Ok(json!([]));
     }
-    println!("Factory directions are separate from inspection, repair and approval decisions.");
     let mut selected = Vec::new();
     for (name, snapshot) in approved {
         let value = serde_json::to_value(&snapshot)?;
@@ -1819,5 +1803,93 @@ pub(super) async fn run(root: &Path, args: &[String]) -> Result<(), Error> {
             Ok(())
         }
         result => result,
+    }
+}
+
+fn needs_full_authority_in_tier1(authority: &Value) -> bool {
+    let coverage_complete = authority["coverage"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty() && items.iter().all(|c| c["status"] == "current"));
+    let unresolved = !coverage_complete
+        || !authority["unresolved_frontier"].is_array()
+        || authority["unresolved_frontier"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty())
+        || !authority["added"].is_array();
+    let common_control = !authority["after"]["common_control"].is_array()
+        || authority["after"]["common_control"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty());
+    unresolved || common_control
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn current_coverage_with_existing_remaining_facts_stays_concise_in_tier1() {
+        let authority = json!({
+            "coverage": [{"owner": {"instance_id": "sy-1"}, "status": "current"}],
+            "unresolved_frontier": [],
+            "added": [{"fact_id": "a"}],
+            "remaining": [{"fact_id": "r1"}, {"fact_id": "r2"}],
+            "after": {"common_control": []}
+        });
+        assert!(!needs_full_authority_in_tier1(&authority));
+    }
+
+    #[test]
+    fn unavailable_unresolved_incomplete_or_common_control_surfaces_in_tier1() {
+        assert!(needs_full_authority_in_tier1(&Value::Null));
+        assert!(needs_full_authority_in_tier1(&json!({})));
+
+        let empty_coverage = json!({
+            "coverage": [],
+            "unresolved_frontier": [],
+            "added": [],
+            "after": {"common_control": []}
+        });
+        assert!(needs_full_authority_in_tier1(&empty_coverage));
+
+        let budget_exhausted = json!({
+            "coverage": [{"owner": {"instance_id": "sy-1"}, "status": "current"}],
+            "unresolved_frontier": [],
+            "added": null,
+            "after": {"common_control": []}
+        });
+        assert!(needs_full_authority_in_tier1(&budget_exhausted));
+
+        let missing_common_control = json!({
+            "coverage": [{"owner": {"instance_id": "sy-1"}, "status": "current"}],
+            "unresolved_frontier": [],
+            "added": [],
+            "after": {}
+        });
+        assert!(needs_full_authority_in_tier1(&missing_common_control));
+
+        let stale_owner = json!({
+            "coverage": [{"owner": {"instance_id": "sy-1"}, "status": "unreachable"}],
+            "unresolved_frontier": [],
+            "added": [],
+            "after": {"common_control": []}
+        });
+        assert!(needs_full_authority_in_tier1(&stale_owner));
+
+        let frontier = json!({
+            "coverage": [{"owner": {"instance_id": "sy-1"}, "status": "current"}],
+            "unresolved_frontier": ["sy-2: referenced owner is unselected"],
+            "added": [],
+            "after": {"common_control": []}
+        });
+        assert!(needs_full_authority_in_tier1(&frontier));
+
+        let conflict = json!({
+            "coverage": [{"owner": {"instance_id": "sy-1"}, "status": "current"}],
+            "unresolved_frontier": [],
+            "added": [],
+            "after": {"common_control": [{"controller": "codey", "reviewer": "laya", "beneficiary": "dron"}]}
+        });
+        assert!(needs_full_authority_in_tier1(&conflict));
     }
 }

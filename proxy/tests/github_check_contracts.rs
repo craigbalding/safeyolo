@@ -360,3 +360,77 @@ fn issue_management_keeps_metadata_reads_and_evidence_comments_separate() {
         assert_eq!(result.is_ok(), allowed, "{method} {target}: {result:?}");
     }
 }
+
+#[test]
+fn github_yaml_effect_model_validates_covers_contracts_and_matches_all_regressions() {
+    use safeyolo_proxy::services::effects::assessment::Permission;
+
+    let service =
+        ServiceDefinition::from_yaml(include_str!("../../cli/src/safeyolo/services/github.yaml"))
+            .unwrap();
+    let model = service
+        .effect_model
+        .as_ref()
+        .expect("github.yaml must ship a reviewed effect_model");
+
+    // Every grantable contract operation in every capability must have an enforcement mapping.
+    for (cap_name, cap) in &service.capabilities {
+        let Some(contract) = cap.contract.as_ref() else {
+            continue;
+        };
+        for op in contract.grantable_operations() {
+            assert!(
+                model.enforcement.values().any(|mapping| {
+                    mapping.capability == *cap_name && mapping.contract_operation_name() == op.name
+                }),
+                "missing effect_model.enforcement for {cap_name}/{}",
+                op.name
+            );
+        }
+    }
+
+    assert!(!model.regressions.is_empty());
+    for regression in &model.regressions {
+        let permissions: Vec<_> = regression
+            .grants
+            .iter()
+            .enumerate()
+            .map(|(i, grant)| Permission::example(format!("{}:{i}", regression.name), grant))
+            .collect();
+        let assessed = model.assess(&service, &permissions).unwrap();
+        assert!(
+            assessed.unresolved_conditions.is_empty(),
+            "{}: unexpected unresolved conditions: {:?}",
+            regression.name,
+            assessed.unresolved_conditions
+        );
+        for (i, (grant, expected)) in regression
+            .grants
+            .iter()
+            .zip(&regression.expected)
+            .enumerate()
+        {
+            let id = format!("{}:{i}", regression.name);
+            let direct = assessed
+                .direct
+                .iter()
+                .find(|entry| entry.permission.id == id)
+                .unwrap();
+            assert_eq!(direct.possible_effects, expected.possible_effects, "{id}");
+            assert_eq!(direct.excluded_effects, expected.excluded_effects, "{id}");
+            assert_eq!(
+                model.observed_effects(grant),
+                expected.observed_effects,
+                "{id}"
+            );
+            assert_eq!(direct.scopes, expected.scopes, "{id}");
+        }
+        for (rule, expected_overlap) in &regression.rules {
+            assert_eq!(
+                assessed.rules[rule].overlap, *expected_overlap,
+                "{}/{rule}",
+                regression.name
+            );
+        }
+    }
+}

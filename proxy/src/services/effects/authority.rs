@@ -296,8 +296,16 @@ fn project(
                     .contract
                     .as_ref()
                     .filter(|contract| contract.is_grantable());
+                let enforcement_entry = model.enforcement.iter().find(|(_, mapping)| {
+                    mapping.capability == capability.name && mapping.operation == *name
+                });
+                let contract_op_name = enforcement_entry
+                    .map(|(_, mapping)| mapping.contract_operation_name())
+                    .unwrap_or(name.as_str());
                 let contract_operation = enforced.and_then(|contract| {
-                    contract.grantable_operations().find(|op| op.name == *name)
+                    contract
+                        .grantable_operations()
+                        .find(|op| op.name == contract_op_name)
                 });
                 if enforced.is_some() && contract_operation.is_none() {
                     continue;
@@ -322,13 +330,7 @@ fn project(
                 if enforced.is_some() && bound_path.is_none() {
                     continue;
                 }
-                let enforcement = model
-                    .enforcement
-                    .iter()
-                    .find(|(_, mapping)| {
-                        mapping.capability == capability.name && mapping.operation == *name
-                    })
-                    .map(|(name, _)| name.clone());
+                let enforcement = enforcement_entry.map(|(name, _)| name.clone());
                 let request = GatewayRequest {
                     agent,
                     service: &service.name,
@@ -552,15 +554,23 @@ fn candidate_scopes(model: &EffectModel, action: &Value) -> Vec<assessment::Reso
         .collect()
 }
 
+fn parse_template_segment(segment: &str) -> Option<(&str, &str)> {
+    let rest = segment.strip_prefix('{')?;
+    let (field, suffix) = rest.split_once('}')?;
+    if field.is_empty() || field.contains('{') || suffix.contains(['{', '}', '*', '?', '[']) {
+        return None;
+    }
+    Some((field, suffix))
+}
+
 fn scope_path(operation: &Operation, scopes: &assessment::ResourceScopes) -> String {
     operation
         .path
         .split('/')
         .map(|part| {
-            if !part.starts_with('{') || !part.ends_with('}') {
+            let Some((field, suffix)) = parse_template_segment(part) else {
                 return part.to_owned();
-            }
-            let field = part.trim_matches(['{', '}']);
+            };
             let values: BTreeSet<_> = operation
                 .resources
                 .iter()
@@ -581,9 +591,9 @@ fn scope_path(operation: &Operation, scopes: &assessment::ResourceScopes) -> Str
                 })
                 .collect();
             if values.len() == 1 {
-                values.into_iter().next().unwrap()
+                format!("{}{suffix}", values.into_iter().next().unwrap())
             } else {
-                "*".into()
+                format!("*{suffix}")
             }
         })
         .collect::<Vec<_>>()
@@ -592,51 +602,74 @@ fn scope_path(operation: &Operation, scopes: &assessment::ResourceScopes) -> Str
 
 fn cells(operation: &Operation, patterns: &[String], bound: Option<&str>) -> (Vec<PathCell>, bool) {
     let template: Vec<_> = operation.path.trim_matches('/').split('/').collect();
-    let mut values: BTreeMap<usize, BTreeSet<String>> = template
+    let params: BTreeMap<usize, (&str, &str)> = template
         .iter()
         .enumerate()
-        .filter(|(_, part)| part.starts_with('{') && part.ends_with('}'))
-        .map(|(i, _)| (i, BTreeSet::new()))
+        .filter_map(|(i, part)| parse_template_segment(part).map(|parsed| (i, parsed)))
         .collect();
+    let mut pinned: BTreeMap<usize, (String, String)> = BTreeMap::new();
+    let mut values: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
     if let Some(bound) = bound {
         let parts: Vec<_> = bound.trim_matches('/').split('/').collect();
-        if parts.len() != template.len()
-            || template
-                .iter()
-                .zip(&parts)
-                .any(|(a, b)| !a.starts_with('{') && a != b)
-        {
+        if parts.len() != template.len() {
             return (Vec::new(), false);
         }
-        let args = values
-            .keys()
-            .filter_map(|i| {
-                let field = template[*i].trim_matches(['{', '}']);
-                operation
-                    .arguments
-                    .iter()
-                    .find(|(_, argument)| {
-                        argument.location == Location::Path && argument.field == field
-                    })
-                    .map(|(name, _)| {
-                        (
-                            name.clone(),
-                            Scope::Known {
-                                value: parts[*i].into(),
-                            },
-                        )
-                    })
-            })
-            .collect();
-        return (vec![(bound.into(), args)], false);
+        for (i, (&tmpl, &actual)) in template.iter().zip(&parts).enumerate() {
+            if let Some(&(_, suffix)) = params.get(&i) {
+                let Some(stripped) = actual.strip_suffix(suffix) else {
+                    return (Vec::new(), false);
+                };
+                if stripped.is_empty() {
+                    return (Vec::new(), false);
+                }
+                if stripped == "*" {
+                    values.insert(i, BTreeSet::new());
+                } else {
+                    pinned.insert(i, (actual.to_owned(), stripped.to_owned()));
+                }
+            } else if tmpl != actual {
+                return (Vec::new(), false);
+            }
+        }
+        // When every path parameter is concretely pinned by the bound path,
+        // the route covers a single literal path and needs no partitioning.
+        if values.is_empty() {
+            let mut args = BTreeMap::new();
+            for (&i, (_, stripped)) in &pinned {
+                let (field, _) = params[&i];
+                if let Some((name, _)) = operation.arguments.iter().find(|(_, argument)| {
+                    argument.location == Location::Path && argument.field == field
+                }) {
+                    args.insert(
+                        name.clone(),
+                        Scope::Known {
+                            value: stripped.clone(),
+                        },
+                    );
+                }
+            }
+            return (vec![(bound.into(), args)], false);
+        }
+    } else {
+        for &i in params.keys() {
+            values.insert(i, BTreeSet::new());
+        }
     }
     let mut unknown = false;
     for pattern in patterns {
         let parts: Vec<_> = pattern.trim_matches('/').split('/').collect();
-        if parts
-            .iter()
-            .any(|part| part.contains(['*', '?', '[']) && !["*", "**"].contains(part))
-        {
+        let has_unsupported_partial_glob = parts.iter().enumerate().any(|(i, part)| {
+            if !part.contains(['*', '?', '[']) || ["*", "**"].contains(part) {
+                return false;
+            }
+            // A suffix wildcard like `*.git` is an exact whole-parameter wildcard
+            // when aligned with a `{param}.git` template segment of equal length.
+            !(parts.len() == template.len()
+                && params
+                    .get(&i)
+                    .is_some_and(|(_, suffix)| !suffix.is_empty() && *part == format!("*{suffix}")))
+        });
+        if has_unsupported_partial_glob {
             let prefix = pattern.split(['*', '?', '[']).next().unwrap_or("");
             let fixed = operation.path.split('{').next().unwrap_or("");
             unknown |= prefix.starts_with(fixed) || fixed.starts_with(prefix);
@@ -646,30 +679,67 @@ fn cells(operation: &Operation, patterns: &[String], bound: Option<&str>) -> (Ve
         // this operation's fixed number of segments before collecting literal
         // boundaries. The ordinary PDP still decides each resulting partition.
         for expanded in expand_pattern(&parts, template.len()) {
-            if expanded
-                .iter()
-                .enumerate()
-                .any(|(i, part)| !values.contains_key(&i) && part != "*" && part != template[i])
-            {
+            let mut extracted = Vec::new();
+            let mut matches_template = true;
+            for (i, part) in expanded.into_iter().enumerate() {
+                if let Some((pinned_segment, _)) = pinned.get(&i) {
+                    let (_, suffix) = params[&i];
+                    if part != "*"
+                        && (suffix.is_empty() || part != format!("*{suffix}"))
+                        && part != *pinned_segment
+                    {
+                        matches_template = false;
+                        break;
+                    }
+                } else if let Some(&(_, suffix)) = params.get(&i) {
+                    if part == "*" || (!suffix.is_empty() && part == format!("*{suffix}")) {
+                        continue;
+                    }
+                    let Some(stripped) = part.strip_suffix(suffix) else {
+                        matches_template = false;
+                        break;
+                    };
+                    if stripped.is_empty() {
+                        matches_template = false;
+                        break;
+                    }
+                    extracted.push((i, stripped.to_owned()));
+                } else if part != "*" && part != template[i] {
+                    matches_template = false;
+                    break;
+                }
+            }
+            if !matches_template {
                 continue;
             }
-            for (i, part) in expanded.into_iter().enumerate() {
-                if let Some(values) = values.get_mut(&i)
-                    && part != "*"
-                {
-                    values.insert(part);
+            for (i, literal) in extracted {
+                if let Some(values) = values.get_mut(&i) {
+                    values.insert(literal);
                 }
             }
         }
     }
-    let mut rows = vec![(
-        template
+    let mut base_parts: Vec<String> = template.iter().map(|part| (*part).to_owned()).collect();
+    let mut base_args: BTreeMap<String, Scope> = BTreeMap::new();
+    for (&i, (actual, stripped)) in &pinned {
+        base_parts[i] = actual.clone();
+        let (field, _) = params[&i];
+        if let Some((name, _)) = operation
+            .arguments
             .iter()
-            .map(|part| (*part).to_owned())
-            .collect::<Vec<_>>(),
-        BTreeMap::new(),
-    )];
+            .find(|(_, argument)| argument.location == Location::Path && argument.field == field)
+        {
+            base_args.insert(
+                name.clone(),
+                Scope::Known {
+                    value: stripped.clone(),
+                },
+            );
+        }
+    }
+    let mut rows = vec![(base_parts, base_args)];
     for (index, literals) in values {
+        let (field, suffix) = params[&index];
         let mut other = "safeyolo-other".to_owned();
         while literals.contains(&other) {
             other.push('x');
@@ -678,14 +748,14 @@ fn cells(operation: &Operation, patterns: &[String], bound: Option<&str>) -> (Ve
             .iter()
             .map(|value| {
                 (
-                    value.clone(),
+                    format!("{value}{suffix}"),
                     Scope::Known {
                         value: value.clone(),
                     },
                 )
             })
             .chain(std::iter::once((
-                other,
+                format!("{other}{suffix}"),
                 if literals.is_empty() {
                     Scope::Unrestricted
                 } else {
@@ -695,7 +765,6 @@ fn cells(operation: &Operation, patterns: &[String], bound: Option<&str>) -> (Ve
                 },
             )))
             .collect();
-        let field = template[index].trim_matches(['{', '}']);
         let argument = operation
             .arguments
             .iter()
@@ -803,11 +872,12 @@ fn alternatives(
                 }
             }
             let path = operation.resolved_path(&bindings);
+            let contract_op_name = mapping.contract_operation_name().to_owned();
             let binding_conditions = service.capabilities[&mapping.capability]
                 .contract
                 .as_ref()
                 .unwrap()
-                .binding_errors(&bindings, std::slice::from_ref(&step.operation));
+                .binding_errors(&bindings, std::slice::from_ref(&contract_op_name));
             // A recipe can leave an optional semantic argument's contract
             // binding unspecified. Report that prerequisite and assess the
             // full possible access, rather than failing the whole challenge or
@@ -917,4 +987,322 @@ fn scope_contains(have: &assessment::ResourceScopes, need: &assessment::Resource
                 .is_some_and(|have| assessment::intersect(have, need).as_ref() == Some(need))
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn compiled_policy(source: &str, yaml_sources: &[(&str, &str)]) -> Policy {
+        let sources: Vec<(String, String)> = yaml_sources
+            .iter()
+            .map(|(name, body)| ((*name).into(), (*body).into()))
+            .collect();
+        let registry = Arc::new(crate::services::Registry::from_sources(&sources, &[]).unwrap());
+        Policy::native_source(
+            source,
+            std::path::Path::new("/__test__/policy.toml"),
+            Some(registry),
+            1_700_000_000_000.0,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn github_whole_policy_projects_contract_and_route_capabilities_without_unresolved_gaps() {
+        let github_yaml = include_str!("../../../../cli/src/safeyolo/services/github.yaml");
+        let policy_toml = r#"
+[hosts."*"]
+egress = "deny"
+[hosts."api.github.com"]
+egress = "allow"
+service = "github"
+
+[agents.publisher]
+agent_id = "ag-11111111111111111111111111111111"
+[agents.publisher.services.github]
+capability = "publish_candidate"
+token = "gh-pat"
+[[agents.publisher.contract_bindings]]
+binding_id = "b-pub"
+service = "github"
+capability = "publish_candidate"
+template = "github.publish_candidate.v1"
+grantable_operations = ["publish_candidate"]
+[agents.publisher.contract_bindings.bound_values]
+owner = "octo"
+repository = "app"
+
+[agents.checks]
+agent_id = "ag-22222222222222222222222222222222"
+[agents.checks.services.github]
+capability = "publish_checks"
+token = "gh-pat"
+[[agents.checks.contract_bindings]]
+binding_id = "b-checks"
+service = "github"
+capability = "publish_checks"
+template = "github.publish_checks.v1"
+grantable_operations = ["create_check"]
+[agents.checks.contract_bindings.bound_values]
+owner = "octo"
+repository = "app"
+check_name = "SafeYolo CI"
+
+[agents.evidence]
+agent_id = "ag-44444444444444444444444444444444"
+[agents.evidence.services.github]
+capability = "record_evidence"
+token = "gh-pat"
+[[agents.evidence.contract_bindings]]
+binding_id = "b-evidence"
+service = "github"
+capability = "record_evidence"
+template = "github.record_evidence.v1"
+grantable_operations = ["record_evidence"]
+[agents.evidence.contract_bindings.bound_values]
+owner = "octo"
+repository = "app"
+
+[agents.reader]
+agent_id = "ag-55555555555555555555555555555555"
+[agents.reader.services.github]
+capability = "read_work"
+token = "gh-pat"
+"#;
+        let policy = compiled_policy(policy_toml, &[("github.yaml", github_yaml)]);
+        let report = whole_policy(&policy, &[]).unwrap();
+        let entries = report.as_array().unwrap();
+
+        let publisher = entries
+            .iter()
+            .find(|entry| entry["agent"] == "publisher" && entry["service"] == "github")
+            .expect("publisher/github entry");
+        assert_eq!(publisher["coverage"], "adopted_partial_model");
+        assert_eq!(publisher["limitations"], json!([]));
+        assert_eq!(publisher["model"]["unresolved_conditions"], json!([]));
+        let pub_direct = publisher["model"]["direct"].as_array().unwrap();
+        assert_eq!(pub_direct.len(), 1);
+        assert_eq!(
+            pub_direct[0]["permission"]["operation"],
+            "publish_candidate"
+        );
+        assert_eq!(
+            pub_direct[0]["possible_effects"],
+            json!(["pull_request_opened"])
+        );
+        assert_eq!(
+            pub_direct[0]["scopes"]["repository"],
+            json!({
+                "owner": {"kind": "known", "value": "octo"},
+                "repository": {"kind": "known", "value": "app"}
+            })
+        );
+
+        let checks = entries
+            .iter()
+            .find(|entry| entry["agent"] == "checks" && entry["service"] == "github")
+            .expect("checks/github entry");
+        assert_eq!(checks["limitations"], json!([]));
+        assert_eq!(checks["model"]["unresolved_conditions"], json!([]));
+        let check_direct = checks["model"]["direct"].as_array().unwrap();
+        assert!(check_direct.iter().any(|entry| {
+            entry["permission"]["operation"] == "create_check"
+                && entry["possible_effects"] == json!(["check_run_published"])
+                && entry["scopes"]["repository"]
+                    == json!({
+                        "owner": {"kind": "known", "value": "octo"},
+                        "repository": {"kind": "known", "value": "app"}
+                    })
+        }));
+
+        let evidence = entries
+            .iter()
+            .find(|entry| entry["agent"] == "evidence" && entry["service"] == "github")
+            .expect("evidence/github entry");
+        assert_eq!(evidence["limitations"], json!([]));
+        assert_eq!(evidence["model"]["unresolved_conditions"], json!([]));
+        let ev_direct = evidence["model"]["direct"].as_array().unwrap();
+        assert_eq!(ev_direct.len(), 1);
+        assert_eq!(ev_direct[0]["permission"]["enforcement"], "record_evidence");
+        assert_eq!(ev_direct[0]["permission"]["operation"], "comment_issue");
+        assert_eq!(ev_direct[0]["permission"]["unresolved"], json!([]));
+        assert_eq!(
+            ev_direct[0]["possible_effects"],
+            json!(["issue_comment_posted"])
+        );
+        assert_eq!(
+            ev_direct[0]["scopes"]["repository"],
+            json!({
+                "owner": {"kind": "known", "value": "octo"},
+                "repository": {"kind": "known", "value": "app"}
+            })
+        );
+
+        let reader = entries
+            .iter()
+            .find(|entry| entry["agent"] == "reader" && entry["service"] == "github")
+            .expect("reader/github entry");
+        assert_eq!(reader["limitations"], json!([]));
+        assert_eq!(reader["model"]["unresolved_conditions"], json!([]));
+        let reader_direct = reader["model"]["direct"].as_array().unwrap();
+        assert!(reader_direct.iter().any(|entry| {
+            entry["permission"]["operation"] == "read_pull"
+                && entry["permission"]["enforcement"].is_null()
+                && entry["scopes"]["repository"]["owner"] == json!({"kind": "unrestricted"})
+        }));
+        assert!(reader_direct.iter().any(|entry| {
+            entry["permission"]["operation"] == "read_issue"
+                && entry["permission"]["enforcement"].is_null()
+                && entry["scopes"]["repository"]["owner"] == json!({"kind": "unrestricted"})
+        }));
+    }
+
+    #[test]
+    fn github_git_whole_policy_partitions_shipped_and_narrowed_routes_cleanly() {
+        let shipped_yaml = include_str!("../../../../cli/src/safeyolo/services/github-git.yaml");
+        let policy_toml = r#"
+[hosts."*"]
+egress = "deny"
+[hosts."github.com"]
+egress = "allow"
+service = "github-git"
+
+[agents.worker]
+agent_id = "ag-33333333333333333333333333333333"
+[agents.worker.services.github-git]
+capability = "push"
+token = "git-pat"
+"#;
+        // 1. Shipped wildcard routes `/*/*.git/git-upload-pack` and `/*/*.git/git-receive-pack`.
+        let policy = compiled_policy(policy_toml, &[("github-git.yaml", shipped_yaml)]);
+        let report = whole_policy(&policy, &[]).unwrap();
+        let entry = &report.as_array().unwrap()[0];
+        assert_eq!(entry["coverage"], "adopted_partial_model");
+        assert_eq!(entry["limitations"], json!([]));
+        assert_eq!(entry["model"]["unresolved_conditions"], json!([]));
+        let direct = entry["model"]["direct"].as_array().unwrap();
+        assert!(direct.iter().any(|d| {
+            d["permission"]["operation"] == "fetch"
+                && d["possible_effects"] == json!(["repository_read"])
+                && d["scopes"]["repository"]["owner"] == json!({"kind": "unrestricted"})
+                && d["scopes"]["repository"]["repository"] == json!({"kind": "unrestricted"})
+        }));
+        assert!(direct.iter().any(|d| {
+            d["permission"]["operation"] == "push"
+                && d["possible_effects"] == json!(["refs_changed"])
+                && d["scopes"]["repository"]["owner"] == json!({"kind": "unrestricted"})
+                && d["scopes"]["repository"]["repository"] == json!({"kind": "unrestricted"})
+        }));
+
+        // 2. Operator-narrowed `/owner/allowed.git/` routes extract exact known identity.
+        let narrowed_yaml = shipped_yaml.replace("/*/*.git/", "/owner/allowed.git/");
+        let narrowed_policy = compiled_policy(policy_toml, &[("github-git.yaml", &narrowed_yaml)]);
+        let narrowed_report = whole_policy(&narrowed_policy, &[]).unwrap();
+        let narrowed_entry = &narrowed_report.as_array().unwrap()[0];
+        assert_eq!(narrowed_entry["limitations"], json!([]));
+        assert_eq!(narrowed_entry["model"]["unresolved_conditions"], json!([]));
+        let push = narrowed_entry["model"]["direct"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["permission"]["operation"] == "push")
+            .expect("narrowed push");
+        assert_eq!(
+            push["scopes"]["repository"],
+            json!({
+                "owner": {"kind": "known", "value": "owner"},
+                "repository": {"kind": "known", "value": "allowed"}
+            })
+        );
+
+        // 3. Unsupported partial glob `/*/*-prod.git/git-receive-pack` still fails closed.
+        let service = crate::services::ServiceDefinition::from_yaml(shipped_yaml).unwrap();
+        let push_op = &service.effect_model.as_ref().unwrap().operations["push"];
+        let (_, unknown) = cells(
+            push_op,
+            &["/*/*-prod.git/git-receive-pack".to_owned()],
+            None,
+        );
+        assert!(
+            unknown,
+            "partial globs other than *<suffix> must fail closed"
+        );
+    }
+
+    #[test]
+    fn github_prepared_matches_bound_wildcard_candidates_and_enforces_risk_policy() {
+        let github_yaml = include_str!("../../../../cli/src/safeyolo/services/github.yaml");
+        let policy_toml = r#"
+[hosts."*"]
+egress = "deny"
+[hosts."api.github.com"]
+egress = "allow"
+service = "github"
+
+[agents.merger]
+agent_id = "ag-66666666666666666666666666666666"
+[agents.merger.services.github]
+capability = "integrate_candidate"
+token = "gh-pat"
+[[agents.merger.contract_bindings]]
+binding_id = "b-merge"
+service = "github"
+capability = "integrate_candidate"
+template = "github.integrate_candidate.v1"
+grantable_operations = ["integrate_candidate"]
+[agents.merger.contract_bindings.bound_values]
+owner = "octo"
+repository = "app"
+
+[agents.evidence]
+agent_id = "ag-77777777777777777777777777777777"
+[agents.evidence.services.github]
+capability = "record_evidence"
+token = "gh-pat"
+[[agents.evidence.contract_bindings]]
+binding_id = "b-evidence"
+service = "github"
+capability = "record_evidence"
+template = "github.record_evidence.v1"
+grantable_operations = ["record_evidence"]
+[agents.evidence.contract_bindings.bound_values]
+owner = "octo"
+repository = "app"
+
+[[risk]]
+enables = ["pull_request_merged"]
+decision = "deny"
+"#;
+        let policy = compiled_policy(policy_toml, &[("github.yaml", github_yaml)]);
+
+        let merge_action = json!({
+            "agent": "merger",
+            "service": "github",
+            "capability": "integrate_candidate",
+            "binding_id": "b-merge",
+            "method": "PUT",
+            "path": "/repos/octo/app/pulls/42/merge",
+            "account": "agent"
+        });
+        let merge_report = prepared(&policy, &merge_action, &[]).unwrap();
+        assert_eq!(merge_report["unresolved_conditions"], json!([]));
+        assert_eq!(merge_report["enables"], json!(["pull_request_merged"]));
+        assert_eq!(merge_report["risk_policy"]["effect"], "deny");
+
+        let evidence_action = json!({
+            "agent": "evidence",
+            "service": "github",
+            "capability": "record_evidence",
+            "binding_id": "b-evidence",
+            "method": "POST",
+            "path": "/repos/octo/app/issues/42/comments",
+            "account": "agent"
+        });
+        let evidence_report = prepared(&policy, &evidence_action, &[]).unwrap();
+        assert_eq!(evidence_report["unresolved_conditions"], json!([]));
+        assert_eq!(evidence_report["enables"], json!(["issue_comment_posted"]));
+        assert_eq!(evidence_report["risk_policy"]["effect"], "allow");
+    }
 }

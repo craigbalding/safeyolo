@@ -358,9 +358,7 @@ pub(super) fn show(value: &Value) -> Result<(), Error> {
             }
         }
         if rows.is_empty() {
-            println!(
-                "No selected operational notices in this page. This does not establish complete coverage or model health."
-            );
+            println!("No operational notices in this page.");
         }
         field(
             "Scanned cursor (use --since for the next page)",

@@ -204,37 +204,6 @@ def test_real_git_fetch_push_approval_retry_and_provider_failure(tmp_path, monke
     # All transport stays on loopback. Production keeps HTTPS-only injection.
     definition = definition.replace("type: basic", "type: basic\n  allow_http: true")
     definition = definition.replace("/*/*.git/", "/owner/allowed.git/")
-    # A small adopted model exercises the current effect-policy owner too.
-    definition += """
-effect_model:
-  sources:
-    fixture: {location: tests/proxy_contracts/test_github_git.py, version: "1"}
-  resources:
-    repository: {description: Owned Git repository, identity: [name]}
-  effects:
-    refs_changed:
-      description: Push may update repository refs
-      persists_after_access: true
-      evidence: [fixture]
-  operations:
-    push:
-      method: POST
-      path: /owner/allowed.git/git-receive-pack
-      coverage: modeled
-      arguments: {}
-      resources:
-        repository: {name: {kind: fixed, value: owner/allowed}}
-      effects:
-        - {effect: refs_changed, resource: repository, when: {kind: always}, evidence: [fixture]}
-      execution_authority: Upstream Git permissions remain required
-      evidence: [fixture]
-      gaps: []
-  enforcement: {}
-  rules: {}
-  alternatives: {}
-  regressions: []
-  gaps: []
-"""
     (services / "github-git.yaml").write_text(definition)
     provider, calls = tmp_path / "op", tmp_path / "provider-calls"
     provider.write_text(f"#!/bin/sh\nprintf 'read\\n' >> '{calls}'\nprintf '%s' \"$OP_SERVICE_ACCOUNT_TOKEN\" >&2\nprintf '%s' '{PAT}'\n")

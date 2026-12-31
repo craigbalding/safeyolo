@@ -652,3 +652,758 @@ capabilities:
       enforcement:
         request_shape: enforced
         transport_hygiene: enforced
+
+effect_model:
+  sources:
+    github_contract:
+      location: cli/src/safeyolo/services/github.yaml
+      version: "1"
+    github_rest_api:
+      location: https://docs.github.com/en/rest
+      version: "2022-11-28"
+  resources:
+    repository:
+      description: GitHub repository identified by owner and repository name
+      identity: [owner, repository]
+  effects:
+    pull_request_read:
+      description: Read pull request metadata and head commit references
+      persists_after_access: false
+      evidence: [github_contract, github_rest_api]
+    check_runs_read:
+      description: Read commit check runs and verification receipts
+      persists_after_access: false
+      evidence: [github_contract, github_rest_api]
+    actions_evidence_read:
+      description: Read GitHub Actions workflow runs, jobs, logs, and artifacts
+      persists_after_access: false
+      evidence: [github_contract, github_rest_api]
+    issues_read:
+      description: Read issues and issue or pull request comments
+      persists_after_access: false
+      evidence: [github_contract, github_rest_api]
+    issue_written:
+      description: Create, edit, label, assign, close, or reopen repository issues (and update or close pull requests via the issues API)
+      persists_after_access: true
+      evidence: [github_contract, github_rest_api]
+    issue_comment_posted:
+      description: Post comments on repository issues or pull requests
+      persists_after_access: true
+      evidence: [github_contract, github_rest_api]
+    pull_request_opened:
+      description: Open pull requests targeting branches in the repository
+      persists_after_access: true
+      evidence: [github_contract, github_rest_api]
+    check_run_published:
+      description: Publish or update completed check run status on repository commits
+      persists_after_access: true
+      evidence: [github_contract, github_rest_api]
+    pull_request_merged:
+      description: Merge pull requests into repository branches
+      persists_after_access: true
+      evidence: [github_contract, github_rest_api]
+    actions_jobs_rerun:
+      description: Rerun failed GitHub Actions jobs for existing workflow runs
+      persists_after_access: true
+      evidence: [github_contract, github_rest_api]
+  operations:
+    read_pull:
+      method: GET
+      path: /repos/{owner}/{repository}/pulls/{pull_number}
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: pull_request_read, resource: repository, when: {kind: always}, evidence: [github_rest_api]}
+      execution_authority: Upstream GitHub token read access on the repository
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    read_check:
+      method: GET
+      path: /repos/{owner}/{repository}/check-runs/{check_run_id}
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: check_runs_read, resource: repository, when: {kind: always}, evidence: [github_rest_api]}
+      execution_authority: Upstream GitHub token checks read access on the repository
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    list_checks:
+      method: GET
+      path: /repos/{owner}/{repository}/commits/{head_sha}/check-runs
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: check_runs_read, resource: repository, when: {kind: always}, evidence: [github_rest_api]}
+      execution_authority: Upstream GitHub token checks read access on the repository
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    create_check:
+      method: POST
+      path: /repos/{owner}/{repository}/check-runs
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: check_run_published, resource: repository, when: {kind: always}, evidence: [github_rest_api]}
+      execution_authority: Upstream GitHub token checks write access on the repository
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    update_check:
+      method: PATCH
+      path: /repos/{owner}/{repository}/check-runs/{check_run_id}
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: check_run_published, resource: repository, when: {kind: always}, evidence: [github_rest_api]}
+      execution_authority: Upstream GitHub token checks write access on the repository
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    read_run:
+      method: GET
+      path: /repos/{owner}/{repository}/actions/runs/{run_id}
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: actions_evidence_read, resource: repository, when: {kind: always}, evidence: [github_rest_api]}
+      execution_authority: Upstream GitHub token Actions read access on the repository
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    read_attempt:
+      method: GET
+      path: /repos/{owner}/{repository}/actions/runs/{run_id}/attempts/{attempt}
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: actions_evidence_read, resource: repository, when: {kind: always}, evidence: [github_rest_api]}
+      execution_authority: Upstream GitHub token Actions read access on the repository
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    list_attempt_jobs:
+      method: GET
+      path: /repos/{owner}/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: actions_evidence_read, resource: repository, when: {kind: always}, evidence: [github_rest_api]}
+      execution_authority: Upstream GitHub token Actions read access on the repository
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    read_job:
+      method: GET
+      path: /repos/{owner}/{repository}/actions/jobs/{job_id}
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: actions_evidence_read, resource: repository, when: {kind: always}, evidence: [github_rest_api]}
+      execution_authority: Upstream GitHub token Actions read access on the repository
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    read_job_logs:
+      method: GET
+      path: /repos/{owner}/{repository}/actions/jobs/{job_id}/logs
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: actions_evidence_read, resource: repository, when: {kind: always}, evidence: [github_rest_api]}
+      execution_authority: Upstream GitHub token Actions read access on the repository
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    read_attempt_logs:
+      method: GET
+      path: /repos/{owner}/{repository}/actions/runs/{run_id}/attempts/{attempt}/logs
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: actions_evidence_read, resource: repository, when: {kind: always}, evidence: [github_rest_api]}
+      execution_authority: Upstream GitHub token Actions read access on the repository
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    list_run_artifacts:
+      method: GET
+      path: /repos/{owner}/{repository}/actions/runs/{run_id}/artifacts
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: actions_evidence_read, resource: repository, when: {kind: always}, evidence: [github_rest_api]}
+      execution_authority: Upstream GitHub token Actions read access on the repository
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    read_artifact:
+      method: GET
+      path: /repos/{owner}/{repository}/actions/artifacts/{artifact_id}
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: actions_evidence_read, resource: repository, when: {kind: always}, evidence: [github_rest_api]}
+      execution_authority: Upstream GitHub token Actions read access on the repository
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    download_artifact:
+      method: GET
+      path: /repos/{owner}/{repository}/actions/artifacts/{artifact_id}/zip
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: actions_evidence_read, resource: repository, when: {kind: always}, evidence: [github_rest_api]}
+      execution_authority: Upstream GitHub token Actions read access on the repository
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    publish_candidate:
+      method: POST
+      path: /repos/{owner}/{repository}/pulls
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: pull_request_opened, resource: repository, when: {kind: always}, evidence: [github_rest_api]}
+      execution_authority: Upstream GitHub token pull-request write access on the repository
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    list_issues:
+      method: GET
+      path: /repos/{owner}/{repository}/issues
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: issues_read, resource: repository, when: {kind: always}, evidence: [github_rest_api]}
+      execution_authority: Upstream GitHub token issue read access on the repository
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    read_issue:
+      method: GET
+      path: /repos/{owner}/{repository}/issues/{issue_number}
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: issues_read, resource: repository, when: {kind: always}, evidence: [github_rest_api]}
+      execution_authority: Upstream GitHub token issue read access on the repository
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    list_issue_comments:
+      method: GET
+      path: /repos/{owner}/{repository}/issues/{issue_number}/comments
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: issues_read, resource: repository, when: {kind: always}, evidence: [github_rest_api]}
+      execution_authority: Upstream GitHub token issue read access on the repository
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    create_issue:
+      method: POST
+      path: /repos/{owner}/{repository}/issues
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: issue_written, resource: repository, when: {kind: always}, evidence: [github_rest_api]}
+      execution_authority: Upstream GitHub token issue write access on the repository
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    update_issue:
+      method: PATCH
+      path: /repos/{owner}/{repository}/issues/{issue_number}
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: issue_written, resource: repository, when: {kind: always}, evidence: [github_rest_api]}
+      execution_authority: Upstream GitHub token issue write access on the repository
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    comment_issue:
+      method: POST
+      path: /repos/{owner}/{repository}/issues/{issue_number}/comments
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: issue_comment_posted, resource: repository, when: {kind: always}, evidence: [github_rest_api]}
+      execution_authority: Upstream GitHub token issue comment write access on the repository
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    integrate_candidate:
+      method: PUT
+      path: /repos/{owner}/{repository}/pulls/{pull_number}/merge
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: pull_request_merged, resource: repository, when: {kind: always}, evidence: [github_rest_api]}
+      execution_authority: Upstream GitHub token pull-request merge access on the repository
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    rerun_failed_jobs:
+      method: POST
+      path: /repos/{owner}/{repository}/actions/runs/{run_id}/rerun-failed-jobs
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_contract]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: actions_jobs_rerun, resource: repository, when: {kind: always}, evidence: [github_rest_api]}
+      execution_authority: Upstream GitHub token Actions write access on the repository
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+  enforcement:
+    read_checks_read_pull: {capability: read_checks, operation: read_pull}
+    read_checks_read_check: {capability: read_checks, operation: read_check}
+    read_checks_list_checks: {capability: read_checks, operation: list_checks}
+    publish_checks_create_check: {capability: publish_checks, operation: create_check}
+    publish_checks_update_check: {capability: publish_checks, operation: update_check}
+    read_actions_read_run: {capability: read_actions, operation: read_run}
+    read_actions_read_attempt: {capability: read_actions, operation: read_attempt}
+    read_actions_list_attempt_jobs: {capability: read_actions, operation: list_attempt_jobs}
+    read_actions_read_job: {capability: read_actions, operation: read_job}
+    read_actions_read_job_logs: {capability: read_actions, operation: read_job_logs}
+    read_actions_read_attempt_logs: {capability: read_actions, operation: read_attempt_logs}
+    read_actions_list_run_artifacts: {capability: read_actions, operation: list_run_artifacts}
+    read_actions_read_artifact: {capability: read_actions, operation: read_artifact}
+    read_actions_download_artifact: {capability: read_actions, operation: download_artifact}
+    publish_candidate: {capability: publish_candidate, operation: publish_candidate}
+    record_evidence: {capability: record_evidence, operation: comment_issue, contract_operation: record_evidence}
+    manage_issues_list_issues: {capability: manage_issues, operation: list_issues}
+    manage_issues_read_issue: {capability: manage_issues, operation: read_issue}
+    manage_issues_list_issue_comments: {capability: manage_issues, operation: list_issue_comments}
+    manage_issues_create_issue: {capability: manage_issues, operation: create_issue}
+    manage_issues_update_issue: {capability: manage_issues, operation: update_issue}
+    manage_issues_comment_issue: {capability: manage_issues, operation: comment_issue}
+    integrate_candidate: {capability: integrate_candidate, operation: integrate_candidate}
+    rerun_failed_actions: {capability: rerun_failed_actions, operation: rerun_failed_jobs}
+  rules:
+    self_checked_pull_request:
+      when:
+        kind: all_effects_same_scope
+        resource: repository
+        effects: [pull_request_opened, check_run_published]
+      prerequisites:
+        - Upstream token has pull-request and checks write permissions on the repository
+        - Repository branch protection accepts the published check name as a status signal
+      consequence: Same agent can open pull requests and publish completed check runs on the same repository
+      explanation: Opening a pull request and publishing check runs on the same repository lets one agent both propose code changes and report passing verification status for that repository.
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    self_merged_pull_request:
+      when:
+        kind: all_effects_same_scope
+        resource: repository
+        effects: [pull_request_opened, pull_request_merged]
+      prerequisites:
+        - Upstream token can create and merge pull requests on the repository
+        - Repository merge rules do not require an independent reviewer or unsatisfied status check
+      consequence: Same agent can open and merge pull requests on the same repository
+      explanation: Opening and merging pull requests on the same repository lets one agent propose and integrate changes without a separate integrator.
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    checked_and_merged_pull_request:
+      when:
+        kind: all_effects_same_scope
+        resource: repository
+        effects: [check_run_published, pull_request_merged]
+      prerequisites:
+        - Upstream token can publish check runs and merge pull requests on the repository
+        - Branch protection relies on the published check name without an independent gate
+      consequence: Same agent can publish passing check runs and merge pull requests on the same repository
+      explanation: Publishing completed check runs and merging pull requests on the same repository lets one agent satisfy its own check signal and integrate the pull request.
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+    pull_request_and_actions_rerun:
+      when:
+        kind: all_effects_same_scope
+        resource: repository
+        effects: [pull_request_opened, actions_jobs_rerun]
+      prerequisites:
+        - Upstream token can open pull requests and rerun Actions jobs on the repository
+        - Workflow execution is permitted for the target run
+      consequence: Same agent can open pull requests and rerun failed Actions jobs on the same repository
+      explanation: Opening pull requests and rerunning failed Actions jobs on the same repository lets one agent introduce changes and re-execute repository CI workflows against existing runs.
+      evidence: [github_contract, github_rest_api]
+      gaps: []
+  alternatives: {}
+  regressions:
+    - name: same_repository_open_and_check
+      grants:
+        - operation: publish_candidate
+          enforcement: publish_candidate
+          bindings: {owner: octo, repository: app}
+          observed_arguments: {}
+        - operation: create_check
+          enforcement: publish_checks_create_check
+          bindings: {owner: octo, repository: app, check_name: SafeYolo CI}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [pull_request_opened]
+          observed_effects: [pull_request_opened]
+          excluded_effects: []
+          scopes:
+            repository:
+              owner: {kind: known, value: octo}
+              repository: {kind: known, value: app}
+          evidence: [github_contract]
+        - possible_effects: [check_run_published]
+          observed_effects: [check_run_published]
+          excluded_effects: []
+          scopes:
+            repository:
+              owner: {kind: known, value: octo}
+              repository: {kind: known, value: app}
+          evidence: [github_contract]
+      rules:
+        self_checked_pull_request: same
+        self_merged_pull_request: excluded
+        checked_and_merged_pull_request: excluded
+        pull_request_and_actions_rerun: excluded
+      evidence: [github_contract]
+    - name: different_repositories_open_and_check
+      grants:
+        - operation: publish_candidate
+          enforcement: publish_candidate
+          bindings: {owner: octo, repository: app}
+          observed_arguments: {}
+        - operation: create_check
+          enforcement: publish_checks_create_check
+          bindings: {owner: octo, repository: other, check_name: SafeYolo CI}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [pull_request_opened]
+          observed_effects: [pull_request_opened]
+          excluded_effects: []
+          scopes:
+            repository:
+              owner: {kind: known, value: octo}
+              repository: {kind: known, value: app}
+          evidence: [github_contract]
+        - possible_effects: [check_run_published]
+          observed_effects: [check_run_published]
+          excluded_effects: []
+          scopes:
+            repository:
+              owner: {kind: known, value: octo}
+              repository: {kind: known, value: other}
+          evidence: [github_contract]
+      rules:
+        self_checked_pull_request: disjoint
+        self_merged_pull_request: excluded
+        checked_and_merged_pull_request: excluded
+        pull_request_and_actions_rerun: excluded
+      evidence: [github_contract]
+    - name: same_repository_open_and_merge
+      grants:
+        - operation: publish_candidate
+          enforcement: publish_candidate
+          bindings: {owner: octo, repository: app}
+          observed_arguments: {}
+        - operation: integrate_candidate
+          enforcement: integrate_candidate
+          bindings: {owner: octo, repository: app}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [pull_request_opened]
+          observed_effects: [pull_request_opened]
+          excluded_effects: []
+          scopes:
+            repository:
+              owner: {kind: known, value: octo}
+              repository: {kind: known, value: app}
+          evidence: [github_contract]
+        - possible_effects: [pull_request_merged]
+          observed_effects: [pull_request_merged]
+          excluded_effects: []
+          scopes:
+            repository:
+              owner: {kind: known, value: octo}
+              repository: {kind: known, value: app}
+          evidence: [github_contract]
+      rules:
+        self_checked_pull_request: excluded
+        self_merged_pull_request: same
+        checked_and_merged_pull_request: excluded
+        pull_request_and_actions_rerun: excluded
+      evidence: [github_contract]
+    - name: different_repositories_open_and_merge
+      grants:
+        - operation: publish_candidate
+          enforcement: publish_candidate
+          bindings: {owner: octo, repository: app}
+          observed_arguments: {}
+        - operation: integrate_candidate
+          enforcement: integrate_candidate
+          bindings: {owner: octo, repository: other}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [pull_request_opened]
+          observed_effects: [pull_request_opened]
+          excluded_effects: []
+          scopes:
+            repository:
+              owner: {kind: known, value: octo}
+              repository: {kind: known, value: app}
+          evidence: [github_contract]
+        - possible_effects: [pull_request_merged]
+          observed_effects: [pull_request_merged]
+          excluded_effects: []
+          scopes:
+            repository:
+              owner: {kind: known, value: octo}
+              repository: {kind: known, value: other}
+          evidence: [github_contract]
+      rules:
+        self_checked_pull_request: excluded
+        self_merged_pull_request: disjoint
+        checked_and_merged_pull_request: excluded
+        pull_request_and_actions_rerun: excluded
+      evidence: [github_contract]
+    - name: same_repository_check_and_merge
+      grants:
+        - operation: create_check
+          enforcement: publish_checks_create_check
+          bindings: {owner: octo, repository: app, check_name: SafeYolo CI}
+          observed_arguments: {}
+        - operation: integrate_candidate
+          enforcement: integrate_candidate
+          bindings: {owner: octo, repository: app}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [check_run_published]
+          observed_effects: [check_run_published]
+          excluded_effects: []
+          scopes:
+            repository:
+              owner: {kind: known, value: octo}
+              repository: {kind: known, value: app}
+          evidence: [github_contract]
+        - possible_effects: [pull_request_merged]
+          observed_effects: [pull_request_merged]
+          excluded_effects: []
+          scopes:
+            repository:
+              owner: {kind: known, value: octo}
+              repository: {kind: known, value: app}
+          evidence: [github_contract]
+      rules:
+        self_checked_pull_request: excluded
+        self_merged_pull_request: excluded
+        checked_and_merged_pull_request: same
+        pull_request_and_actions_rerun: excluded
+      evidence: [github_contract]
+    - name: same_repository_open_and_rerun
+      grants:
+        - operation: publish_candidate
+          enforcement: publish_candidate
+          bindings: {owner: octo, repository: app}
+          observed_arguments: {}
+        - operation: rerun_failed_jobs
+          enforcement: rerun_failed_actions
+          bindings: {owner: octo, repository: app}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [pull_request_opened]
+          observed_effects: [pull_request_opened]
+          excluded_effects: []
+          scopes:
+            repository:
+              owner: {kind: known, value: octo}
+              repository: {kind: known, value: app}
+          evidence: [github_contract]
+        - possible_effects: [actions_jobs_rerun]
+          observed_effects: [actions_jobs_rerun]
+          excluded_effects: []
+          scopes:
+            repository:
+              owner: {kind: known, value: octo}
+              repository: {kind: known, value: app}
+          evidence: [github_contract]
+      rules:
+        self_checked_pull_request: excluded
+        self_merged_pull_request: excluded
+        checked_and_merged_pull_request: excluded
+        pull_request_and_actions_rerun: same
+      evidence: [github_contract]
+    - name: route_wide_read_work_unrestricted_scope
+      grants:
+        - operation: read_pull
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [pull_request_read]
+          observed_effects: [pull_request_read]
+          excluded_effects: []
+          scopes:
+            repository:
+              owner: {kind: unrestricted}
+              repository: {kind: unrestricted}
+          evidence: [github_contract]
+      rules:
+        self_checked_pull_request: excluded
+        self_merged_pull_request: excluded
+        checked_and_merged_pull_request: excluded
+        pull_request_and_actions_rerun: excluded
+      evidence: [github_contract]
+    - name: shared_comment_endpoint_record_evidence_and_manage_issues
+      grants:
+        - operation: comment_issue
+          enforcement: record_evidence
+          bindings: {owner: octo, repository: app}
+          observed_arguments: {}
+        - operation: comment_issue
+          enforcement: manage_issues_comment_issue
+          bindings: {owner: octo, repository: app}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [issue_comment_posted]
+          observed_effects: [issue_comment_posted]
+          excluded_effects: []
+          scopes:
+            repository:
+              owner: {kind: known, value: octo}
+              repository: {kind: known, value: app}
+          evidence: [github_contract]
+        - possible_effects: [issue_comment_posted]
+          observed_effects: [issue_comment_posted]
+          excluded_effects: []
+          scopes:
+            repository:
+              owner: {kind: known, value: octo}
+              repository: {kind: known, value: app}
+          evidence: [github_contract]
+      rules:
+        self_checked_pull_request: excluded
+        self_merged_pull_request: excluded
+        checked_and_merged_pull_request: excluded
+        pull_request_and_actions_rerun: excluded
+      evidence: [github_contract]
+  gaps:
+    - Upstream GitHub token scopes, branch protection rules, and required reviewer settings are not read from GitHub.
+    - Issue and pull request comment bodies and pull request head branch contents are not inspected for downstream workflow triggers.
+    - The route-wide read_work wildcard paths (/repos/*/*/issues/* and /repos/*/*/pulls/*) also reach unmodeled read-only sub-endpoints such as pull request files, commits, reviews, and issue events.

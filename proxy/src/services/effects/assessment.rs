@@ -443,7 +443,10 @@ fn possible(
     let constraints = contract
         .filter(|op| {
             argument.location != Location::Body
-                || ["POST", "PUT", "PATCH"].contains(&op.request.method.as_str())
+                || (["POST", "PUT", "PATCH"].contains(&op.request.method.as_str())
+                    && op.request.transport.as_ref().is_none_or(|transport| {
+                        transport.body_format != crate::contracts::BodyFormat::Opaque
+                    }))
         })
         .map(|op| match argument.location {
             Location::Query => &op.request.query,
@@ -463,22 +466,42 @@ fn possible(
         false
     } else {
         constraints.is_none_or(|constraints| {
-            !constraints.deny_unknown || constraints.allow.contains_key(&argument.field)
+            !constraints.deny_unknown
+                || constraints.allow.contains_key(&argument.field)
+                || (argument.location == Location::Query && constraints.values.is_some())
         })
     };
     let supplied_matches = supplied
         && expected.is_none_or(|expected| {
-            let check = constraints.and_then(|constraints| constraints.allow.get(&argument.field));
+            let check = constraints.and_then(|constraints| {
+                constraints.allow.get(&argument.field).or_else(|| {
+                    (argument.location == Location::Query)
+                        .then_some(constraints.values.as_deref())
+                        .flatten()
+                })
+            });
             check.is_none_or(|check| {
-                if !check.equals_var.is_empty() {
-                    bindings.get(&check.equals_var) == Some(expected)
-                } else if check.integer_range.len() == 2 {
-                    expected.as_i64().is_some_and(|value| {
+                if expected.is_null() && check.nullable {
+                    return true;
+                }
+                if !check.equals_var.is_empty() && bindings.get(&check.equals_var) != Some(expected)
+                {
+                    return false;
+                }
+                if check.integer_range.len() == 2
+                    && !expected.as_i64().is_some_and(|value| {
                         value >= check.integer_range[0] && value <= check.integer_range[1]
                     })
-                } else {
-                    true
+                {
+                    return false;
                 }
+                if !check.choices.is_empty() && !check.choices.contains(expected) {
+                    return false;
+                }
+                if !check.kind.is_empty() && !matches_constraint_type(&check.kind, expected) {
+                    return false;
+                }
+                true
             })
         });
     if supplied_matches {
@@ -492,6 +515,24 @@ fn possible(
         }
     }
     Match::NonMatch
+}
+
+fn matches_constraint_type(kind: &str, value: &Value) -> bool {
+    match kind {
+        "string" => value.is_string(),
+        "integer" => value.is_i64() || value.is_u64(),
+        "number" => value.is_number(),
+        "boolean" => value.is_boolean(),
+        "object" => value.is_object(),
+        "array" => value.is_array(),
+        "string_or_array" => {
+            value.is_string()
+                || value
+                    .as_array()
+                    .is_some_and(|items| items.iter().all(Value::is_string))
+        }
+        _ => true,
+    }
 }
 
 /// Intersection of possible identities. Broad known authority includes a

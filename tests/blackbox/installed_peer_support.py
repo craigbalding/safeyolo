@@ -97,7 +97,7 @@ def run(args):
         proposal = {"expected_revision": revision, "grant": grant}
         proposal_file.write_text(json.dumps(proposal))
         preview = host("support", "preview", grant_name, "--file", str(proposal_file), "--json")
-        assert preview["warnings"] and preview["after"]["support"] == grant["support"], preview
+        assert isinstance(preview["warnings"], list) and preview["after"]["support"] == grant["support"], preview
         grant["acknowledgment"] = preview["acknowledgment"]
         proposal["authority"] = preview["authority"]
         proposal_file.write_text(json.dumps(proposal))
