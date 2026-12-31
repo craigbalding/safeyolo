@@ -1240,13 +1240,14 @@ impl Policy {
         request: CredentialRequest<'_>,
         now_ms: f64,
     ) -> Result<Decision> {
-        self.evaluate_credential_for_run(request, now_ms, false, None)
+        self.evaluate_credential_for_run(request, now_ms, false, None, None)
     }
     pub(crate) fn evaluate_credential_for_run(
         &self,
         request: CredentialRequest<'_>,
         now_ms: f64,
         recognized_credential: bool,
+        agent: Option<&str>,
         run: Option<&crate::host_runs::AgentRun>,
     ) -> Result<Decision> {
         self.evaluation.evaluate_credential_with(
@@ -1254,7 +1255,13 @@ impl Policy {
             now_ms,
             self.task_evaluation(),
             recognized_credential,
-            || run.is_some_and(|run| self.delegated_credential(run, request)),
+            || {
+                run.is_some_and(|run| self.delegated_credential(run, request))
+                    || self.standing_timed_credential(
+                        agent.or_else(|| run.map(|r| r.agent.as_str())),
+                        request,
+                    )
+            },
         )
     }
     pub fn evaluate_risky_route(&self, request: RiskyRouteRequest<'_>) -> Decision {

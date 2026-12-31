@@ -58,7 +58,11 @@ fn view(grant: &IssuedAccess, kind: &str, policy: &Policy) -> Option<ExpiringAcc
             .as_deref()
             .and_then(parse_expiry)
             .map(|end| end.unix_timestamp()),
-        end_condition: Some("Current guest run ends or grant is revoked".into()),
+        end_condition: if grant.is_standing_timed() {
+            None
+        } else {
+            Some("Current guest run ends or grant is revoked".into())
+        },
         guest_port: None,
         audience: None,
         max_add_seconds: grant
@@ -68,6 +72,7 @@ fn view(grant: &IssuedAccess, kind: &str, policy: &Policy) -> Option<ExpiringAcc
             .map_or(0, |end| {
                 grant.max_extension(policy, end, OffsetDateTime::now_utc())
             }),
+        created_at: None,
         scope: Some(scope(grant)),
     })
 }

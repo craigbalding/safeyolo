@@ -847,9 +847,24 @@ impl IssuedAccess {
             })
     }
 
+    pub(crate) fn is_standing_timed(&self) -> bool {
+        self.delegation.is_empty()
+            && self.reviewer.name == "operator"
+            && self.reviewer.agent_id == "operator"
+            && self.reviewer.instance_id.is_none()
+            && self.reviewer.peer_epoch.is_none()
+            && self.option == "timed"
+            && self.expires_at.is_some()
+            && matches!(
+                self.action["kind"].as_str(),
+                Some("credential_allow" | "contract_binding")
+            )
+    }
+
     pub(crate) fn active_snapshot(&self, policy: &Policy) -> bool {
         if self.validate().is_err()
             || (!crate::operator_actions::diagnostic_lifetime::standing_action(&self.action)
+                && !self.is_standing_timed()
                 && !self.beneficiary.current(policy))
             || !self.source_applicable(policy)
         {
@@ -956,6 +971,34 @@ impl Policy {
             .iter()
             .any(|grant| {
                 grant.beneficiary == *run
+                    && grant.action["host"] == request.destination
+                    && grant.action["credentials"]
+                        .as_array()
+                        .is_some_and(|values| {
+                            values.iter().any(|value| {
+                                value == &format!("hmac:{}", request.credential_hmac.unwrap_or(""))
+                            })
+                        })
+                    && grant.active(self)
+            })
+    }
+    pub(crate) fn standing_timed_credential(
+        &self,
+        agent: Option<&str>,
+        request: super::CredentialRequest<'_>,
+    ) -> bool {
+        let Some(agent) = agent else {
+            return false;
+        };
+        let Some(agent_id) = self.evidence_agent_id(agent) else {
+            return false;
+        };
+        self.issued_access(agent, "credential_grants")
+            .iter()
+            .any(|grant| {
+                grant.is_standing_timed()
+                    && grant.beneficiary.agent == agent
+                    && grant.beneficiary.agent_id == agent_id
                     && grant.action["host"] == request.destination
                     && grant.action["credentials"]
                         .as_array()
@@ -1076,16 +1119,24 @@ impl IssuedAccess {
             ],
             _ => return Err(invalid("unsupported issued permission type")),
         };
+        let standing_timed = self.is_standing_timed();
         if self
             .action
             .as_object()
             .is_none_or(|fields| fields.keys().any(|key| !allowed.contains(&key.as_str())))
             || self.action["agent"] != self.beneficiary.agent
             || self.action["agent_id"] != self.beneficiary.agent_id
-            || serde_json::from_value::<AgentRun>(self.action["run"].clone())
-                .ok()
-                .as_ref()
-                != Some(&self.beneficiary)
+            || (!standing_timed
+                && serde_json::from_value::<AgentRun>(self.action["run"].clone())
+                    .ok()
+                    .as_ref()
+                    != Some(&self.beneficiary))
+            || (standing_timed
+                && !self.action["run"].is_null()
+                && serde_json::from_value::<AgentRun>(self.action["run"].clone())
+                    .ok()
+                    .as_ref()
+                    != Some(&self.beneficiary))
             || self.beneficiary.run_id.len() != 32
             || !self
                 .beneficiary
@@ -1096,6 +1147,7 @@ impl IssuedAccess {
             || !crate::approvals::pending::valid_id(&self.approval_id)
             || self.policy_revision.len() != 64
             || !(matches!(self.option.as_str(), "run" | "delegated_once")
+                || standing_timed
                 || (kind == "operator_action" && self.option == "once")
                 || (crate::operator_actions::diagnostic_action(&self.action["action_id"])
                     && matches!(

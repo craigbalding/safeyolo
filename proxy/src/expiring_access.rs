@@ -16,6 +16,8 @@ pub struct ExpiringAccess {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audience: Option<String>,
     pub max_add_seconds: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
 }

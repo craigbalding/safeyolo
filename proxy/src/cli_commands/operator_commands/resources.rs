@@ -20,32 +20,6 @@ fn size(value: &Value) -> String {
 fn show_size(label: &str, value: &Value) {
     println!("{label}: {}", size(value));
 }
-pub(super) fn show_disclosure_categories(grant: &Value) {
-    let scope = grant.get("diagnostics").unwrap_or(grant);
-    for category in scope["system_categories"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
-        let meaning = match category {
-            "resource_summary" => {
-                "Instance resource summary: process and queue totals and bounded recent history across this instance; peer destinations are excluded."
-            }
-            "resource_detail" => {
-                "Selected agents' retained data: owners and destinations/paths for the agents and runs shown above."
-            }
-            "resource_instance_detail" => {
-                "All agents in this instance: retained data owners, destinations/paths and broker stream/consumer detail. This includes peers outside the selected agents."
-            }
-            "resource_events" => {
-                "Historical resource conditions: sanitized system events within the selected time window."
-            }
-            _ => continue,
-        };
-        println!("  {meaning}");
-    }
-}
 pub(super) fn summary(value: &Value) {
     use safeyolo_proxy::{cli_spec, operator_output::text};
     let host = &value["host_context"];

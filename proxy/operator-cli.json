@@ -6976,7 +6976,7 @@
     },
     {
       "path": "approvals approve",
-      "args": "ID [--option ID] [--agent NAME] [--json]",
+      "args": "ID [--option ID] [--until TIME] [--agent NAME] [--json]",
       "purpose": "Approve a pending request.",
       "options": [
         [
@@ -6988,6 +6988,13 @@
         ],
         [
           [
+            "--until"
+          ],
+          "TIME",
+          "Allow until a duration or local time (for example 30m, 2h, 3d, eod, fri 5pm, sunday night, mon 9am, or never)."
+        ],
+        [
+          [
             "--agent",
             "-a"
           ],
@@ -6996,7 +7003,7 @@
         ]
       ],
       "aliases": [],
-      "effects": "Get the ID from approvals list. Run approvals show ID to review the requested permission and the choices offered.\n\nA persistent network approval applies to the selected agent, host and port. A persistent credential approval changes shared policy. A run approval lasts for the current agent run. Gateway risk approval defaults to one use. A missing-route challenge offers a time-limited run exception only after escalation. A service request can require a credential choice. An approval that was already resolved cannot grant access again.",
+      "effects": "Get the ID from approvals list. Run approvals show ID to review the requested permission and consequences.\n\nUse --until TIME to set a finite local expiry (for example 2h, eod, fri 5pm, or sunday night) or --until never for standing access.",
       "example": "approvals approve APPROVAL_ID --agent work",
       "json": true,
       "handler": "ApprovalsApprove",
@@ -10609,7 +10616,7 @@
       "review_prompt": "Review [number/l/q]: ",
       "choice_prompt": "Choice [l]: ",
       "details_prompt": "Details [b]: ",
-      "denied": "Denied.",
+      "denied": "Rejected.",
       "deferred": "Left pending.",
       "new_arrival": "{count} more request waiting.",
       "stale": "Request #{number} changed since review. No decision was applied.\n  r  Review its current permission\n  l  Leave pending\n  q  Quit",
@@ -10637,10 +10644,10 @@
       "network_permission": "Permission: {agent} may connect to this host and port.",
       "deny_disclosure": "Deny: this diagnostic access stays blocked; already disclosed bytes cannot be recalled.",
       "deny_other": "Deny: the requested action stays blocked; denial does not undo earlier changes.",
-      "common_choices": "  d  Deny this request\n  l  Later\n  e  Details\n  q  Quit",
+      "common_choices": "  [r] Reject   [d] Details   [l] Later   [q] Quit",
       "invalid": "Choose {choices}.",
       "details": "Request #{number} - {agent}",
-      "details_choices": "  i  Show identifiers and retained evidence\n  b  Back",
+      "details_choices": "  [b] Back",
       "credential_observed": "Observed: {method}{path}, {scheme} port {port}; {count} blocked request{plural}{path_state}",
       "credential_detection": "Credential: {detection}; account and origin unknown",
       "deny_credentials": "Deny: the failed requests stay blocked; their effect on the coding task is unknown.",
@@ -11320,15 +11327,13 @@
     },
     "watch": {
       "approve": "a",
-      "reject": "d",
+      "reject": "r",
       "later": "l",
       "quit": "q",
-      "details": "e",
-      "persistent": "p",
-      "session": "s",
+      "details": "d",
+      "other": "t",
       "context": "c",
       "back": "b",
-      "identifiers": "i",
       "refresh": "r"
     },
     "launch": {

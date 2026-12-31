@@ -1,5 +1,6 @@
 //! Operator command definitions and terminal input.
 
+pub mod calendar_time;
 pub mod cli_spec;
 pub mod decision_record;
 #[cfg(feature = "operator-output")]
