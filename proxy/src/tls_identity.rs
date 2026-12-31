@@ -12,13 +12,15 @@ use crate::{connection_events::Connection, tunnels::BoxStream};
 
 pub use server::observe_server;
 
+#[cfg(any(target_os = "linux", test))]
+pub(crate) use safeyolo_tls_identity::certificate;
 #[cfg(test)]
 use safeyolo_tls_identity::{
     ALPN_LIMIT, LIST_LIMIT, NAME_LIMIT, alpn_code, client_hello, sha256, short_hash,
 };
 pub(crate) use safeyolo_tls_identity::{
     Certificate, ClientCapture as Capture, ClientHello, ServerHelloObservation, TlsSession,
-    certificate, observed_session,
+    observed_session,
 };
 
 struct ObservedClient {
