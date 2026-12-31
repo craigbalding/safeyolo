@@ -297,9 +297,15 @@ pub async fn notify(runtime: &crate::Runtime, record: &Record) {
         }
         let store = runtime.audit.approvals().clone();
         let current_policy = std::sync::Arc::clone(policy);
+        let outcomes = runtime.approval_outcomes().clone();
         let (approval, recipient) = (record.approval_id.clone(), delivery_key.clone());
         let attempted = tokio::task::spawn_blocking(move || {
-            let admitted = store.claim_reviewer_delivery(&approval, &recipient, &current_policy)?;
+            let admitted = store.claim_reviewer_delivery(
+                &approval,
+                &recipient,
+                &current_policy,
+                outcomes.as_ref(),
+            )?;
             let event = store
                 .get(&approval)?
                 .map(|current| super::attention::event(&current, &audit_key));

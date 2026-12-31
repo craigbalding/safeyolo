@@ -98,7 +98,7 @@ where
         };
         if runtime.policy.as_ref().is_some_and(|policy| {
             record
-                .current_status(policy)
+                .current_status_with(policy, runtime.approval_outcomes().as_ref())
                 .is_ok_and(|status| status == "challenged")
         }) {
             let result = crate::policy::checks::challenges::assess(
@@ -144,7 +144,9 @@ where
             let mut transitioned = false;
             if let Some(input) = input {
                 runtime.audit.approvals().decide(&id, |current| {
-                    if current.current_status(policy)? != "challenged" {
+                    if current.current_status_with(policy, runtime.approval_outcomes().as_ref())?
+                        != "challenged"
+                    {
                         return Ok(());
                     }
                     if !state.read().is_ok_and(|active|std::sync::Arc::ptr_eq(&runtime, &active)) {

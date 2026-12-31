@@ -425,7 +425,7 @@ pub fn default_outcomes() -> Arc<dyn ApprovalOutcomePort> {
 
 /// Resolve the active [`ApprovalOutcomePort`] from `RuntimeState`, falling back
 /// to the default implementation when called without a live runtime.
-pub(crate) fn for_state(state: Option<&RuntimeState>) -> Arc<dyn ApprovalOutcomePort> {
+pub fn for_state(state: Option<&RuntimeState>) -> Arc<dyn ApprovalOutcomePort> {
     state
         .map(|state| {
             state
@@ -721,8 +721,28 @@ mod tests {
         };
         let record = writer
             .approvals()
-            .submit(authority, "req-stub", policy)
+            .submit_with(authority.clone(), "req-stub", policy, port.as_ref())
             .unwrap();
+        let deduped = writer
+            .approvals()
+            .submit_with(authority, "req-stub-2", policy, port.as_ref())
+            .unwrap();
+        assert_eq!(deduped.approval_id, record.approval_id);
+
+        // claim_attention (default_outcomes) sees "superseded" -> false,
+        // while claim_attention_with (injected port) sees "pending" -> true.
+        assert!(
+            !writer
+                .approvals()
+                .claim_attention(&record.approval_id, "operator", policy)
+                .unwrap()
+        );
+        assert!(
+            writer
+                .approvals()
+                .claim_attention_with(&record.approval_id, "operator", policy, port.as_ref())
+                .unwrap()
+        );
 
         // current_view and inspect with Some(&state) use the injected port
         // (matching "signal-rev-stub" -> "pending"), whereas None falls back to

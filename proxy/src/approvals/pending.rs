@@ -287,7 +287,18 @@ impl Store {
         request_id: &str,
         policy: &Policy,
     ) -> Result<Record> {
-        self.submit_status(authority, request_id, policy, "pending")
+        let outcomes = super::outcome_port::default_outcomes();
+        self.submit_with(authority, request_id, policy, outcomes.as_ref())
+    }
+
+    pub(crate) fn submit_with(
+        &self,
+        authority: Authority,
+        request_id: &str,
+        policy: &Policy,
+        outcomes: &dyn super::outcome_port::ApprovalOutcomePort,
+    ) -> Result<Record> {
+        self.submit_retained_with(authority, request_id, policy, "pending", None, outcomes)
     }
 
     pub(crate) fn submit_status(
@@ -297,16 +308,44 @@ impl Store {
         policy: &Policy,
         initial_status: &str,
     ) -> Result<Record> {
-        self.submit_retained(authority, request_id, policy, initial_status, None)
+        let outcomes = super::outcome_port::default_outcomes();
+        self.submit_retained_with(
+            authority,
+            request_id,
+            policy,
+            initial_status,
+            None,
+            outcomes.as_ref(),
+        )
     }
 
     fn submit_retained(
+        &self,
+        authority: Authority,
+        request_id: &str,
+        policy: &Policy,
+        initial_status: &str,
+        retained_policy: Option<&str>,
+    ) -> Result<Record> {
+        let outcomes = super::outcome_port::default_outcomes();
+        self.submit_retained_with(
+            authority,
+            request_id,
+            policy,
+            initial_status,
+            retained_policy,
+            outcomes.as_ref(),
+        )
+    }
+
+    fn submit_retained_with(
         &self,
         mut authority: Authority,
         request_id: &str,
         policy: &Policy,
         initial_status: &str,
         retained_policy: Option<&str>,
+        outcomes: &dyn super::outcome_port::ApprovalOutcomePort,
     ) -> Result<Record> {
         let mut connection = self.connect()?;
         let transaction = connection
@@ -336,13 +375,13 @@ impl Store {
         let mut selected = None;
         for record in records {
             let record = decode_record(&record.map_err(unavailable)?)?;
-            if record.authority.material() == authority.material()
-                && (record.current_status(policy)? == "pending"
-                    || (initial_status == "challenged"
-                        && record.current_status(policy)? == "challenged"))
-            {
-                selected = Some(record);
-                break;
+            if record.authority.material() == authority.material() {
+                let status = record.current_status_with(policy, outcomes)?;
+                if status == "pending" || (initial_status == "challenged" && status == "challenged")
+                {
+                    selected = Some(record);
+                    break;
+                }
             }
         }
         drop(statement);
@@ -368,10 +407,12 @@ impl Store {
         record.last_requested_at = time::OffsetDateTime::now_utc().unix_timestamp();
         save(&transaction, &record)?;
         if let Some(encoded) = retained_policy {
-            transaction.execute(
-                "INSERT INTO policy_snapshots VALUES (?1,?2) ON CONFLICT(approval_id) DO NOTHING",
-                params![record.approval_id, encoded],
-            ).map_err(unavailable)?;
+            transaction
+                .execute(
+                    "INSERT INTO policy_snapshots VALUES (?1,?2) ON CONFLICT(approval_id) DO NOTHING",
+                    params![record.approval_id, encoded],
+                )
+                .map_err(unavailable)?;
         }
         transaction
             .execute(
@@ -396,8 +437,9 @@ impl Store {
         id: &str,
         reviewer: &str,
         policy: &Policy,
+        outcomes: &dyn super::outcome_port::ApprovalOutcomePort,
     ) -> Result<bool> {
-        self.claim_attention(id, &format!("reviewer:{reviewer}"), policy)
+        self.claim_attention_with(id, &format!("reviewer:{reviewer}"), policy, outcomes)
     }
 
     #[cfg(all(test, target_os = "linux"))]

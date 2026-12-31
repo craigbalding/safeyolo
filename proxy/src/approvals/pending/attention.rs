@@ -17,20 +17,45 @@ impl Store {
     /// A claim precedes publication. Lost replies and reconnects cannot repeat
     /// the interruption. Suppression leaves canonical reads and decisions open.
     pub fn claim_attention(&self, id: &str, recipient: &str, policy: &Policy) -> Result<bool> {
-        self.claim_attention_at(
+        let outcomes = super::super::outcome_port::default_outcomes();
+        self.claim_attention_with(id, recipient, policy, outcomes.as_ref())
+    }
+
+    pub fn claim_attention_with(
+        &self,
+        id: &str,
+        recipient: &str,
+        policy: &Policy,
+        outcomes: &dyn super::super::outcome_port::ApprovalOutcomePort,
+    ) -> Result<bool> {
+        self.claim_attention_at_with(
             id,
             recipient,
             policy,
             time::OffsetDateTime::now_utc().unix_timestamp(),
+            outcomes,
         )
     }
 
+    #[cfg(test)]
     fn claim_attention_at(
         &self,
         id: &str,
         recipient: &str,
         policy: &Policy,
         now: i64,
+    ) -> Result<bool> {
+        let outcomes = super::super::outcome_port::default_outcomes();
+        self.claim_attention_at_with(id, recipient, policy, now, outcomes.as_ref())
+    }
+
+    fn claim_attention_at_with(
+        &self,
+        id: &str,
+        recipient: &str,
+        policy: &Policy,
+        now: i64,
+        outcomes: &dyn super::super::outcome_port::ApprovalOutcomePort,
     ) -> Result<bool> {
         let mut connection = self.connect()?;
         let transaction = connection
@@ -39,7 +64,9 @@ impl Store {
         let Some(mut record) = read(&transaction, id)? else {
             return Ok(false);
         };
-        if record.current_status(policy)? != "pending" || record.attention.contains_key(recipient) {
+        if record.current_status_with(policy, outcomes)? != "pending"
+            || record.attention.contains_key(recipient)
+        {
             return Ok(false);
         }
         let agent_id = record.authority.action["agent_id"]
