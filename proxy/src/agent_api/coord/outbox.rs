@@ -222,6 +222,11 @@ async fn deliver(
     match destination {
         "audit-jsonl" => {
             audit.deliver_coord(coord_audit_payload(row)?).await?;
+            if row.event_type.starts_with("coord.work_")
+                && let Some(room_id) = value.pointer("/details/room_id").and_then(Value::as_str)
+            {
+                client.owner.notify_work_changed(room_id);
+            }
         }
         "attention-nats" => {
             let recipient = value["recipient_agent_id"]

@@ -216,6 +216,34 @@ milliseconds. Durations require compatible endpoints. When the live proxy is
 unavailable, the CLI freezes ages at the last retained cutoff and labels the
 source stale.
 
+### Watch room work changes (host/operator)
+
+On the owning host, watch committed Work changes in a room without polling or
+waking mobile Commander:
+
+```sh
+safeyolo coord work watch ROOM
+safeyolo coord work watch ROOM --since 0 --once --json
+safeyolo coord work watch ROOM --work-id WORK_ID --json
+```
+
+The command calls `GET /admin/coord/rooms/ROOM/work/wait` on the running proxy's
+Admin API with optional `since` (`0..=i64::MAX` or `latest`, default `0` on the
+API and `latest` in the CLI), `timeout` (`0..=60` seconds on the API and with
+`--once`, `1..=60` seconds in continuous CLI mode, default `30`), `limit`
+(`1..=200`, default `50`), and `work_id`.
+
+Each committed Work revision receives a durable monotonic `cursor` in
+`coord_work_watch_events` that survives proxy restarts and SQLite `VACUUM`.
+Pages return bounded revision metadata (`cursor`, `room_id`, `work_id`,
+`version`, `state`, `operation_type`, `actor_kind`, `actor_id`, `created_at`)
+plus `next_cursor` and `has_more`; fetch full Work details via
+`GET /admin/coord/rooms/ROOM/work?work_id=WORK_ID` or `safeyolo coord work show`.
+This route is Admin-API-only, excluded from Commander's `events_only` listener,
+and does not add `coord.work_*` events to `/admin/events`. Sandboxed agents
+continue receiving `work_changed` attention edges via `wait_for_coord`
+(`GET /api/coord/attention/wait`).
+
 ### GitHub references
 
 To seed work from a GitHub issue or pull request, use the owning host account

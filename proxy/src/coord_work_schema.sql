@@ -60,3 +60,30 @@ BEGIN SELECT RAISE(ABORT, 'coord work revisions are immutable'); END;
 -- Lookups select the latest retained version across principals by invocation ID.
 CREATE INDEX IF NOT EXISTS coord_prerequisite_operation ON coord_operations(operation_type, operation_id)
 WHERE operation_type='coord.work.prerequisite';
+
+-- Durable monotonic Work revision sequence for host/operator watchers.
+-- INTEGER PRIMARY KEY AUTOINCREMENT guarantees VACUUM never renumbers cursors.
+CREATE TABLE IF NOT EXISTS coord_work_watch_events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    room_id TEXT NOT NULL REFERENCES rooms(room_id),
+    work_id TEXT NOT NULL,
+    version INTEGER NOT NULL CHECK(version > 0),
+    state TEXT NOT NULL CHECK(state IN ('open','claimed','done','cancelled')),
+    operation_type TEXT NOT NULL,
+    actor_kind TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE(work_id, version),
+    FOREIGN KEY(work_id, version) REFERENCES coord_work_revisions(work_id, version)
+        DEFERRABLE INITIALLY DEFERRED
+);
+CREATE INDEX IF NOT EXISTS coord_work_watch_events_room_seq
+    ON coord_work_watch_events(room_id, seq);
+CREATE INDEX IF NOT EXISTS coord_work_watch_events_room_work_seq
+    ON coord_work_watch_events(room_id, work_id, seq);
+CREATE TRIGGER IF NOT EXISTS coord_work_watch_events_immutable_update
+BEFORE UPDATE ON coord_work_watch_events
+BEGIN SELECT RAISE(ABORT, 'coord work watch events are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS coord_work_watch_events_immutable_delete
+BEFORE DELETE ON coord_work_watch_events
+BEGIN SELECT RAISE(ABORT, 'coord work watch events are immutable'); END;

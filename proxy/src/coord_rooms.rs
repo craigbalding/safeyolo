@@ -20,7 +20,7 @@ use std::{
 pub const LIFECYCLE_HELP: &str = crate::cli_spec::usage::COORD;
 
 const NATS_VERSION: &str = "2.14.5";
-pub(crate) const SCHEMA_VERSION: u32 = 14;
+pub(crate) const SCHEMA_VERSION: u32 = 15;
 pub(crate) const COLLABORATION_MAX_ENVELOPE_BYTES: usize = 8 * 1024 * 1024;
 pub mod brief;
 mod inventory;
@@ -29,6 +29,7 @@ mod records_cli;
 pub mod room_status;
 pub mod signals;
 mod signals_cli;
+pub(crate) mod watch_cli;
 pub mod work;
 mod work_cli;
 pub use inventory::HELP as INVENTORY_HELP;
@@ -146,7 +147,7 @@ pub fn bootstrap(root: &Path) -> Result<(), Error> {
         }
         transaction.execute_batch(include_str!("coord_schema.sql"))?;
         transaction.execute("INSERT INTO instance(id) VALUES (?1)", [id.trim()])?;
-    } else if ![5, 6, 7, 8, 9, 10, 11, 12, 13, SCHEMA_VERSION].contains(&version) {
+    } else if ![5, 6, 7, 8, 9, 10, 11, 12, 13, 14, SCHEMA_VERSION].contains(&version) {
         return Err(format!(
             "Coord schema {version} is not operational; expected version {SCHEMA_VERSION}"
         )
@@ -158,6 +159,35 @@ pub fn bootstrap(root: &Path) -> Result<(), Error> {
         transaction.execute_batch(include_str!("coord_work_upgrade_6.sql"))?;
     }
     transaction.execute_batch(include_str!("coord_work_schema.sql"))?;
+    if (5..=14).contains(&version) {
+        transaction.execute_batch(
+            "INSERT OR IGNORE INTO coord_work_watch_events
+                (room_id, work_id, version, state, operation_type, actor_kind, actor_id, created_at)
+             SELECT
+                r.room_id,
+                r.work_id,
+                r.version,
+                CASE WHEN json_extract(r.document_json, '$.state') IN ('open','claimed','done','cancelled')
+                     THEN json_extract(r.document_json, '$.state')
+                     ELSE 'open' END,
+                COALESCE(
+                    (SELECT o.operation_type FROM coord_operations o
+                     WHERE o.principal_kind = r.actor_kind
+                       AND o.principal_id = r.actor_id
+                       AND o.operation_id = r.operation_id
+                       AND o.operation_type LIKE 'coord.work.%'
+                       AND json_extract(o.outcome_json, '$.work.work_id') = r.work_id
+                       AND json_extract(o.outcome_json, '$.work.version') = r.version
+                     LIMIT 1),
+                    'coord.work.revision'
+                ),
+                r.actor_kind,
+                r.actor_id,
+                r.created_at
+             FROM coord_work_revisions r
+             ORDER BY r.created_at ASC, r.rowid ASC;",
+        )?;
+    }
     transaction.execute_batch(safeyolo_records::SCHEMA)?;
     transaction.execute_batch(safeyolo_coord_timeline::SCHEMA)?;
     transaction.execute_batch(include_str!("coord_signal_schema.sql"))?;
@@ -221,6 +251,20 @@ pub fn bootstrap(root: &Path) -> Result<(), Error> {
 
 pub fn open(root: &Path) -> Result<Connection, Error> {
     open_with_flags(root, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+}
+
+/// Open an already-resolved Coord SQLite store path read-only without re-reading config.toml.
+pub fn open_read_only_db(db_path: &Path) -> Result<Connection, Error> {
+    let connection =
+        Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    connection.busy_timeout(Duration::from_secs(5))?;
+    connection.execute_batch("PRAGMA foreign_keys=ON;")?;
+    if connection.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?
+        != SCHEMA_VERSION
+    {
+        return Err("Coord store is not operational".into());
+    }
+    Ok(connection)
 }
 
 /// Retirement inspects existing records without bootstrapping or mutating Coord.
@@ -1128,6 +1172,9 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
         }
         [kind, command, arguments @ ..] if kind == "work" && command == "timeline" => {
             return timeline_cli::run(root, arguments).await;
+        }
+        [kind, command, arguments @ ..] if kind == "work" && command == "watch" => {
+            return watch_cli::run(config, arguments).await;
         }
         [kind, arguments @ ..] if kind == "work" => work_cli::run(root, arguments).await?,
         [kind, options @ ..]

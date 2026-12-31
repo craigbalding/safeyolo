@@ -106,6 +106,7 @@ impl Fixture {
                     gateway_store: None,
                 }),
                 task_state: None,
+                shutdown: None,
             },
         )
         .await
@@ -174,6 +175,7 @@ async fn revoke(fixture: &Fixture, agent: &str, service: &str) -> Result<Outcome
                 gateway_store: None,
             }),
             task_state: None,
+            shutdown: None,
         },
     )
     .await
@@ -357,6 +359,7 @@ async fn service_authentication_precedes_body_and_policy_access() {
             passthrough: None,
             service_audit: None,
             task_state: None,
+            shutdown: None,
         },
     )
     .await
@@ -431,6 +434,7 @@ async fn service_missing_registry_or_policy_path_never_mutates() {
                 passthrough: None,
                 service_audit: None,
                 task_state: None,
+                shutdown: None,
             },
         )
         .await
