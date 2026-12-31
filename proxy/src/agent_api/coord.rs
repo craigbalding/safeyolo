@@ -3533,12 +3533,16 @@ pub async fn operator_state(
     state: &crate::RuntimeState,
     room: &str,
 ) -> Result<Value, OperatorCoordError> {
-    let client = crate::coord_client(
-        &*state
+    let client = {
+        let runtime = state
             .read()
-            .map_err(|_| OperatorCoordError::display_error("runtime is unavailable".into()))?,
-    )
-    .clone();
+            .map_err(|_| OperatorCoordError::display_error("runtime is unavailable".into()))?;
+        crate::try_coord_client(&runtime)
+            .ok_or_else(|| {
+                OperatorCoordError::display_error("coord runtime is unavailable".into())
+            })?
+            .clone()
+    };
     match inventory::room_state(&client, room, "operator", "operator", Some(state)).await {
         Ok(value) => Ok(value),
         Err(error) => operator_result(error_response(error)),

@@ -726,7 +726,7 @@ nodes:
         - path: proxy/tests/native_coord/federation.rs
           sha256: 7bfc83e871c120479782f1e0d027a6346de321b819e823d7f985a4d4509edcb7
         - path: proxy/src/agent_api/coord.rs
-          sha256: 475f2e43e519d92704e35e318b9c01383c395c9d149eb5a1f6aeace9916e3b58
+          sha256: 6ef4aaed2c5739db2c5b9a941e28c7cbae918974a441969bd7609b1ee3ccbfec
         - path: proxy/src/agent_api/coord/federation.rs
           sha256: ae787a29f4ff1ce3f9d72f39e80c219467975afbec33f67150137c0a27712a9d
         - path: proxy/src/agent_api/coord/federation/tests.rs
@@ -896,7 +896,7 @@ nodes:
         - path: proxy/src/coord_signal_schema.sql
           sha256: 059ad7dcad31ae77f43cf8a9a890f110c7349aad8723b158aa666f34b2ae1bd0
         - path: proxy/src/agent_api/coord/signals.rs
-          sha256: 0aabf32d33b23b87dfddcbeea46b20bd829781bf2b5cf45cb36d492b4e15d69b
+          sha256: 4b6d93994288c6c00151413d3f3cbda830d339795df97900c6b9a36389309f6d
         - path: proxy/src/admin_api/coord_signals.rs
           sha256: a8085ff565ca6692ce7e0a20d99dc0e84f31a1a06042d2bb694c06479e3dbe90
         - path: proxy/src/cli_commands/coord_operator/signals.rs
