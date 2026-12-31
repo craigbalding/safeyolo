@@ -8,10 +8,16 @@ pub mod provider_stream;
 #[doc(hidden)]
 pub mod request_headers;
 
-/// Start the proxy with the HTTP data plane and authenticated admin routes.
+/// Start the proxy with the HTTP data plane, authenticated admin routes, and domain ports.
 pub async fn start_proxy(config: Config) -> Result<safeyolo_proxy::Proxy, Error> {
-    safeyolo_proxy::Proxy::start_with_handlers(config, safeyolo_admin_api::route, http::handler())
-        .await
+    safeyolo_proxy::Proxy::start_with_ports(
+        config,
+        safeyolo_admin_api::route,
+        http::handler(),
+        safeyolo_proxy::proxy_lifecycle::default_lifecycle(),
+        safeyolo_proxy::approvals::outcome_port::default_outcomes(),
+    )
+    .await
 }
 
 #[cfg(test)]

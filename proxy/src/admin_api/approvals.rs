@@ -292,9 +292,13 @@ async fn attention<B: Body<Data = Bytes>>(
             if record.attention.contains_key("operator") {
                 return Ok((false, None));
             }
-            let notify = writer
-                .approvals()
-                .claim_attention(&id, "operator", &policy)?;
+            let outcomes = safeyolo_proxy::approvals::outcome_port::for_state(state.as_ref());
+            let notify = writer.approvals().claim_attention_with(
+                &id,
+                "operator",
+                &policy,
+                outcomes.as_ref(),
+            )?;
             let record = writer.approvals().get(&id)?;
             Ok((notify, record))
         };

@@ -188,7 +188,7 @@ pub(crate) fn digest(value: &Value) -> String {
         .collect()
 }
 
-fn unavailable(_: impl std::fmt::Display) -> super::ApprovalError {
+pub(super) fn unavailable(_: impl std::fmt::Display) -> super::ApprovalError {
     super::ApprovalError {
         kind: super::ErrorKind::Io,
         message:
@@ -287,7 +287,18 @@ impl Store {
         request_id: &str,
         policy: &Policy,
     ) -> Result<Record> {
-        self.submit_status(authority, request_id, policy, "pending")
+        let outcomes = super::outcome_port::default_outcomes();
+        self.submit_with(authority, request_id, policy, outcomes.as_ref())
+    }
+
+    pub(crate) fn submit_with(
+        &self,
+        authority: Authority,
+        request_id: &str,
+        policy: &Policy,
+        outcomes: &dyn super::outcome_port::ApprovalOutcomePort,
+    ) -> Result<Record> {
+        self.submit_retained_with(authority, request_id, policy, "pending", None, outcomes)
     }
 
     pub(crate) fn submit_status(
@@ -297,16 +308,44 @@ impl Store {
         policy: &Policy,
         initial_status: &str,
     ) -> Result<Record> {
-        self.submit_retained(authority, request_id, policy, initial_status, None)
+        let outcomes = super::outcome_port::default_outcomes();
+        self.submit_retained_with(
+            authority,
+            request_id,
+            policy,
+            initial_status,
+            None,
+            outcomes.as_ref(),
+        )
     }
 
     fn submit_retained(
+        &self,
+        authority: Authority,
+        request_id: &str,
+        policy: &Policy,
+        initial_status: &str,
+        retained_policy: Option<&str>,
+    ) -> Result<Record> {
+        let outcomes = super::outcome_port::default_outcomes();
+        self.submit_retained_with(
+            authority,
+            request_id,
+            policy,
+            initial_status,
+            retained_policy,
+            outcomes.as_ref(),
+        )
+    }
+
+    fn submit_retained_with(
         &self,
         mut authority: Authority,
         request_id: &str,
         policy: &Policy,
         initial_status: &str,
         retained_policy: Option<&str>,
+        outcomes: &dyn super::outcome_port::ApprovalOutcomePort,
     ) -> Result<Record> {
         let mut connection = self.connect()?;
         let transaction = connection
@@ -336,13 +375,13 @@ impl Store {
         let mut selected = None;
         for record in records {
             let record = decode_record(&record.map_err(unavailable)?)?;
-            if record.authority.material() == authority.material()
-                && (record.current_status(policy)? == "pending"
-                    || (initial_status == "challenged"
-                        && record.current_status(policy)? == "challenged"))
-            {
-                selected = Some(record);
-                break;
+            if record.authority.material() == authority.material() {
+                let status = record.current_status_with(policy, outcomes)?;
+                if status == "pending" || (initial_status == "challenged" && status == "challenged")
+                {
+                    selected = Some(record);
+                    break;
+                }
             }
         }
         drop(statement);
@@ -368,10 +407,12 @@ impl Store {
         record.last_requested_at = time::OffsetDateTime::now_utc().unix_timestamp();
         save(&transaction, &record)?;
         if let Some(encoded) = retained_policy {
-            transaction.execute(
-                "INSERT INTO policy_snapshots VALUES (?1,?2) ON CONFLICT(approval_id) DO NOTHING",
-                params![record.approval_id, encoded],
-            ).map_err(unavailable)?;
+            transaction
+                .execute(
+                    "INSERT INTO policy_snapshots VALUES (?1,?2) ON CONFLICT(approval_id) DO NOTHING",
+                    params![record.approval_id, encoded],
+                )
+                .map_err(unavailable)?;
         }
         transaction
             .execute(
@@ -396,8 +437,9 @@ impl Store {
         id: &str,
         reviewer: &str,
         policy: &Policy,
+        outcomes: &dyn super::outcome_port::ApprovalOutcomePort,
     ) -> Result<bool> {
-        self.claim_attention(id, &format!("reviewer:{reviewer}"), policy)
+        self.claim_attention_with(id, &format!("reviewer:{reviewer}"), policy, outcomes)
     }
 
     #[cfg(all(test, target_os = "linux"))]
@@ -685,6 +727,15 @@ impl Record {
     }
 
     pub(crate) fn current_status(&self, policy: &Policy) -> Result<String> {
+        let outcomes = super::outcome_port::default_outcomes();
+        self.current_status_with(policy, outcomes.as_ref())
+    }
+
+    pub(crate) fn current_status_with(
+        &self,
+        policy: &Policy,
+        outcomes: &dyn super::outcome_port::ApprovalOutcomePort,
+    ) -> Result<String> {
         if !matches!(self.status.as_str(), "pending" | "challenged") {
             return Ok(self.status.clone());
         }
@@ -709,7 +760,8 @@ impl Record {
         }
         if policy.evidence_agent_id(action["agent"].as_str().unwrap_or(""))
             != action["agent_id"].as_str()
-            || revision(policy, action).as_deref() != Some(self.authority.revision.as_str())
+            || revision_with(outcomes, policy, action).as_deref()
+                != Some(self.authority.revision.as_str())
         {
             return Ok("superseded".into());
         }
@@ -749,6 +801,15 @@ impl Record {
     }
 
     pub fn view(&self, policy: &Policy) -> Result<Value> {
+        let outcomes = super::outcome_port::default_outcomes();
+        self.view_with(policy, outcomes.as_ref())
+    }
+
+    pub(crate) fn view_with(
+        &self,
+        policy: &Policy,
+        outcomes: &dyn super::outcome_port::ApprovalOutcomePort,
+    ) -> Result<Value> {
         let receipt = if self.status == "pending" {
             self.committed(policy)?
         } else {
@@ -783,6 +844,7 @@ impl Record {
             .unwrap_or(
                 "No approval option is available. Configure a credential and make a new request.",
             );
+        let action_kind = outcomes.classify_operator_action(&self.authority.action["action_id"]);
         let (event, approval_type) = match self.authority.action["kind"].as_str() {
             Some("network_allow") => ("security.network_guard", "network_egress"),
             Some("credential_allow") => ("security.credential_guard", "credential"),
@@ -791,14 +853,9 @@ impl Record {
             Some("service_authorize") => ("gateway.request_access", "service"),
             Some("operator_action") => (
                 "agent.operator_action_requested",
-                match self.authority.action["action_id"].as_str() {
-                    Some(crate::operator_actions::WEB_PRESENT) => "web_publish",
-                    Some(
-                        crate::operator_actions::service_triage::ACTION
-                        | crate::operator_actions::host_health::ACTION
-                        | crate::operator_actions::host_inspect::ACTION,
-                    ) => "diagnostic",
-
+                match action_kind {
+                    super::outcome_port::OperatorActionKind::WebPublish => "web_publish",
+                    kind if kind.is_diagnostic() => "diagnostic",
                     _ => "desktop_present",
                 },
             ),
@@ -815,14 +872,11 @@ impl Record {
             self.authority.action["base"]["instance_id"]
                 .as_str()
                 .unwrap_or("")
-        } else if self.authority.action["action_id"]
-            == crate::operator_actions::service_triage::ACTION
-        {
+        } else if action_kind == super::outcome_port::OperatorActionKind::ServiceTriage {
             self.authority.action["parameters"]["unit"]
                 .as_str()
                 .unwrap_or("")
-        } else if self.authority.action["action_id"] == crate::operator_actions::host_health::ACTION
-        {
+        } else if action_kind == super::outcome_port::OperatorActionKind::HostHealth {
             "SafeYOLO host"
         } else {
             self.authority
@@ -840,13 +894,14 @@ impl Record {
                 .and_then(Value::as_str)
                 .unwrap_or("")
         };
+        let status = self.current_status_with(policy, outcomes)?;
         let mut view = json!({"approval_id":self.approval_id,"request_id":self.request_id,
-            "status":self.current_status(policy)?,"created_at":self.created_at,
+            "status":status,"created_at":self.created_at,
             "action":self.authority.action,"authority":self.authority,
             "agent":self.authority.action["agent"],
             "host":self.authority.action["host"],"event":event,
             "summary":options.first().map(|option| option.effect.as_str()).unwrap_or(effect),
-            "approval":{"required":self.current_status(policy)? == "pending",
+            "approval":{"required":status == "pending",
                 "target":target,"approval_type":approval_type,"key":self.approval_id,
                 "scope_hint":{"agent_id":self.authority.action["agent_id"],"port":self.authority.port}},
             "details":{"service":self.authority.action["service"],"method":self.authority.method,"path":self.authority.action["path"]},
@@ -899,10 +954,19 @@ pub(crate) fn save_receipt(document: &mut toml_edit::DocumentMut, record: &Recor
 }
 
 pub(crate) fn revision(policy: &Policy, action: &Value) -> Option<String> {
+    let outcomes = super::outcome_port::default_outcomes();
+    revision_with(outcomes.as_ref(), policy, action)
+}
+
+pub(crate) fn revision_with(
+    outcomes: &dyn super::outcome_port::ApprovalOutcomePort,
+    policy: &Policy,
+    action: &Value,
+) -> Option<String> {
     if action["kind"] == "host_operation" {
-        crate::host_execution::gateway::approval_revision(policy, action)
+        outcomes.host_operation_revision(policy, action)
     } else if action["kind"] == "signal_response" {
-        crate::signals::approval_revision(policy, action)
+        outcomes.signal_response_revision(policy, action)
     } else if action["kind"] == "diagnostic_disclosure" {
         diagnostics::revision(policy, action)
     } else if action["kind"] == "policy_change" {
@@ -924,12 +988,12 @@ pub(crate) fn revision(policy: &Policy, action: &Value) -> Option<String> {
             "configuration_revision":action["configuration_revision"],
             "agent_id":policy.evidence_agent_id(action["agent"].as_str()?)?})))
     } else if action["kind"] == "coord_collaboration" {
-        crate::coord_rooms::collaboration::revision(policy, action)
+        outcomes.coord_collaboration_revision(policy, action)
     } else if action["kind"] == "coord_access" {
-        Some(digest(
-            &crate::coord_rooms::membership::room_basis(policy, action["room_id"].as_str()?)
-                .ok()?,
-        ))
+        Some(digest(&outcomes.coord_access_room_basis(
+            policy,
+            action["room_id"].as_str()?,
+        )?))
     } else if action["kind"] == "network_allow" {
         policy.network_action_revision(action["agent"].as_str()?)
     } else {
@@ -1171,14 +1235,15 @@ pub fn current_view(
     if record.authority.action["kind"] == "policy_snapshot" {
         return policy_snapshot::approval_view(writer, policy, record, state);
     }
-    let mut view = record.view(policy)?;
+    let outcomes = super::outcome_port::for_state(state);
+    let mut view = record.view_with(policy, outcomes.as_ref())?;
     view["request_history"] = writer.approvals().request_history(record)?;
     view["attention"] = json!(record.attention);
     view["result_delivery"] = record.result_delivery.view();
     if record.authority.action["kind"] == "diagnostic_disclosure" {
         let instance = policy
             .identity_root()
-            .and_then(|root| crate::peer_support::events::instance(root).ok());
+            .and_then(|root| outcomes.peer_support_instance_id(root));
         let disclosure = policy.support_grants().remove(&record.approval_id);
         let active = disclosure.as_ref().is_some_and(|grant| {
             grant.active()
@@ -1195,7 +1260,7 @@ pub fn current_view(
     if view["status"] == "pending"
         && record.authority.action["kind"] == "operator_action"
         && state.is_some_and(|state| {
-            !crate::operator_actions::configuration_current(state, &record.authority.action)
+            !outcomes.operator_action_configuration_current(state, &record.authority.action)
         })
     {
         view["status"] = json!("superseded");
@@ -1224,21 +1289,8 @@ pub fn current_view(
             let Some(policy) = runtime.policy.as_ref() else {
                 return false;
             };
-            let Ok(binding) = crate::host_execution::gateway::binding(
-                policy,
-                record.authority.action["host_binding"]
-                    .as_str()
-                    .unwrap_or(""),
-            ) else {
-                return false;
-            };
-            let Ok(run) = serde_json::from_value::<crate::host_runs::AgentRun>(
-                record.authority.action["run"].clone(),
-            ) else {
-                return false;
-            };
-            binding.principal(runtime, &run).is_ok()
-                && revision(policy, &record.authority.action).as_deref()
+            outcomes.host_operation_principal_current(runtime, policy, &record.authority.action)
+                && revision_with(outcomes.as_ref(), policy, &record.authority.action).as_deref()
                     == Some(record.authority.revision.as_str())
                 && crate::policy::checks::challenges::evidence_current(policy, record)
                 && credentials_current
@@ -1370,36 +1422,30 @@ pub fn current_view(
         let active = effective.as_ref().is_some_and(|current| {
             current.active(policy)
                 && (current.action["kind"] != "coord_access"
-                    || crate::coord_rooms::membership::issued_effective(policy, current)
-                        .unwrap_or(false))
+                    || outcomes.coord_access_issued_effective(policy, current))
         });
         if let Some(current) = effective.as_ref().filter(|current| *current != &issued) {
             view["effective_grant_expires_at"] = json!(current.expires_at);
         }
-        let remaining_calls = crate::operator_actions::diagnostic_lifetime::Lifetime::parse(
-            &issued.action["diagnostic_lifetime"],
-        )
-        .ok()
-        .and_then(|lifetime| lifetime.calls())
-        .map(|budget| budget.saturating_sub(record.diagnostic_calls));
+        let remaining_calls =
+            outcomes.operator_action_remaining_calls(&issued.action, record.diagnostic_calls);
         if let Some(remaining) = remaining_calls {
             view["remaining_calls"] = json!(remaining);
         }
         view["grant_active"] =
             json!(active && service_credentials_current && remaining_calls != Some(0));
         if issued.action["kind"] == "operator_action"
-            && !crate::operator_actions::diagnostic_action(&issued.action["action_id"])
+            && !outcomes
+                .classify_operator_action(&issued.action["action_id"])
+                .is_diagnostic()
         {
-            let current = state
-                .and_then(|state| crate::operator_actions::config_path(state).ok())
-                .and_then(|path| {
-                    crate::host_platform::with_config(path, || {
-                        crate::desktop_present::source_state(
-                            &crate::operator_actions::publication_key(&issued.action)?,
-                            &issued.approval_id,
-                        )
-                    })
-                });
+            let current = state.and_then(|state| {
+                outcomes.desktop_presentation_source_state(
+                    state,
+                    &issued.action,
+                    &issued.approval_id,
+                )
+            });
             view["grant_active"] = match current {
                 Some((active, expiry)) => {
                     if let Some(expiry) = expiry {
@@ -1433,24 +1479,14 @@ pub fn current_view(
         }
     }
     if view["status"] == "approved" && record.authority.action["kind"] == "coord_collaboration" {
-        let members = (|| -> std::result::Result<_, crate::Error> {
-            let root = crate::coord_rooms::membership::root(policy)?;
-            let conn = crate::coord_rooms::open(&root)?;
-            crate::coord_rooms::collaboration::members(
-                &conn,
-                record.authority.action["room_id"]
-                    .as_str()
-                    .ok_or("room unavailable")?,
-            )
-        })()
-        .map_err(unavailable)?;
-        view["grant_active"] = json!(!members.is_empty());
-        view["active_participant_ids"] = json!(
-            members
-                .into_iter()
-                .map(|m| m.participant.principal_id)
-                .collect::<Vec<_>>()
-        );
+        let participants = outcomes.coord_collaboration_active_participants(
+            policy,
+            record.authority.action["room_id"]
+                .as_str()
+                .ok_or_else(|| unavailable("room unavailable"))?,
+        )?;
+        view["grant_active"] = json!(!participants.is_empty());
+        view["active_participant_ids"] = json!(participants);
     }
     Ok(view)
 }
@@ -1473,7 +1509,8 @@ pub fn inspect(
     if record.authority.action["kind"] == "operator_action"
         && view["result"]["status"] == "started"
         && let Some(state) = state
-        && let Some(preview) = crate::operator_actions::preview(state, record, true)
+        && let Some(preview) =
+            super::outcome_port::for_state(Some(state)).operator_action_preview(state, record, true)
     {
         view["operator_preview"] = preview;
     }
@@ -1553,7 +1590,9 @@ pub(crate) fn check_active(state: &crate::RuntimeState, record: &Record) -> Resu
         Vec::new()
     };
     Ok(matches!(
-        record.current_status(policy)?.as_str(),
+        record
+            .current_status_with(policy, runtime.approval_outcomes().as_ref())?
+            .as_str(),
         "pending" | "challenged"
     ) && gateway::credentials_current(&runtime, record)?
         && route_challenge::assessment_current(policy, record, &grants)?)
@@ -1613,11 +1652,12 @@ pub(crate) fn check_saved_grants(
             return Ok(false);
         }
     }
+    let outcomes = runtime.approval_outcomes().as_ref();
     Ok(matches!(
-        record.current_status(policy)?.as_str(),
+        record.current_status_with(policy, outcomes)?.as_str(),
         "pending" | "challenged"
     ) && matches!(
-        record.current_status(&saved)?.as_str(),
+        record.current_status_with(&saved, outcomes)?.as_str(),
         "pending" | "challenged"
     ) && gateway::credentials_current(&runtime, record)?
         && route_challenge::assessment_current(policy, record, grants)?
@@ -1652,12 +1692,14 @@ pub(crate) fn resolve_as(
     expected_selection_revision: Option<&str>,
     reviewer: Option<(&crate::peer_support::Caller, &str)>,
 ) -> Result<Option<(u16, Value)>> {
+    let outcomes = super::outcome_port::for_state(Some(state));
     match lookup(writer, id)? {
         Some(record) if record.authority.action["kind"] == "signal_response" => {
             if option.is_some_and(|option| option != "once") {
                 return Err(invalid("select this signal response's fixed once option"));
             }
-            return crate::signals::resolve(state, writer, id, decision, reviewer.is_some())
+            return outcomes
+                .resolve_signal_response(state, writer, id, decision, reviewer.is_some())
                 .map(Some);
         }
         Some(record) if record.authority.action["kind"] == "policy_change" => {
@@ -1668,7 +1710,19 @@ pub(crate) fn resolve_as(
                 .map(Some);
         }
         Some(record) if record.authority.action["kind"] == "operator_action" => {
-            return crate::operator_actions::resolve(state, writer, id, decision, option, reviewer)
+            let delegated = reviewer
+                .map(|(caller, name)| {
+                    serde_json::to_value(caller).map(|caller| {
+                        super::outcome_port::DelegationReviewer {
+                            caller,
+                            delegation: name.to_owned(),
+                        }
+                    })
+                })
+                .transpose()
+                .map_err(unavailable)?;
+            return outcomes
+                .resolve_operator_action(state, writer, id, decision, option, delegated.as_ref())
                 .map(Some);
         }
         Some(_) => {}
@@ -1680,7 +1734,18 @@ pub(crate) fn resolve_as(
         if matches!(record.authority.action["kind"].as_str(), Some("coord_collaboration" | "diagnostic_disclosure")) && reviewer.is_some() {
             return Err(invalid("this disclosure requires an operator decision"));
         }
-        let delegated = reviewer.map(|(reviewer, name)| delegation::authorize(&policy, record, reviewer, name, option.unwrap_or("run"))).transpose()?;
+        let delegated = reviewer
+            .map(|(reviewer, name)| {
+                delegation::authorize(
+                    &policy,
+                    record,
+                    reviewer,
+                    name,
+                    option.unwrap_or("run"),
+                    outcomes.as_ref(),
+                )
+            })
+            .transpose()?;
         if record.status != "pending" { return Ok(()); }
         if let Some(receipt) = record.committed(&policy)? {
             record.status = "approved".into();
@@ -1700,7 +1765,7 @@ pub(crate) fn resolve_as(
             record.result = receipt["result"].clone();
             return Ok(());
         }
-        record.status = record.current_status(&policy)?;
+        record.status = record.current_status_with(&policy, outcomes.as_ref())?;
         if record.status != "pending" { return Ok(()); }
         let runtime = state.read().map_err(|_| invalid("runtime unavailable"))?.clone();
         let credentials_current = gateway::credentials_current(&runtime, record)?;
@@ -1728,10 +1793,7 @@ pub(crate) fn resolve_as(
         if record.authority.action["kind"] == "host_operation" {
             if selected.id != "exact" || !crate::policy::checks::challenges::evidence_current(&policy, record)
             { return Err(invalid("exact host invocation requires current adopted check evidence")); }
-            let binding = crate::host_execution::gateway::binding(&policy,record.authority.action["host_binding"].as_str().ok_or_else(||invalid("host binding unavailable"))?).map_err(unavailable)?;
-            let run:crate::host_runs::AgentRun = serde_json::from_value(record.authority.action["run"].clone()).map_err(unavailable)?;
-            let runtime=state.read().map_err(|_|invalid("host runtime unavailable"))?.clone();
-            binding.principal(&runtime,&run).map_err(unavailable)?;
+            outcomes.verify_host_operation_principal(state, &policy, &record.authority.action)?;
             record.status = "approved".into();
             record.result["admission_allowed"] = json!(true);
             record.result["permission_changed"] = json!(false);
@@ -1748,7 +1810,7 @@ pub(crate) fn resolve_as(
         if record.authority.action["kind"] == "coord_collaboration" {
             record.result = json!({"permission_changed":true,"room_id":record.authority.action["room_id"],
                 "room_name":record.authority.action["room_name"],"expires_at":record.authority.expires_at});
-            crate::coord_rooms::collaboration::prepare(&policy,record).map_err(|_|super::ApprovalError {kind:super::ErrorKind::Io,message:"collaboration room preparation unavailable; inspect Coord status and the canonical approval before retrying".into()})?;
+            outcomes.prepare_coord_collaboration(&policy, record)?;
             crate::edit_native_policy(state,true,|source| {
                 if !check_saved(state,source,record)? { return Err(invalid("collaboration authority changed before commit")); }
                 let (mut document,context) = crate::policy::parse_toml_for_edit(source).map_err(unavailable)?;
@@ -1764,7 +1826,7 @@ pub(crate) fn resolve_as(
                 None => delegation::issue(&policy, record, "", None, &selected.id)?,
             };
             if record.authority.action["kind"] == "coord_access" {
-                issued = crate::coord_rooms::membership::prepare(&policy, saved, record, &issued).map_err(unavailable)?;
+                issued = outcomes.prepare_coord_membership(&policy, saved, record, &issued)?;
             }
             // The grant transaction revalidates the completed challenge evidence.
             record.result["permission_changed"] = json!(true);

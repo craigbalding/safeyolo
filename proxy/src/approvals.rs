@@ -21,6 +21,7 @@ use crate::policy::{
 
 pub mod delegations;
 pub mod network_action;
+pub mod outcome_port;
 pub mod pending;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

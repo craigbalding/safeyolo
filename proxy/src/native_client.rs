@@ -30,7 +30,7 @@ pub async fn pipeline_probe(socket: &Path) -> Result<ProbeReply, Error> {
         .headers()
         .get("x-safeyolo-request-id")
         .and_then(|value| value.to_str().ok())
-        .filter(|value| crate::agent_api::valid_request_id(value))
+        .filter(|value| safeyolo_coord_client::request_ids::valid_request_id(value))
         .map(str::to_owned);
     // Keep correlation even when a local block or a broken body prevented a
     // clean sink response. Doctor still retrieves and classifies that trace.

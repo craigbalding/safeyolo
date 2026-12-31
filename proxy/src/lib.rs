@@ -157,6 +157,7 @@ pub mod prompt_injection;
 #[cfg(test)]
 #[path = "http_proxy/provider_stream.rs"]
 mod provider_stream;
+pub mod proxy_lifecycle;
 pub use safeyolo_python_json as python_json;
 #[doc(hidden)]
 pub mod expiring_access;
@@ -641,6 +642,7 @@ pub struct Runtime {
     /// substrate. Runtime reloads replace this facade while its owner,
     /// transport, namespace, and cleanup remain stable.
     pub coord: Arc<agent_api::CoordClient>,
+    approval_outcomes: Arc<dyn approvals::outcome_port::ApprovalOutcomePort>,
     via_token: String,
     instance_id: String,
 }
@@ -733,6 +735,9 @@ impl Runtime {
     pub fn http_handler(&self) -> &Arc<dyn http_support::HttpHandler> {
         &self.http
     }
+    pub fn approval_outcomes(&self) -> &Arc<dyn approvals::outcome_port::ApprovalOutcomePort> {
+        &self.approval_outcomes
+    }
 
     /// Read the selected storage kind without exposing its backing path.
     pub fn credential_storage(
@@ -786,11 +791,16 @@ impl Runtime {
         http: Arc<dyn http_support::HttpHandler>,
     ) -> Result<Self, Error> {
         let http = previous.map_or(http, |runtime| runtime.http.after_reload());
+        let approval_outcomes = previous
+            .map_or_else(approvals::outcome_port::default_outcomes, |runtime| {
+                runtime.approval_outcomes.clone()
+            });
         Self::load(
             config,
             default_via,
             previous,
             http,
+            approval_outcomes,
             admin_address,
             None,
             None,
@@ -891,6 +901,7 @@ impl Runtime {
         default_via: &str,
         previous: Option<&Runtime>,
         http: Arc<dyn http_support::HttpHandler>,
+        approval_outcomes: Arc<dyn approvals::outcome_port::ApprovalOutcomePort>,
         admin_address: Option<std::net::SocketAddr>,
         event_address: Option<std::net::SocketAddr>,
         capture_address: Option<admin_shield::BoundTcpEndpoint>,
@@ -1323,6 +1334,7 @@ impl Runtime {
                 traces,
                 memory_monitor,
                 coord,
+                approval_outcomes,
                 via_token: config
                     .via_token
                     .clone()
@@ -1378,7 +1390,8 @@ impl Runtime {
                     != Some(id)
                 {
                     self.audit.approvals().withhold_results(id)?;
-                    coord_rooms::collaboration::revoke_identity(&self.config.data_dir(), id)?;
+                    self.approval_outcomes
+                        .revoke_collaboration_identity(&self.config.data_dir(), id)?;
                 }
             }
         }
@@ -2654,8 +2667,6 @@ pub struct Proxy {
     default_via: String,
     readiness_file: PathBuf,
     circuit_snapshots: Option<circuit_runtime::Snapshots>,
-    coord_delivery: Option<agent_api::coord::outbox::Delivery>,
-    coord_federation: Option<agent_api::coord::federation::Running>,
     resource_sampling: Option<operator_stats::resources::Sampling>,
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     heap_release: Option<heap_release::HeapRelease>,
@@ -2663,9 +2674,7 @@ pub struct Proxy {
     service_check_at: Option<tokio::time::Instant>,
     policy_check_at: Option<tokio::time::Instant>,
     feed_refresh: policy_feeds::Refresh,
-    signal_follow: signals::Follow,
-    lifecycle_follow: host_lifecycle::scheduled::Follow,
-    job_schedule_follow: jobs::scheduled::Follow,
+    lifecycle: Box<dyn proxy_lifecycle::ProxyLifecycle>,
 }
 
 impl Proxy {
@@ -2675,9 +2684,26 @@ impl Proxy {
     }
 
     pub async fn start_with_handlers(
+        config: Config,
+        admin_router: admin_support::AdminRouter,
+        http: Arc<dyn http_support::HttpHandler>,
+    ) -> Result<Self, Error> {
+        Self::start_with_ports(
+            config,
+            admin_router,
+            http,
+            proxy_lifecycle::default_lifecycle(),
+            approvals::outcome_port::default_outcomes(),
+        )
+        .await
+    }
+
+    pub async fn start_with_ports(
         mut config: Config,
         admin_router: admin_support::AdminRouter,
         http: Arc<dyn http_support::HttpHandler>,
+        lifecycle: Box<dyn proxy_lifecycle::ProxyLifecycle>,
+        approval_outcomes: Arc<dyn approvals::outcome_port::ApprovalOutcomePort>,
     ) -> Result<Self, Error> {
         let mut startup = startup_timings::StartupTimings::new("proxy");
         config.validate()?;
@@ -2708,6 +2734,7 @@ impl Proxy {
                     &default_via,
                     None,
                     http,
+                    approval_outcomes,
                     admin_address,
                     event_address,
                     capture_address,
@@ -2732,17 +2759,13 @@ impl Proxy {
             default_via,
             readiness_file: config.readiness_file.clone(),
             circuit_snapshots: None,
-            coord_delivery: None,
-            coord_federation: None,
             resource_sampling: None,
             #[cfg(all(target_os = "linux", target_env = "gnu"))]
             heap_release: None,
             service_check_at: service_files.as_ref().map(|_| tokio::time::Instant::now()),
             service_files,
             feed_refresh: policy_feeds::Refresh::default(),
-            signal_follow: signals::Follow::default(),
-            lifecycle_follow: host_lifecycle::scheduled::Follow::default(),
-            job_schedule_follow: jobs::scheduled::Follow::default(),
+            lifecycle,
             policy_check_at: config
                 .policy_file
                 .as_ref()
@@ -2761,7 +2784,7 @@ impl Proxy {
                 .admin_shield
                 .protect_ingress_endpoints(external_ingress::endpoints(&ingress)?);
         }
-        coord_rooms::work::automatic::recover(&proxy.runtime);
+        proxy.lifecycle.recover_work(&proxy.runtime);
         proxy.commit_listeners(&config, additions);
         proxy.commit_ingress(&config, ingress);
         proxy.capture = packet_capture::Running::start(
@@ -2786,20 +2809,8 @@ impl Proxy {
                 Some(circuit_runtime::Snapshots::start(proxy.runtime.clone())?);
         }
         startup.record("listeners_readiness");
-        proxy.coord_federation =
-            agent_api::coord::federation::Running::start(proxy.runtime.clone());
         proxy.resource_sampling = Some(operator_stats::resources::start(proxy.runtime.clone()));
-        {
-            let runtime = proxy
-                .runtime
-                .read()
-                .map_err(|_| "runtime read lock poisoned")?;
-            proxy.coord_delivery = agent_api::coord::outbox::Delivery::start(
-                runtime.coord.clone(),
-                runtime.audit.clone(),
-                proxy.runtime.clone(),
-            );
-        }
+        proxy.lifecycle.start_background(&proxy.runtime)?;
         #[cfg(all(target_os = "linux", target_env = "gnu"))]
         {
             proxy.heap_release = heap_release::HeapRelease::start();
@@ -3022,7 +3033,7 @@ impl Proxy {
     /// file observation and publication separate from catalog change detection.
     pub async fn reload_policy_if_changed(&mut self) -> Result<bool, Error> {
         let result = async {
-            let catalogue_result = host_execution::reconcile_catalogues(&self.runtime);
+            let catalogue_result = self.lifecycle.reconcile_catalogues(&self.runtime);
             let root = self.runtime.read().ok().and_then(|runtime| {
                 runtime
                     .config
@@ -3049,13 +3060,9 @@ impl Proxy {
                         .map_err(|_| "runtime read lock poisoned")?;
                     external_ingress::status(&self.ingress_bindings, &runtime.config)
                 };
-                if let Err(error) = self
-                    .signal_follow
-                    .poll(root, self.runtime.clone(), services)
-                    .await
-                {
-                    eprintln!("Signal reconciliation: {error}");
-                }
+                self.lifecycle
+                    .poll_signals(root, self.runtime.clone(), services)
+                    .await;
             }
             let result = (|| {
                 let previous = self
@@ -3105,15 +3112,8 @@ impl Proxy {
                     json!({"native_watcher":"failed","runtime_id":current.instance_id}).into();
                 let _ = current.audit.emit(event);
             }
-            if lifecycle_configured
-                && let Err(error) = self.lifecycle_follow.poll(self.runtime.clone()).await
-            {
-                eprintln!("Worker lifecycle: {error}");
-            }
-            if lifecycle_configured
-                && let Err(error) = self.job_schedule_follow.poll(self.runtime.clone()).await
-            {
-                eprintln!("Job schedules: {error}");
+            if lifecycle_configured {
+                self.lifecycle.poll_scheduled(self.runtime.clone()).await;
             }
             result
         }
@@ -3193,6 +3193,7 @@ impl Proxy {
             &self.default_via,
             Some(&previous),
             previous.http.after_reload(),
+            previous.approval_outcomes.clone(),
             self.admin.as_ref().map(admin_listener::Running::address),
             self.admin
                 .as_ref()
@@ -3271,7 +3272,7 @@ impl Proxy {
         self.service_files = service_files;
         if previous.config.policy_file != config.policy_file {
             self.feed_refresh = policy_feeds::Refresh::default();
-            self.signal_follow = signals::Follow::default();
+            self.lifecycle.reset_signal_follow();
             self.policy_check_at = config
                 .policy_file
                 .as_ref()
@@ -3313,7 +3314,7 @@ impl Proxy {
             task.stop().await;
         }
         self.feed_refresh = policy_feeds::Refresh::default();
-        self.signal_follow = signals::Follow::default();
+        self.lifecycle.reset_signal_follow();
         clear_readiness(&self.readiness_file, &self.default_via);
         let credential_activation = self
             .runtime
@@ -3329,7 +3330,7 @@ impl Proxy {
             .service_mutations
             .clone();
         service_mutations.stop_admission().await;
-        self.coord_federation.take();
+        self.lifecycle.stop_federation();
         if let Some(share) = self.command_centre_share.take() {
             share.stop().await;
         }
@@ -3391,15 +3392,7 @@ impl Proxy {
             .config
             .native_config_path
             .clone();
-        if let Some(config) = job_config {
-            match tokio::task::spawn_blocking(move || jobs::clear_hyperlight_templates(&config))
-                .await
-            {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => eprintln!("Hyperlight template cleanup failed: {error}"),
-                Err(error) => eprintln!("Hyperlight template cleanup task failed: {error}"),
-            }
-        }
+        self.lifecycle.cleanup_job_templates(job_config).await;
         service_mutations.drain().await;
         let coord = self
             .runtime
@@ -3408,9 +3401,7 @@ impl Proxy {
             .coord
             .clone();
         coord.shutdown().await;
-        if let Some(delivery) = self.coord_delivery.take() {
-            delivery.stop().await;
-        }
+        self.lifecycle.stop_coord_delivery().await;
         let recorder = self
             .runtime
             .read()
@@ -3442,14 +3433,14 @@ impl Proxy {
         ) {
             eprintln!("Audit writer shutdown did not complete");
         }
-        desktop_present::shutdown().await;
+        self.lifecycle.shutdown_presentations().await;
     }
 }
 
 impl Drop for Proxy {
     fn drop(&mut self) {
         clear_readiness(&self.readiness_file, &self.default_via);
-        desktop_present::abort();
+        self.lifecycle.abort_presentations();
         for (_, listener) in self.listeners.drain() {
             drop(listener.stop());
         }

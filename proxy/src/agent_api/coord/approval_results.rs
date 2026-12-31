@@ -34,11 +34,14 @@ async fn canonical(
     match reference.source.as_str() {
         "approval" | "review" => {
             let store = runtime.audit.approvals().clone();
+            let outcomes = runtime.approval_outcomes().clone();
             let reference = reference.clone();
-            tokio::task::spawn_blocking(move || store.result(&reference, &policy))
-                .await
-                .map_err(|_| CoordError::Unavailable)?
-                .map_err(|_| CoordError::Unavailable)
+            tokio::task::spawn_blocking(move || {
+                store.result(&reference, &policy, outcomes.as_ref())
+            })
+            .await
+            .map_err(|_| CoordError::Unavailable)?
+            .map_err(|_| CoordError::Unavailable)
         }
         _ => Err(CoordError::Data),
     }
@@ -227,15 +230,18 @@ pub(super) async fn reconcile(
 ) -> Result<(), CoordError> {
     let snapshot = runtime.read().map_err(|_| CoordError::Unavailable)?.clone();
     let policy = snapshot.policy.clone().ok_or(CoordError::Unavailable)?;
-    let (store, page_policy, after) = (
+    let (store, page_policy, after, outcomes) = (
         snapshot.audit.approvals().clone(),
         policy.clone(),
         *position,
+        snapshot.approval_outcomes().clone(),
     );
-    let (next, ready) = tokio::task::spawn_blocking(move || store.result_page(&page_policy, after))
-        .await
-        .map_err(|_| CoordError::Unavailable)?
-        .map_err(|_| CoordError::Unavailable)?;
+    let (next, ready) = tokio::task::spawn_blocking(move || {
+        store.result_page(&page_policy, after, outcomes.as_ref())
+    })
+    .await
+    .map_err(|_| CoordError::Unavailable)?
+    .map_err(|_| CoordError::Unavailable)?;
     let mut remaining = ready.len();
     if ready.is_empty() {
         *position = next;

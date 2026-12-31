@@ -244,14 +244,20 @@ def instrument(root: Path, *, scheduler: bool = False) -> dict[str, int]:
     # These closures execute on different threads from their parent futures.
     # Cover canonical privacy checks and pending-result scans on those workers.
     results = root / "proxy/src/agent_api/coord/approval_results.rs"
-    for call, site in (("store.result(&reference, &policy)", "approval_result"),
-                       ("store.result_page(&page_policy, after)", "approval_page")):
-        anchor = f"move || {call}"
-        assert updates[results].count(anchor) == 1, f"{site} worker moved"
-        updates[results] = updates[results].replace(anchor, 'move || {\n'
+    for call, site in (
+        ("store.result(&reference, &policy, outcomes.as_ref())", "approval_result"),
+        ("store.result_page(&page_policy, after, outcomes.as_ref())", "approval_page"),
+    ):
+        pattern = re.compile(rf"move \|\| \{{\s*{re.escape(call)}\s*\}}")
+        assert len(pattern.findall(updates[results])) == 1, f"{site} worker moved"
+        updates[results] = pattern.sub(
+            'move || {\n'
             '                let _scope = crate::policy_accounting::coord_scope();\n'
             f'                crate::policy_accounting::event("coord_handler", "{site}");\n'
-            f'                {call}\n            }}', 1)
+            f'                {call}\n            }}',
+            updates[results],
+            count=1,
+        )
     for relative, functions in {
         "agent_api/coord/outbox.rs": {"remote_hint_allowed": "remote_hint"},
         "coord_rooms/work/automatic.rs": {"current": "automatic_current", "runtime": "automatic_runtime"},

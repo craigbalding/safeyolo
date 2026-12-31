@@ -1,5 +1,5 @@
 //! Trusted-ingress requests for existing room access or a new collaboration.
-use super::{Authority, Record, Result, digest, invalid, revision};
+use super::{Authority, Record, Result, digest, invalid};
 use crate::{
     Runtime,
     coord_rooms::membership::{self, Participant},
@@ -89,8 +89,10 @@ pub(crate) fn submit(runtime: &Runtime, run: &AgentRun, request: Request) -> Res
         "req-{}",
         &digest(&json!({"run":run,"operation_id":request.operation_id}))[..32]
     );
+    let outcomes = runtime.approval_outcomes().as_ref();
     let authority = Authority {
-        revision: revision(policy, &action).ok_or_else(|| invalid("room authority unavailable"))?,
+        revision: super::revision_with(outcomes, policy, &action)
+            .ok_or_else(|| invalid("room authority unavailable"))?,
         action,
         method: "POST".into(),
         scheme: "agent-api".into(),
@@ -103,7 +105,7 @@ pub(crate) fn submit(runtime: &Runtime, run: &AgentRun, request: Request) -> Res
     runtime
         .audit
         .approvals()
-        .submit(authority, &request_id, policy)
+        .submit_with(authority, &request_id, policy, outcomes)
 }
 
 #[derive(Deserialize)]
@@ -180,8 +182,9 @@ fn submit_collaboration(
         action["room_name"].as_str().unwrap_or(""),
         expires_at.as_deref().unwrap_or("")
     );
+    let outcomes = runtime.approval_outcomes().as_ref();
     let authority = Authority {
-        revision: revision(policy, &action)
+        revision: super::revision_with(outcomes, policy, &action)
             .ok_or_else(|| invalid("collaboration identities unavailable"))?,
         action,
         method: "POST".into(),
@@ -200,7 +203,7 @@ fn submit_collaboration(
     runtime
         .audit
         .approvals()
-        .submit(authority, &request_id, policy)
+        .submit_with(authority, &request_id, policy, outcomes)
 }
 
 pub(crate) async fn request(
@@ -230,11 +233,12 @@ pub(crate) async fn request(
     .await
     .map_err(|_| invalid("Coord request state unavailable"))??;
     super::delegation::notify(&runtime, &pending).await;
-    let mut view = pending.view(
+    let mut view = pending.view_with(
         runtime
             .policy
             .as_deref()
             .ok_or_else(|| invalid("policy unavailable"))?,
+        runtime.approval_outcomes().as_ref(),
     )?;
     view["retry"] = json!(
         "Inspect this canonical approval before repeating a decision. After approval use ordinary Coord join, history or send with room_name."

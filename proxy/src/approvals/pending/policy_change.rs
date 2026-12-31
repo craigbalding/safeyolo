@@ -220,7 +220,7 @@ pub(crate) fn submit(
     run: &AgentRun,
     input: &Submission,
 ) -> Result<Record> {
-    if !crate::agent_api::valid_request_id(&input.operation_id) {
+    if !safeyolo_coord_client::request_ids::valid_request_id(&input.operation_id) {
         return Err(invalid("choose a req- operation_id before submitting"));
     }
     if let Some(record) = writer.approvals().get(&input.operation_id)? {
@@ -282,7 +282,7 @@ pub(crate) fn submit_host_setup(
     setup_revision: &str,
     build: impl FnOnce(&str) -> std::result::Result<String, crate::Error>,
 ) -> Result<Record> {
-    if !crate::agent_api::valid_request_id(operation_id) {
+    if !safeyolo_coord_client::request_ids::valid_request_id(operation_id) {
         return Err(invalid(
             "choose a req- operation_id before preparing host setup",
         ));
@@ -538,7 +538,7 @@ pub fn prepare_project(
     writer: &Writer,
     input: &crate::project::AdoptionRequest,
 ) -> Result<Value> {
-    if !crate::agent_api::valid_request_id(&input.operation_id) {
+    if !safeyolo_coord_client::request_ids::valid_request_id(&input.operation_id) {
         return Err(invalid("choose a req- operation_id before project review"));
     }
     if let Some(record) = writer.approvals().get(&input.operation_id)? {
@@ -1200,7 +1200,7 @@ pub struct Restore {
 /// A restore is another exact candidate and human decision against the current
 /// base, never a write of an old file over an intervening edit.
 pub fn restore(state: &crate::RuntimeState, writer: &Writer, input: &Restore) -> Result<Value> {
-    if !crate::agent_api::valid_request_id(&input.operation_id) {
+    if !safeyolo_coord_client::request_ids::valid_request_id(&input.operation_id) {
         return Err(invalid(
             "choose a req- operation_id before preparing restore",
         ));
