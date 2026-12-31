@@ -226,7 +226,7 @@ provider's own limits.
 ## Capability Contracts
 
 A capability's optional `contract` describes its request checks and any declared
-state or response work. The [current implementation](../proxy/src/contracts.rs)
+state or response work. The [current implementation](../proxy/src/policy/contracts.rs)
 enforces requests only.
 See the shipped [Gmail read contract](../cli/src/safeyolo/services/gmail.yaml)
 and [MiniFuse category contract](../cli/src/safeyolo/services/minifuse.yaml)

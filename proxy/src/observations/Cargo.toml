@@ -14,9 +14,11 @@ runtime-tests = []
 
 [dependencies]
 safeyolo-audit-log.workspace = true
+safeyolo-circuits.workspace = true
 safeyolo-inspection.workspace = true
 h2.workspace = true
 hyper.workspace = true
+indexmap.workspace = true
 libc.workspace = true
 ring.workspace = true
 rustls.workspace = true
@@ -30,5 +32,6 @@ zeroize.workspace = true
 bytes.workspace = true
 http-body-util.workspace = true
 hyper-util.workspace = true
+num-bigint.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

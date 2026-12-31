@@ -19,21 +19,21 @@ use ring::rand::{SecureRandom, SystemRandom};
 use zeroize::{Zeroize, Zeroizing};
 
 /// Intentionally has no Debug, Display, Serialize, or implicit byte conversion.
-pub(crate) struct HmacSecret(Zeroizing<Vec<u8>>);
+pub struct HmacSecret(Zeroizing<Vec<u8>>);
 
 impl HmacSecret {
-    pub(crate) fn as_bytes(&self) -> &[u8] {
+    pub fn as_bytes(&self) -> &[u8] {
         &self.0
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 }
 
 /// Only operation/category survives an I/O error: its path and message do not.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Error {
+pub enum Error {
     EnvironmentEncoding,
     Stat(io::ErrorKind),
     Read(io::ErrorKind),
@@ -140,7 +140,7 @@ fn close(file: File) -> Result<(), Error> {
     }
 }
 
-pub(crate) fn load(path: &Path, environment: Option<&OsStr>) -> Result<HmacSecret, Error> {
+pub fn load(path: &Path, environment: Option<&OsStr>) -> Result<HmacSecret, Error> {
     if let Some(value) = environment.filter(|value| !value.is_empty()) {
         let value = value.to_str().ok_or(Error::EnvironmentEncoding)?;
         return Ok(HmacSecret(Zeroizing::new(value.as_bytes().to_vec())));
@@ -179,7 +179,7 @@ mod tests {
     use tempfile::TempDir;
 
     fn fixture() -> serde_json::Value {
-        serde_json::from_str(include_str!("../tests/credential_hmac_source.json")).unwrap()
+        serde_json::from_str(include_str!("../../tests/credential_hmac_source.json")).unwrap()
     }
 
     #[test]

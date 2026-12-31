@@ -19,7 +19,7 @@ RUNTIME = {"name": "bbtest", "agent_id": "agent-fixture", "run_id": "b" * 32}
 
 
 def native_wrapper():
-    source = (Path(__file__).parents[1] / "proxy/src/guest_commands.rs").read_text()
+    source = (Path(__file__).parents[1] / "proxy/src/host_platform/guest_commands.rs").read_text()
     declaration = next(line for line in source.splitlines() if line.startswith("pub const WRAPPER:"))
     return ast.literal_eval(declaration.split(" = ", 1)[1].removesuffix(";"))
 

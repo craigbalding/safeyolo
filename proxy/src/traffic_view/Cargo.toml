@@ -7,7 +7,7 @@ publish = false
 license-file = "../../../LICENSE"
 
 [features]
-runtime-tests = ["dep:tempfile"]
+runtime-tests = []
 
 [lib]
 path = "lib.rs"
@@ -30,10 +30,8 @@ regex.workspace = true
 ring.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 time.workspace = true
 tokio.workspace = true
+tungstenite.workspace = true
 zeroize.workspace = true
-tempfile = { workspace = true, optional = true }
-
-[dev-dependencies]
-tempfile.workspace = true

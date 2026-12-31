@@ -1,0 +1,24 @@
+[package]
+name = "safeyolo-host-platform"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+license-file = "../../../LICENSE"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+safeyolo-audit-log.workspace = true
+safeyolo-coord-client.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+time.workspace = true
+tokio.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+libc.workspace = true

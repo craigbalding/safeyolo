@@ -241,6 +241,9 @@ jobs:
       host_component_tests: ${{ steps.changes.outputs.host_component_tests }}
       observations_tests: ${{ steps.changes.outputs.observations_tests }}
       traffic_view_tests: ${{ steps.changes.outputs.traffic_view_tests }}
+      credentials_tests: ${{ steps.changes.outputs.credentials_tests }}
+      tls_identity_tests: ${{ steps.changes.outputs.tls_identity_tests }}
+      host_platform_tests: ${{ steps.changes.outputs.host_platform_tests }}
       admin_api_tests: ${{ steps.changes.outputs.admin_api_tests }}
       http_proxy_tests: ${{ steps.changes.outputs.http_proxy_tests }}
       cli_tests: ${{ steps.changes.outputs.cli_tests }}
@@ -2529,6 +2532,24 @@ jobs:
         run: |
           scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-observations --no-deps --all-targets -- -D warnings
           scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-observations
+
+      - name: Test the affected credentials component
+        if: needs.native-changes.outputs.credentials_tests == 'true'
+        run: |
+          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-credentials --no-deps --all-targets -- -D warnings
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-credentials
+
+      - name: Test the affected TLS identity component
+        if: needs.native-changes.outputs.tls_identity_tests == 'true'
+        run: |
+          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-tls-identity --no-deps --all-targets -- -D warnings
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-tls-identity
+
+      - name: Test the affected host platform component
+        if: needs.native-changes.outputs.host_platform_tests == 'true'
+        run: |
+          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-host-platform --no-deps --all-targets -- -D warnings
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-host-platform
 
       - name: Test the affected CLI commands component after a shared build
         if: needs.native-changes.outputs.cli_commands_tests == 'true'

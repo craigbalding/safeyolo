@@ -343,7 +343,7 @@ plaintext. If the implementation declines the extension, record the transport
 change and test retained clients and servers. Compression-dependent workflows
 remain a gap until proven or deliberately resolved.
 
-The native [WebSocket module](../proxy/src/websocket.rs) uses
+The native [WebSocket module](../proxy/src/traffic_view/ws.rs) uses
 tungstenite 0.30.0's frame-header and handshake helpers with flate2 1.1.10
 and its explicit zlib-rs 0.6.7 backend. Its own message assembly retains
 compression state across control frames and spills payloads and fragment indexes
@@ -1820,7 +1820,7 @@ passthrough acceptance.
 The native [network policy](../proxy/src/policy.rs) runs without the temporary
 adapter when selected. [Approval persistence](../proxy/src/approvals.rs),
 [service selection](../proxy/src/services.rs) and
-[contract enforcement](../proxy/src/contracts.rs) still need complete runtime
+[contract enforcement](../proxy/src/policy/contracts.rs) still need complete runtime
 integration. The bounded gateway route now exercises one authenticated
 contract binding, remembered grant and synthetic credential injection through
 the native request path; the cross-runtime state and rollback witness is
@@ -1835,7 +1835,7 @@ configured TTLs, session lifetime, scoped mutations and rollback; once grants
 add the reservation repair in D21 and stable legacy defaults in D23. The same
 policy matcher now evaluates credential use, risky routes and service calls;
 9,870 additional Python comparisons cover the existing contexts and effects.
-The native [encrypted vault](../proxy/src/credentials.rs) reads and writes the
+The native [encrypted vault](../proxy/src/credentials/store.rs) reads and writes the
 existing format without credential re-entry. Its secret type requires explicit
 access and cannot be serialized into routine metadata. Remaining approval,
 service and credential workflows are only partially integrated in transport.
@@ -2742,7 +2742,7 @@ not establish installed guest behavior on each supported platform.
 
 ### HTTP metrics in operator statistics
 
-Authenticated operator `/stats` includes the shared [metrics collector](../proxy/src/metrics.rs)
+Authenticated operator `/stats` includes the shared [metrics collector](../proxy/src/observations/metrics.rs)
 after request-logger statistics. The collector retains its counters and uptime
 origin across runtime reloads. It runs in both the native-policy and temporary
 adapter lanes. It has no enable option, timer, persistence file or audit event.

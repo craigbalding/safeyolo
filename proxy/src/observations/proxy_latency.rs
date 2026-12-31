@@ -17,9 +17,9 @@ const BUCKET_BOUNDS_US: [u64; 16] = [
     50, 100, 250, 500, 1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000, 500_000,
     1_000_000, 2_500_000, 5_000_000,
 ];
-pub(crate) const BUCKET_COUNT: usize = BUCKET_BOUNDS_US.len() + 1;
+pub const BUCKET_COUNT: usize = BUCKET_BOUNDS_US.len() + 1;
 
-pub(crate) struct LatencyHistogram {
+pub struct LatencyHistogram {
     buckets: [AtomicU64; BUCKET_COUNT],
     count: AtomicU64,
     sum_us: AtomicU64,
@@ -39,12 +39,12 @@ impl Default for LatencyHistogram {
 
 impl LatencyHistogram {
     #[inline]
-    pub(crate) fn observe(&self, duration: Duration) {
+    pub fn observe(&self, duration: Duration) {
         self.observe_us(duration.as_micros().min(u64::MAX as u128) as u64);
     }
 
     #[inline]
-    pub(crate) fn observe_us(&self, us: u64) {
+    pub fn observe_us(&self, us: u64) {
         let idx = match BUCKET_BOUNDS_US.binary_search(&us) {
             Ok(i) | Err(i) => i,
         };
@@ -54,7 +54,7 @@ impl LatencyHistogram {
         self.max_us.fetch_max(us, Ordering::Relaxed);
     }
 
-    pub(crate) fn bucket_snapshot(&self) -> [u64; BUCKET_COUNT] {
+    pub fn bucket_snapshot(&self) -> [u64; BUCKET_COUNT] {
         std::array::from_fn(|i| self.buckets[i].load(Ordering::Relaxed))
     }
 
@@ -90,7 +90,7 @@ impl LatencyHistogram {
     /// between two snapshots. Returns `None` when fewer than `min_samples`
     /// requests occurred during the interval so idle or low-volume ticks do
     /// not false-alarm or stay stuck on historical spikes.
-    pub(crate) fn interval_p95_ms(
+    pub fn interval_p95_ms(
         previous: &[u64; BUCKET_COUNT],
         current: &[u64; BUCKET_COUNT],
         min_samples: u64,
@@ -109,7 +109,7 @@ impl LatencyHistogram {
             .map(|us| (us / 1000.0).round() as u64)
     }
 
-    pub(crate) fn json(&self) -> Value {
+    pub fn json(&self) -> Value {
         let counts = self.bucket_snapshot();
         let count: u64 = counts.iter().sum();
         if count == 0 {
@@ -180,15 +180,15 @@ impl LatencyHistogram {
 
 #[derive(Default)]
 pub struct ProxyLatency {
-    pub(crate) request_overhead: LatencyHistogram,
-    pub(crate) upstream_ttfb: LatencyHistogram,
-    pub(crate) response_overhead: LatencyHistogram,
-    pub(crate) tls_client_handshake: LatencyHistogram,
-    pub(crate) tls_origin_handshake: LatencyHistogram,
-    pub(crate) stage_policy: LatencyHistogram,
-    pub(crate) stage_scanner: LatencyHistogram,
-    pub(crate) upstream_pool_hits: AtomicU64,
-    pub(crate) upstream_pool_misses: AtomicU64,
+    pub request_overhead: LatencyHistogram,
+    pub upstream_ttfb: LatencyHistogram,
+    pub response_overhead: LatencyHistogram,
+    pub tls_client_handshake: LatencyHistogram,
+    pub tls_origin_handshake: LatencyHistogram,
+    pub stage_policy: LatencyHistogram,
+    pub stage_scanner: LatencyHistogram,
+    pub upstream_pool_hits: AtomicU64,
+    pub upstream_pool_misses: AtomicU64,
 }
 
 impl ProxyLatency {

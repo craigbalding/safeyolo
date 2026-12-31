@@ -14,6 +14,9 @@ name = "safeyolo_proxy"
 path = "../src/lib.rs"
 
 [dependencies]
+safeyolo-host-platform.workspace = true
+safeyolo-credentials.workspace = true
+safeyolo-tls-identity.workspace = true
 safeyolo-traffic-view.workspace = true
 safeyolo-observations.workspace = true
 safeyolo-dispatch.workspace = true
@@ -39,7 +42,6 @@ brotli-decompressor.workspace = true
 bzip2.workspace = true
 bytes.workspace = true
 encoding_rs.workspace = true
-fernet.workspace = true
 fancy-regex.workspace = true
 flate2.workspace = true
 futures-util.workspace = true
@@ -89,6 +91,7 @@ safeyolo-admin-api.workspace = true
 safeyolo-traffic-view = { workspace = true, features = ["runtime-tests"] }
 safeyolo-observations = { workspace = true, features = ["runtime-tests"] }
 safeyolo-operator-output.workspace = true
+fernet.workspace = true
 rusqlite = { workspace = true, features = ["trace"] }
 toml.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

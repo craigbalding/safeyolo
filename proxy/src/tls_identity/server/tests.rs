@@ -289,7 +289,7 @@ fn incomplete_invalid_opaque_and_hostile_inputs_do_not_fabricate_a_hello() {
         capture.feed(&vec![0; 1024 * 1024]);
         assert_eq!(capture.observation.status, status);
         assert!(capture.observation.hello.is_none() && capture.observation.valid());
-        assert!(capture.hello.len() <= HELLO_LIMIT && capture.header.len() <= 5);
+        assert!(capture.hello_len() <= HELLO_LIMIT && capture.header_len() <= 5);
     }
     let retry = wire(&body(4865, &[43], true), 7);
     let mut capture = Capture::default();
