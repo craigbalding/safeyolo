@@ -318,6 +318,7 @@ fn assert_wait_shutdown_audit(
     after: &[String],
     instance_id: &str,
     request_bytes: usize,
+    expected_path: &str,
 ) -> Value {
     assert!(
         after.starts_with(before),
@@ -361,6 +362,10 @@ fn assert_wait_shutdown_audit(
     let terminal = &delta[1];
     assert_eq!(flow["agent"], open["agent"]);
     assert!(flow["request_id"].as_str().is_some_and(|id| !id.is_empty()));
+    let flow_ms = flow["details"]["ms"]
+        .as_f64()
+        .expect("held flow must record elapsed ms");
+    assert!(flow_ms.is_finite() && flow_ms >= 0.0);
     assert_eq!(
         flow["details"],
         json!({
@@ -371,6 +376,9 @@ fn assert_wait_shutdown_audit(
             "prepared_status": null,
             "upstream_status": null,
             "first_failure": null,
+            "ms": flow["details"]["ms"],
+            "method": "GET",
+            "path": expected_path,
             "instance_id": instance_id,
             "runtime_id": instance_id,
             "attribution": open["details"]["attribution"],
@@ -545,6 +553,7 @@ async fn native_attention_wait_is_reclaimed_by_proxy_shutdown() {
         &audit_after_first_shutdown,
         &instance_id,
         wait_request.len(),
+        "/api/coord/attention/wait",
     );
 
     // Reopen the exact same state and socket paths. The new process must have
@@ -617,6 +626,7 @@ async fn native_attention_wait_is_reclaimed_by_proxy_shutdown() {
         &audit_after_second_shutdown,
         restarted_instance_id,
         wait_request.len(),
+        "/api/coord/attention/wait",
     );
 
     let evidence = json!({
@@ -784,6 +794,7 @@ async fn native_room_wait_consumer_is_reclaimed_by_proxy_shutdown() {
         &audit_after,
         &instance_id,
         wait_request.len(),
+        "/api/coord/rooms/coord-shutdown-room/wait",
     );
 
     // Repeat the same owner boundary on the same state/socket paths. This
@@ -856,6 +867,7 @@ async fn native_room_wait_consumer_is_reclaimed_by_proxy_shutdown() {
         &restarted_audit_after,
         restarted_instance_id,
         wait_request.len(),
+        "/api/coord/rooms/coord-shutdown-room/wait",
     );
 
     let evidence = json!({
