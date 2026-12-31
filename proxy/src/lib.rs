@@ -2732,6 +2732,12 @@ impl Proxy {
         .await
     }
 
+    #[cfg(all(any(test, feature = "runtime-tests"), target_os = "linux"))]
+    #[doc(hidden)]
+    pub fn has_coord_delivery(&self) -> bool {
+        self.lifecycle.has_coord_delivery()
+    }
+
     pub async fn start_with_handlers(
         config: Config,
         admin_router: admin_support::AdminRouter,

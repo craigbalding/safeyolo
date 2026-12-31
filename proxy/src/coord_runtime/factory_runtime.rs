@@ -706,7 +706,7 @@ pub async fn run(config: &Path, args: &[String]) -> Result<(), Error> {
     }).await
 }
 
-#[cfg(all(test, feature = "coord-runtime-tests"))]
+#[cfg(test)]
 #[path = "../factory/tests.rs"]
 mod tests;
 

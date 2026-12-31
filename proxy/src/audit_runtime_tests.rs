@@ -73,35 +73,6 @@ fn config(directory: &Path, sink: &Path) -> Config {
     .unwrap()
 }
 
-#[test]
-fn coord_delivery_requires_an_explicit_namespace() {
-    isolated(
-        "coord_delivery_requires_an_explicit_namespace",
-        |directory| {
-            let executor = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            executor.block_on(async {
-                let proxy = Proxy::start(config(directory, &directory.join("audit.jsonl")))
-                    .await
-                    .unwrap();
-                assert!(!proxy.lifecycle.has_coord_delivery());
-                proxy.shutdown().await;
-                unsafe {
-                    std::env::set_var("SAFEYOLO_COORD_DATA_DIR", directory.join("selected-coord"));
-                }
-                let proxy = Proxy::start(config(directory, &directory.join("audit.jsonl")))
-                    .await
-                    .unwrap();
-                assert!(proxy.lifecycle.has_coord_delivery());
-                proxy.shutdown().await;
-                assert!(!directory.join("selected-coord/v0.db").exists());
-            });
-        },
-    );
-}
-
 fn event(index: usize) -> Event {
     let mut event = Event::new(
         "ops.owned_lifecycle",

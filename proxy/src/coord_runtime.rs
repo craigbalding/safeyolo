@@ -307,6 +307,11 @@ impl ProxyLifecycle for CoordProxyLifecycle {
     fn abort_presentations(&mut self) {
         self.inner.abort_presentations();
     }
+
+    #[cfg(all(test, target_os = "linux"))]
+    fn has_coord_delivery(&self) -> bool {
+        self.coord_delivery.is_some()
+    }
 }
 
 /// Construct the full production [`ProxyLifecycle`] including Coord background
@@ -315,12 +320,12 @@ pub fn default_lifecycle() -> Box<dyn ProxyLifecycle> {
     Box::new(CoordProxyLifecycle::default())
 }
 
-#[cfg(all(test, feature = "coord-runtime-tests"))]
+#[cfg(test)]
 pub(crate) async fn start_proxy(config: Config) -> Result<safeyolo_proxy::Proxy, Error> {
     safeyolo_http_proxy::start_proxy(config).await
 }
 
-#[cfg(all(test, feature = "coord-runtime-tests"))]
+#[cfg(test)]
 pub(crate) async fn start_proxy_with_local_coord(
     config: Config,
 ) -> Result<test_proxy::Proxy, Error> {
@@ -357,12 +362,88 @@ pub(crate) async fn start_proxy_with_local_coord(
     Ok(test_proxy::Proxy::from_inner(inner))
 }
 
-#[cfg(all(test, feature = "coord-runtime-tests"))]
+#[cfg(test)]
 #[path = "../component-tests/http-proxy.rs"]
 mod test_proxy;
-#[cfg(all(test, feature = "coord-runtime-tests"))]
+#[cfg(test)]
 pub(crate) use test_proxy::Proxy;
 
-#[cfg(all(test, feature = "coord-runtime-tests"))]
+#[cfg(test)]
 #[path = "coord_runtime/jobs_tests.rs"]
 pub mod jobs;
+
+#[cfg(all(test, target_os = "linux"))]
+mod coord_delivery_tests {
+    use super::*;
+    use serde_json::json;
+    use std::path::Path;
+
+    fn config(directory: &Path, sink: &Path) -> Config {
+        let policy = directory.join("policy.json");
+        std::fs::write(&policy, "{}").unwrap();
+        serde_json::from_value(json!({
+            "listeners":[{"agent_id":"alice","socket_path":directory.join("alice.sock")}],
+            "policy_file":policy,"data_dir":directory.join("data"),"flow_store_enabled":false,"audit_log_path":sink,"readiness_file":directory.join("ready"),
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn coord_delivery_requires_an_explicit_namespace() {
+        const CHILD: &str = "SAFEYOLO_COORD_DELIVERY_TEST_DIRECTORY";
+        if let Some(directory) = std::env::var_os(CHILD) {
+            let directory = Path::new(&directory);
+            let executor = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            executor.block_on(async {
+                let proxy =
+                    start_proxy_with_local_coord(config(directory, &directory.join("audit.jsonl")))
+                        .await
+                        .unwrap();
+                assert!(!proxy.has_coord_delivery());
+                proxy.shutdown().await;
+                unsafe {
+                    std::env::set_var("SAFEYOLO_COORD_DATA_DIR", directory.join("selected-coord"));
+                }
+                let proxy =
+                    start_proxy_with_local_coord(config(directory, &directory.join("audit.jsonl")))
+                        .await
+                        .unwrap();
+                assert!(proxy.has_coord_delivery());
+                proxy.shutdown().await;
+                assert!(!directory.join("selected-coord/v0.db").exists());
+            });
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "coord_delivery_tests::coord_delivery_requires_an_explicit_namespace",
+                "--nocapture",
+            ])
+            .env(CHILD, directory.path())
+            .env("SAFEYOLO_DATA_DIR", directory.path().join("data"))
+            .env(
+                "SAFEYOLO_LOG_PATH",
+                directory.path().join("unused-fallback.jsonl"),
+            )
+            .env_remove("SAFEYOLO_AUDIT_QUEUE_MAX")
+            .env_remove("SAFEYOLO_COORD_DATA_DIR")
+            .env_remove("SAFEYOLO_LOG_MAX_MB")
+            .env_remove("SAFEYOLO_LOG_BACKUPS")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "owned child failed: {} {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!directory.path().join("ready").exists());
+        assert!(!directory.path().join("alice.sock").exists());
+        assert!(!directory.path().join("unused-fallback.jsonl").exists());
+    }
+}

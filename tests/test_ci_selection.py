@@ -4123,7 +4123,7 @@ def test_general_consumer_families_still_refuse_multiline_path_records(path):
     ("proxy/src/dispatch/content_tests.rs", "dispatch_component_tests"),
     ("proxy/src/http_proxy/http/traffic/tests.rs", "http_proxy_tests"),
     ("proxy/src/http_proxy/ignored_host_logger/tests.rs", "http_proxy_tests"),
-    ("proxy/component-tests/http-proxy.rs", "http_proxy_tests"),
+    ("proxy/component-tests/http-proxy.rs", ("http_proxy_tests", "coord_runtime_tests")),
     ("proxy/src/traffic_view/tests.rs", "traffic_view_tests"),
     ("proxy/src/traffic_view/export/har_tests.rs", "traffic_view_tests"),
     ("proxy/src/traffic_view/filter/tests.rs", "traffic_view_tests"),
@@ -4156,10 +4156,11 @@ def test_private_component_tests_keep_ownership_and_mixed_production_proof(histo
             run_native(root, base, event)
         assert not (root / ".git/native-selection").exists()
         return
+    flags = (flag,) if isinstance(flag, str) else flag
     selected = run_native(root, base, event)
-    assert selected[flag] == selected["component_tests"] == "true"
+    assert all(selected[name] == "true" for name in flags) and selected["component_tests"] == "true"
     if other is None:
-        assert selected == {flag: "true", "component_tests": "true"}
+        assert selected == dict.fromkeys((*flags, "component_tests"), "true")
         assert native_producers(selected, event) == ["focused-pr"]
         assert "focused-pr-build" not in native_producers(selected, event, include_linux_lanes=True)
         steps = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr-build"]["steps"]
@@ -4175,7 +4176,7 @@ def test_private_component_tests_keep_ownership_and_mixed_production_proof(histo
 def test_private_component_proof_is_required_for_native_reuse():
     from tools import reuse_native_validation as reuse
 
-    for flag in set(select_ci_checks.COMPONENT_PRIVATE_TESTS.values()):
+    for flag in {name for flags in select_ci_checks.COMPONENT_PRIVATE_TESTS.values() for name in flags}:
         witnesses = reuse.required_witnesses({flag: "true", "component_tests": "true"}, "linux")
         assert len(witnesses) == 2
         assert "Check Rust formatting and lint" in witnesses
@@ -5277,8 +5278,11 @@ elif name == "cargo_with_space.sh":
     binary = target / ("scheduler-tests" if args[0] == "test" else "safeyolo-proxy")
     binary.write_text("fixture executable")
     if args[0] == "test":
-        print(json.dumps({"reason": "compiler-artifact", "target": {"name": "safeyolo_proxy", "kind": ["lib"]},
-                          "profile": {"test": True}, "executable": str(binary)}))
+        coord_binary = target / "coord-scheduler-tests"
+        coord_binary.write_text("fixture coord executable")
+        for target_name, path in (("safeyolo_proxy", binary), ("safeyolo_coord_runtime", coord_binary)):
+            print(json.dumps({"reason": "compiler-artifact", "target": {"name": target_name, "kind": ["lib"]},
+                              "profile": {"test": True}, "executable": str(path)}))
 elif name == "rustc":
     print("fixture compiler")
 '''

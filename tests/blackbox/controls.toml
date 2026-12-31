@@ -592,7 +592,7 @@ kind = "cargo"
 target = "lib"
 package = "safeyolo-http-proxy"
 module = "host_execution::gateway::tests"
-owner = "proxy/src/host_execution/gateway.rs"
+owner = "proxy/src/http_proxy/host_execution_gateway_tests.rs"
 scope = "Controlled gateway authentication, scope, dispatch and reply-loss fixtures"
 adapter = "Real gateway request parsing and controlled upstream; not a deployed target or native boundary"
 
@@ -1166,7 +1166,7 @@ adapter = "Real wire; independently owned local endpoints"
 target = "lib"
 package = "safeyolo-http-proxy"
 module = "external_ingress::tests"
-owner = "proxy/src/external_ingress.rs"
+owner = "proxy/src/http_proxy/external_ingress_tests.rs"
 
 [[witnesses]]
 paths = ["proxy/src/http_proxy/http/policy_checks/execution_tests.rs"]

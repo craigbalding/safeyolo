@@ -1,5 +1,6 @@
 //! HTTP forwarding above the shared proxy runtime.
 use http_support::{security_indicators, tls_identity, websocket_relay};
+#[cfg(feature = "agent-api")]
 pub(crate) use safeyolo_coord_runtime::agent_api;
 pub(crate) use safeyolo_proxy::*;
 mod http;
@@ -61,3 +62,75 @@ mod external_ingress;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "host_execution_tests.rs"]
 mod host_execution;
+
+#[cfg(all(test, feature = "agent-api"))]
+mod delegated_agent_api_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn health_request(socket: &Path, agent_header: Option<&str>) -> String {
+        let mut stream = UnixStream::connect(socket).await.unwrap();
+        let mut request = String::from(
+            "GET http://_safeyolo.proxy.internal/health HTTP/1.1\r\n\
+             Host: _safeyolo.proxy.internal\r\n\
+             Authorization: Bearer test-agent-token\r\n",
+        );
+        if let Some(agent) = agent_header {
+            request.push_str(&format!("X-SafeYolo-Agent: {agent}\r\n"));
+        }
+        request.push_str("Connection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut response = String::new();
+        tokio::time::timeout(Duration::from_secs(5), stream.read_to_string(&mut response))
+            .await
+            .unwrap()
+            .unwrap();
+        response
+    }
+
+    #[tokio::test]
+    async fn delegated_job_socket_cannot_reach_agent_api() {
+        let root = tempfile::tempdir().unwrap();
+        for dir in ["data", "builtin-services", "services"] {
+            std::fs::create_dir(root.path().join(dir)).unwrap();
+        }
+        std::fs::write(root.path().join("data/admin_token"), "test-host-token").unwrap();
+        std::fs::write(root.path().join("data/agent_token"), "test-agent-token").unwrap();
+        std::fs::write(
+            root.path().join("policy.toml"),
+            "[hosts.\"*\"]\negress = \"deny\"\n",
+        )
+        .unwrap();
+        let agent_socket = root.path().join("alice.sock");
+        let config_path = root.path().join("config.toml");
+        std::fs::write(
+            &config_path,
+            format!(
+                "admin_port = 0\nflow_store_enabled = false\n\n[[listeners]]\nagent_id = \"alice\"\nsocket_path = {}\n",
+                serde_json::to_string(&agent_socket).unwrap()
+            ),
+        )
+        .unwrap();
+        let proxy = Proxy::start(safeyolo_proxy::native_config::read(&config_path).unwrap())
+            .await
+            .unwrap();
+        // Positive control: a normal agent listener reaches the enabled Agent API.
+        let normal = health_request(&agent_socket, None).await;
+        assert!(normal.starts_with("HTTP/1.1 200"), "{normal}");
+
+        // Negative control: a delegated job socket has an authorization_principal and must be refused.
+        let job_socket = root.path().join("job.sock");
+        let delegation = safeyolo_proxy::jobs::network::TestDelegation::open(
+            &config_path,
+            "proof",
+            &"0".repeat(32),
+            job_socket.clone(),
+        )
+        .await
+        .unwrap();
+        let delegated = health_request(&job_socket, Some("gate:proof")).await;
+        assert!(delegated.starts_with("HTTP/1.1 503"), "{delegated}");
+        delegation.close().await.unwrap();
+        proxy.shutdown().await;
+    }
+}

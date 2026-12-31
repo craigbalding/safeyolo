@@ -6,7 +6,8 @@ pub(crate) mod input;
 #[cfg(target_os = "macos")]
 mod macos;
 mod mediated;
-pub(crate) mod network;
+#[doc(hidden)]
+pub mod network;
 mod proxy_stream;
 #[doc(hidden)]
 pub mod scheduled;

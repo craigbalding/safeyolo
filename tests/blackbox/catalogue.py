@@ -358,6 +358,28 @@ def validate_controls(controls: list[dict], root: Path) -> set[str]:
     return set(ids)
 
 
+def _resolve_rust_module(file: Path, name: str, *, crate_root: bool, target_kind: str) -> Path | None:
+    source = file.read_text()
+    module = re.search(r"\bmod\s+" + re.escape(name) + r"\s*([;{])", source)
+    if not module:
+        return None
+    if module[1] == "{":
+        return file
+    explicit = re.search(
+        r'#\[path\s*=\s*"([^"]+)"\](?:\s*#\[[^\]]*\])*\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+'
+        + re.escape(name) + r"\s*;",
+        source,
+    )
+    if explicit:
+        return (file.parent / explicit[1]).resolve()
+    directory = file.parent if (crate_root and target_kind == "lib") or file.name == "mod.rs" else file.parent / file.stem
+    candidate = directory / f"{name}.rs"
+    if candidate.is_file():
+        return candidate.resolve()
+    mod_rs = directory / name / "mod.rs"
+    return mod_rs.resolve() if mod_rs.is_file() else candidate.resolve()
+
+
 def validate_cargo_source(witness: dict, root: Path) -> None:
     owner = root / witness["owner"]
     target = cargo_target_source(witness, root)
@@ -367,27 +389,23 @@ def validate_cargo_source(witness: dict, root: Path) -> None:
         if owner.resolve() != target or any((root / path).resolve() not in included for path in witness["paths"]):
             raise ValueError(f"unwired Cargo root target: {witness['paths']}")
         return
-    leaf = witness["module"].split("::")[-1]
-    crate_root = owner.resolve() == target
-    if witness["target"] == "lib":
-        prefix = () if crate_root else owner.relative_to(target.parent).with_suffix("").parts
-    else:
-        owner_parts = owner.relative_to(target.parent).with_suffix("").parts
-        if not crate_root and owner_parts[0] != target.stem:
-            raise ValueError(f"unresolved Cargo target: {witness['target']}")
-        prefix = () if crate_root else owner_parts[1:]
-    if witness["module"] != "::".join((*prefix, leaf)):
+    segments = witness["module"].split("::")
+    leaf = segments[-1]
+    current = target
+    for segment in segments[:-1]:
+        resolved_parent = _resolve_rust_module(
+            current, segment, crate_root=(current.resolve() == target), target_kind=witness["target"],
+        )
+        if resolved_parent is None or not resolved_parent.is_file():
+            raise ValueError(f"unresolved Cargo module identity: {witness['module']}")
+        current = resolved_parent
+    if current.resolve() != owner.resolve():
         raise ValueError(f"unresolved Cargo module identity: {witness['module']}")
-    source = owner.read_text()
-    module = re.search(r"\bmod\s+" + re.escape(leaf) + r"\s*([;{])", source)
-    if not module:
+    resolved = _resolve_rust_module(
+        owner, leaf, crate_root=(owner.resolve() == target), target_kind=witness["target"],
+    )
+    if resolved is None:
         raise ValueError(f"unwired Cargo module: {witness['paths']}")
-    if module[1] == "{":
-        resolved = owner
-    else:
-        explicit = re.search(r'#\[path\s*=\s*"([^\"]+)"\]\s*mod\s+' + re.escape(leaf) + r"\s*;", source)
-        directory = owner.parent if crate_root else owner.parent / owner.stem
-        resolved = owner.parent / explicit[1] if explicit else directory / (leaf + ".rs")
     if any(resolved.resolve() != (root / path).resolve() for path in witness["paths"]):
         raise ValueError(f"unwired Cargo source: {witness['paths']}")
 

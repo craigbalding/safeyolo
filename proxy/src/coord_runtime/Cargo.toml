@@ -6,10 +6,6 @@ rust-version = "1.94"
 publish = false
 license-file = "../../../LICENSE"
 
-[features]
-default = ["coord-runtime-tests"]
-coord-runtime-tests = []
-
 [lib]
 path = "../coord_runtime.rs"
 

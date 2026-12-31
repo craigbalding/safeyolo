@@ -442,6 +442,20 @@ def native_cases(phase: str, root: Path) -> list[tuple[str, str, list[str]]]:
     return groups
 
 
+def native_package(target: str, module: str, root: Path) -> str:
+    """Resolve the Cargo package owning a selected native target/module."""
+    witnesses = tomllib.loads((root / "tests/blackbox/controls.toml").read_text())["witnesses"]
+    packages = {
+        witness.get("package") or ("safeyolo-proxy" if target == "native_policy_feeds" else "safeyolo-proxy-runtime")
+        for witness in witnesses
+        if witness["kind"] == "cargo" and witness["target"] == target
+        and (witness["module"] == module or (module and witness["module"].startswith(module + "::")))
+    }
+    if len(packages) != 1:
+        raise ValueError(f"ambiguous or missing native package for {target}/{module}: {sorted(packages)}")
+    return next(iter(packages))
+
+
 def native_problems(report: dict, expected: list[tuple[str, str, list[str]]]) -> list[str]:
     """Require observed named results, including every ignored or missing case."""
     problems = []
@@ -473,18 +487,19 @@ def run_native(args, root: Path) -> int:
                        CARGO_TARGET_DIR=os.environ.get("CARGO_TARGET_DIR", str(root / "proxy/target")))
     executables = {}
     for index, (target, module, names) in enumerate(expected):
-        group = {"target": target, "module": module, "selected": names, "tests": {}}
+        package = native_package(target, module, root)
+        cache_key = (package, target)
+        group = {"package": package, "target": target, "module": module, "selected": names, "tests": {}}
         report["groups"].append(group)
         save(output, report)
-        if target not in executables:
+        if cache_key not in executables:
             command = [str(root / "scripts/cargo_with_space.sh"), "test", "--manifest-path", "proxy/Cargo.toml",
                        "--locked", "--no-run", "--message-format=json"]
-            package = "safeyolo-proxy" if target == "native_policy_feeds" else "safeyolo-proxy-runtime"
             command += ["-p", package]
             command += ["--lib"] if target == "lib" else ["--test", target]
             if args.cargo_profile == "release":
                 command.append("--release")
-            build = output.with_name(f"{output.stem}-{target}-build.jsonl")
+            build = output.with_name(f"{output.stem}-{package}-{target}-build.jsonl")
             with build.open("w") as stdout, build.with_suffix(".log").open("w") as stderr:
                 result = subprocess.run(command, cwd=root, env=environment, stdout=stdout, stderr=stderr, check=False)
             group.update(build_command=command, build_exit=result.returncode, build_log=str(build),
@@ -498,9 +513,9 @@ def run_native(args, root: Path) -> int:
                         and row.get("profile", {}).get("test") and kind in row["target"]["kind"]
                         and row.get("executable") and (target == "lib" or row["target"]["name"] == target)]
             if len(binaries) != 1:
-                raise ValueError(f"expected one native {target} test executable, found {binaries}")
-            executables[target] = Path(binaries[0])
-        binary = executables[target]
+                raise ValueError(f"expected one native {package}/{target} test executable, found {binaries}")
+            executables[cache_key] = Path(binaries[0])
+        binary = executables[cache_key]
         with binary.open("rb") as stream:
             group.update(executable=str(binary), executable_sha256=hashlib.file_digest(stream, "sha256").hexdigest())
         command = [str(binary), *([module] if module else []), "--format", "pretty", "--test-threads=1"]

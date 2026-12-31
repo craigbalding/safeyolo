@@ -54,7 +54,7 @@ pub trait ProxyLifecycle: Send + Sync {
     /// Best-effort synchronous presentation abort on `Proxy::drop`.
     fn abort_presentations(&mut self);
 
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(all(any(test, feature = "runtime-tests"), target_os = "linux"))]
     fn has_coord_delivery(&self) -> bool {
         false
     }

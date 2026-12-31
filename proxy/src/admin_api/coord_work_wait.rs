@@ -196,7 +196,13 @@ pub(super) async fn respond<B>(
     };
     let coord_owner = {
         let active = state.read().map_err(|_| Error::ServiceMutation)?;
-        safeyolo_coord_runtime::coord_client(&active).owner()
+        let Some(client) = safeyolo_coord_runtime::try_coord_client(&active) else {
+            return Ok(response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error": "work runtime unavailable"}),
+            ));
+        };
+        client.owner()
     };
     let Some(_permit) = coord_owner.try_acquire_work_watch() else {
         return Ok(response(
