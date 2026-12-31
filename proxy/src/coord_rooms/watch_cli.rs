@@ -52,15 +52,17 @@ fn parse_args(args: &[String]) -> Result<(String, WatchOptions), Error> {
             .ok_or_else(|| format!("{arg} requires a value"))?;
         match arg.as_str() {
             "--since" => {
-                if value != "latest" {
+                if value == "latest" {
+                    options.since = "latest".to_owned();
+                } else {
+                    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                        return Err("--since must be a non-negative integer or 'latest'".into());
+                    }
                     let parsed = value
                         .parse::<i64>()
                         .map_err(|_| "--since must be a non-negative integer or 'latest'")?;
-                    if parsed < 0 {
-                        return Err("--since must be a non-negative integer or 'latest'".into());
-                    }
+                    options.since = parsed.to_string();
                 }
-                options.since = value.clone();
             }
             "--work-id" => {
                 if value.is_empty()
@@ -156,7 +158,7 @@ fn build_resume_command(
     let mut parts = vec!["safeyolo".to_owned()];
     if config != crate::host_platform::config_path() {
         if config.file_name().and_then(|n| n.to_str()) == Some("config.toml")
-            && let Some(dir) = config.parent()
+            && let Some(dir) = config.parent().filter(|p| !p.as_os_str().is_empty())
         {
             parts.push("--instance-dir".to_owned());
             parts.push(quote_shell(&dir.display().to_string()));
@@ -168,7 +170,9 @@ fn build_resume_command(
     parts.push("coord".to_owned());
     parts.push("work".to_owned());
     parts.push("watch".to_owned());
-    parts.push(quote_shell(room));
+    if !room.starts_with('-') {
+        parts.push(quote_shell(room));
+    }
     if cursor != "latest" {
         parts.push("--since".to_owned());
         parts.push(quote_shell(cursor));
@@ -182,6 +186,10 @@ fn build_resume_command(
     }
     if json_mode {
         parts.push("--json".to_owned());
+    }
+    if room.starts_with('-') {
+        parts.push("--".to_owned());
+        parts.push(quote_shell(room));
     }
     parts.join(" ")
 }
@@ -394,6 +402,7 @@ mod tests {
 
         assert!(parse_args(&[]).is_err());
         assert!(parse_args(&["backlog".into(), "--since".into(), "-1".into()]).is_err());
+        assert!(parse_args(&["backlog".into(), "--since".into(), "-0".into()]).is_err());
         assert!(parse_args(&["backlog".into(), "--timeout".into(), "61".into()]).is_err());
         assert!(parse_args(&["backlog".into(), "--limit".into(), "0".into()]).is_err());
         assert!(parse_args(&["backlog".into(), "--unknown".into(), "x".into()]).is_err());
@@ -437,6 +446,13 @@ mod tests {
         );
         assert!(numeric_msg.contains("--since 42"), "{numeric_msg}");
         assert!(numeric_msg.contains("--once"), "{numeric_msg}");
+
+        // Bare relative config.toml must use --config, never --instance-dir ''.
+        let rel = PathBuf::from("config.toml");
+        let rel_msg = format_recovery_message(&rel, "-dash", "5", None, false, false, "eof");
+        assert!(rel_msg.contains("--config config.toml"), "{rel_msg}");
+        assert!(!rel_msg.contains("--instance-dir"), "{rel_msg}");
+        assert!(rel_msg.contains("-- -dash"), "{rel_msg}");
     }
 
     #[test]

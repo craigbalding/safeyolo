@@ -57,18 +57,18 @@ fn parse_query(query: Option<&str>) -> Result<WaitParams, (StatusCode, &'static 
                     if decoded == "latest" {
                         since = SinceParam::Latest;
                     } else {
+                        if decoded.is_empty() || !decoded.bytes().all(|b| b.is_ascii_digit()) {
+                            return Err((
+                                StatusCode::BAD_REQUEST,
+                                "since must be a non-negative integer or 'latest'",
+                            ));
+                        }
                         let parsed = decoded.parse::<i64>().map_err(|_| {
                             (
                                 StatusCode::BAD_REQUEST,
                                 "since must be a non-negative integer or 'latest'",
                             )
                         })?;
-                        if parsed < 0 {
-                            return Err((
-                                StatusCode::BAD_REQUEST,
-                                "since must be a non-negative integer or 'latest'",
-                            ));
-                        }
                         since = SinceParam::Cursor(parsed);
                     }
                 }

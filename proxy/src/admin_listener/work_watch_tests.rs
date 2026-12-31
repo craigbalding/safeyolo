@@ -803,3 +803,65 @@ fn cli_spec_resolves_and_parses_coord_work_watch() {
         ]
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn work_wait_enforces_concurrent_watcher_limit_and_releases_permits() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let config = setup_proxy_config(root);
+    let proxy = Proxy::start(config).await.unwrap();
+    let admin_port = proxy
+        .runtime
+        .read()
+        .unwrap()
+        .admin_address()
+        .unwrap()
+        .port();
+
+    // Signed zero cursor is rejected with 400.
+    let (status, _) = admin_req(
+        admin_port,
+        super::stats_tests::TOKEN,
+        "GET",
+        "/admin/coord/rooms/backlog/work/wait?since=-0&timeout=0",
+        None,
+    )
+    .await;
+    assert_eq!(status, 400);
+
+    // Exhaust all 64 concurrent watcher permits, verify the 65th gets 503,
+    // release one permit, and verify the next watcher succeeds with 200.
+    let owner = proxy.runtime.read().unwrap().coord.owner();
+    let mut permits = Vec::new();
+    while let Some(permit) = owner.try_acquire_work_watch() {
+        permits.push(permit);
+    }
+    assert_eq!(permits.len(), 64);
+
+    let (status, body) = admin_req(
+        admin_port,
+        super::stats_tests::TOKEN,
+        "GET",
+        "/admin/coord/rooms/backlog/work/wait?since=0&timeout=0",
+        None,
+    )
+    .await;
+    assert_eq!(status, 503, "65th concurrent watcher must get 503: {body}");
+
+    permits.pop();
+    let (status, body) = admin_req(
+        admin_port,
+        super::stats_tests::TOKEN,
+        "GET",
+        "/admin/coord/rooms/backlog/work/wait?since=0&timeout=0",
+        None,
+    )
+    .await;
+    assert_eq!(
+        status, 200,
+        "watcher must succeed after permit release: {body}"
+    );
+
+    drop(permits);
+    proxy.shutdown().await;
+}
