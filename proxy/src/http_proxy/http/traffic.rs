@@ -545,7 +545,7 @@ pub(super) fn local_reply<B: hyper::body::Body>(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "agent-api"))]
 mod local_tests;
 
 #[cfg(test)]

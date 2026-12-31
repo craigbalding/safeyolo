@@ -759,5 +759,5 @@ mod redirect_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "agent-api"))]
 mod execution_tests;
