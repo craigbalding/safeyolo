@@ -88,7 +88,15 @@ impl EffectModel {
             )?;
             self.validate_operation(operation)?;
         }
+        let mut enforced_pairs = BTreeSet::new();
         for mapping in self.enforcement.values() {
+            require(
+                enforced_pairs.insert((&mapping.capability, &mapping.operation)),
+                format!(
+                    "Duplicate enforcement mapping for {}/{}",
+                    mapping.capability, mapping.operation
+                ),
+            )?;
             self.contract_operation(service, mapping)?;
         }
         for rule in self.rules.values() {
@@ -276,9 +284,10 @@ impl EffectModel {
             .contract
             .as_ref()
             .ok_or("Enforcement mapping needs a request contract")?;
+        let contract_op_name = mapping.contract_operation_name();
         let matches: Vec<_> = contract
             .grantable_operations()
-            .filter(|operation| operation.name == mapping.operation)
+            .filter(|operation| operation.name == contract_op_name)
             .collect();
         require(
             matches.len() == 1,
@@ -308,7 +317,7 @@ impl EffectModel {
                     format!(
                         "Unsupported enforcement mapping {}/{}: request path {path} selects {} instead of the mapped operation",
                         mapping.capability,
-                        mapping.operation,
+                        contract_op_name,
                         selected.map_or("no operation", |selected| selected.name.as_str())
                     ),
                 )?;
@@ -325,23 +334,15 @@ impl EffectModel {
             .ok_or("Missing contract operations")?;
         let matching: Vec<_> = raw
             .iter()
-            .filter(|value| value["name"].as_str() == Some(&mapping.operation))
+            .filter(|value| value["name"].as_str() == Some(contract_op_name))
             .collect();
         require(matching.len() == 1, "Ambiguous enforcement operation")?;
         validate_request_checks(&matching[0]["request"])?;
-        for constraint in operation
-            .request
-            .path_params
-            .values()
-            .chain(operation.request.query.allow.values())
-            .chain(operation.request.body.allow.values())
-        {
-            if !constraint.equals_var.is_empty() {
-                require(
-                    contract.bindings.contains_key(&constraint.equals_var),
-                    "Enforced constraint refers to an unknown binding",
-                )?;
-            }
+        for binding in operation.bound_value_references() {
+            require(
+                contract.bindings.contains_key(binding),
+                "Enforced constraint refers to an unknown binding",
+            )?;
         }
         for field in operation.request.path_params.keys() {
             require(
@@ -349,10 +350,21 @@ impl EffectModel {
                 "Enforced path constraint has no matching path parameter",
             )?;
         }
+        let writes = ["POST", "PUT", "PATCH"].contains(&operation.request.method.as_str());
         require(
-            ["POST", "PUT", "PATCH"].contains(&operation.request.method.as_str())
-                || operation.request.body.allow.is_empty(),
+            writes
+                || (operation.request.body.allow.is_empty()
+                    && operation.request.body.values.is_none()),
             "Body field constraints are not enforced for this method",
+        )?;
+        require(
+            writes
+                || operation
+                    .request
+                    .transport
+                    .as_ref()
+                    .is_none_or(|transport| transport.content_types.is_empty()),
+            "Transport content_types are not enforced for this method",
         )?;
         Ok(operation)
     }
@@ -376,8 +388,9 @@ impl EffectModel {
                 .contract
                 .as_ref()
                 .unwrap();
+            let contract_op_name = mapping.contract_operation_name().to_owned();
             let errors =
-                contract.binding_errors(&grant.bindings, std::slice::from_ref(&grant.operation));
+                contract.binding_errors(&grant.bindings, std::slice::from_ref(&contract_op_name));
             require(
                 errors.is_empty(),
                 format!("Invalid example binding: {}", errors.join("; ")),
@@ -484,8 +497,9 @@ fn keys(value: &Value, allowed: &[&str]) -> Result<(), Error> {
     Ok(())
 }
 
-/// The existing contract parser retains some declarations it cannot enforce.
-/// A semantic enforcement reference must use only the implemented subset.
+/// The existing contract parser retains some declarations it cannot enforce
+/// (such as `in_state_set`). A semantic enforcement reference must use only
+/// the subset actually enforced by `policy::contracts::enforce_request`.
 fn validate_request_checks(request: &Value) -> Result<(), Error> {
     keys(
         request,
@@ -505,6 +519,8 @@ fn validate_request_checks(request: &Value) -> Result<(), Error> {
                 "require_no_body",
                 "allow_headers",
                 "deny_ambiguous_encoding",
+                "body_format",
+                "content_types",
             ],
         )?;
     }
@@ -514,41 +530,70 @@ fn validate_request_checks(request: &Value) -> Result<(), Error> {
             .ok_or("path_params must be a mapping")?
             .values()
         {
-            keys(constraint, &["equals_var"])?;
+            validate_constraint(constraint, true)?;
         }
     }
     for location in ["query", "body"] {
         if let Some(constraints) = request.get(location) {
-            keys(constraints, &["allow", "deny_unknown"])?;
-            if let Some(allow) = constraints.get("allow") {
-                for constraint in allow.as_object().ok_or("allow must be a mapping")?.values() {
-                    keys(
-                        constraint,
-                        if location == "query" {
-                            &["equals_var", "integer_range"]
-                        } else {
-                            &["equals_var"]
-                        },
-                    )?;
-                    if let Some(range) = constraint.get("integer_range") {
-                        require(
-                            range.as_array().is_some_and(|values| {
-                                values.len() == 2
-                                    && values[0]
-                                        .as_i64()
-                                        .zip(values[1].as_i64())
-                                        .is_some_and(|(min, max)| min <= max)
-                            }),
-                            "Enforced integer_range needs ordered integer bounds",
-                        )?;
-                        require(
-                            constraint.get("equals_var").is_none(),
-                            "equals_var takes precedence over integer_range; do not claim both",
-                        )?;
-                    }
-                }
-            }
+            validate_constraints(constraints)?;
         }
+    }
+    Ok(())
+}
+
+fn validate_constraints(constraints: &Value) -> Result<(), Error> {
+    keys(constraints, &["allow", "deny_unknown", "values"])?;
+    if let Some(allow) = constraints.get("allow") {
+        for constraint in allow.as_object().ok_or("allow must be a mapping")?.values() {
+            validate_constraint(constraint, false)?;
+        }
+    }
+    if let Some(values) = constraints.get("values") {
+        validate_constraint(values, false)?;
+    }
+    Ok(())
+}
+
+fn validate_constraint(constraint: &Value, path_param: bool) -> Result<(), Error> {
+    if path_param {
+        keys(constraint, &["equals_var", "integer_range", "type", "enum"])?;
+    } else {
+        keys(
+            constraint,
+            &[
+                "equals_var",
+                "integer_range",
+                "type",
+                "required",
+                "nullable",
+                "default",
+                "enum",
+                "object",
+                "items",
+            ],
+        )?;
+    }
+    if let Some(range) = constraint.get("integer_range") {
+        require(
+            range.as_array().is_some_and(|values| {
+                values.len() == 2
+                    && values[0]
+                        .as_i64()
+                        .zip(values[1].as_i64())
+                        .is_some_and(|(min, max)| min <= max)
+            }),
+            "Enforced integer_range needs ordered integer bounds",
+        )?;
+        require(
+            constraint.get("equals_var").is_none(),
+            "equals_var takes precedence over integer_range; do not claim both",
+        )?;
+    }
+    if let Some(object) = constraint.get("object") {
+        validate_constraints(object)?;
+    }
+    if let Some(items) = constraint.get("items") {
+        validate_constraint(items, false)?;
     }
     Ok(())
 }

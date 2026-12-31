@@ -243,8 +243,8 @@ arguments do not narrow a modeled grant. Optional query/body bindings alone do
 not establish identity presence.
 
 A semantic enforcement reference rejects unsupported request fields, state or
-response requirements, body ranges, type-only checks and unresolved binding
-references. These declarations cannot silently claim enforcement in this model.
+response requirements, invalid ranges, and unresolved binding references.
+These declarations cannot silently claim enforcement in this model.
 The reference also checks operation selection across overlapping path templates.
 If another grantable operation can replace the named operation in the executor,
 the mapping is unsupported and validation fails. This check includes operations

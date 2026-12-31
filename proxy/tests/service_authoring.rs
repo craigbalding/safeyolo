@@ -526,8 +526,17 @@ fn malformed_references_and_unsupported_expressions_are_rejected_by_the_loader()
 fn semantic_enforcement_references_reject_declarations_the_executor_does_not_implement() {
     let valid = generated();
     for (location, constraint) in [
-        ("body", json!({"type":"string"})),
-        ("body", json!({"integer_range":[0, 1]})),
+        ("body", json!({"in_state_set":"prior-response"})),
+        ("body", json!({"regex":".*"})),
+        ("body", json!({"integer_range":[2, 1]})),
+        (
+            "body",
+            json!({"type":"object", "object":{"allow":{"nested":{"equals_var":"missing"}}}}),
+        ),
+        (
+            "body",
+            json!({"type":"array", "items":{"equals_var":"missing"}}),
+        ),
         ("query", json!({"in_state_set":"prior-response"})),
         ("query", json!({"regex":".*"})),
         ("query", json!({"integer_range":[2, 1]})),
@@ -539,6 +548,126 @@ fn semantic_enforcement_references_reject_declarations_the_executor_does_not_imp
         assert!(
             ServiceDefinition::from_value(candidate).is_err(),
             "{location}"
+        );
+    }
+    // body.values and transport.content_types on non-write methods must be rejected.
+    {
+        let mut candidate = valid.clone();
+        candidate["capabilities"]["inspect_job"]["contract"]["operations"][0]["request"]["body"]
+            ["values"] = json!({"type": "string"});
+        assert!(ServiceDefinition::from_value(candidate).is_err());
+    }
+    {
+        let mut candidate = valid.clone();
+        candidate["capabilities"]["inspect_job"]["contract"]["operations"][0]["request"]["transport"]
+            ["content_types"] = json!(["application/json"]);
+        assert!(ServiceDefinition::from_value(candidate).is_err());
+    }
+    // Duplicate (capability, operation) enforcement mappings must be rejected.
+    {
+        let mut candidate = valid.clone();
+        let existing = candidate["effect_model"]["enforcement"]["description_only"].clone();
+        candidate["effect_model"]["enforcement"]["description_only_dup"] = existing;
+        assert!(
+            ServiceDefinition::from_value(candidate)
+                .unwrap_err()
+                .to_string()
+                .contains("Duplicate enforcement mapping")
+        );
+    }
+    for (location, constraint) in [
+        ("body", json!({"type":"string", "required":true})),
+        ("body", json!({"type":"integer", "integer_range":[0, 1]})),
+        ("body", json!({"enum":["open", "closed"]})),
+    ] {
+        let mut candidate = valid.clone();
+        candidate["capabilities"]["describe_job"]["contract"]["operations"][0]["request"]
+            [location]["allow"]["description"] = constraint;
+        assert!(
+            ServiceDefinition::from_value(candidate).is_ok(),
+            "{location}"
+        );
+    }
+    // nullable: true, body_format: opaque, and query.values must not falsely exclude effects.
+    {
+        use safeyolo_proxy::services::effects::assessment::{Match, Permission};
+
+        // 1. nullable: true allows null even when type/enum are present.
+        let mut nullable_def = valid.clone();
+        nullable_def["capabilities"]["describe_job"]["contract"]["operations"][0]["request"]["body"]
+            ["allow"]["description"] =
+            json!({"type": "string", "enum": ["a", "b"], "nullable": true});
+        nullable_def["effect_model"]["operations"]["edit_definition"]["effects"][0]["when"] =
+            json!({"kind": "equals", "argument": "body.description", "value": null});
+        let service = ServiceDefinition::from_value(nullable_def).unwrap();
+        let model = service.effect_model.as_ref().unwrap();
+        let perm = Permission {
+            id: "nullable".into(),
+            operation: "edit_definition".into(),
+            enforcement: Some("description_only".into()),
+            bindings: serde_json::from_value(json!({"project": "demo", "job": "alpha"})).unwrap(),
+            path_arguments: BTreeMap::new(),
+            native_arguments: BTreeMap::new(),
+            unresolved: Vec::new(),
+            proposed: false,
+        };
+        let assessed = model.assess(&service, &[perm]).unwrap();
+        assert_eq!(assessed.direct[0].effects[0].status, Match::Match);
+
+        // 2. query.values with deny_unknown: true still permits arbitrary query keys.
+        let mut qvals_def = valid.clone();
+        qvals_def["capabilities"]["describe_job"]["contract"]["operations"][0]["request"]["query"] =
+            json!({"allow": {}, "deny_unknown": true, "values": {"type": "string"}});
+        qvals_def["effect_model"]["operations"]["edit_definition"]["arguments"]["query.flag"] = json!({
+            "location": "query",
+            "field": "flag",
+            "required": false,
+            "omission": {"kind": "unchanged"},
+            "evidence": ["spec"]
+        });
+        qvals_def["effect_model"]["operations"]["edit_definition"]["effects"][0]["when"] =
+            json!({"kind": "present", "argument": "query.flag"});
+        let service = ServiceDefinition::from_value(qvals_def).unwrap();
+        let model = service.effect_model.as_ref().unwrap();
+        let perm = Permission {
+            id: "qvals".into(),
+            operation: "edit_definition".into(),
+            enforcement: Some("description_only".into()),
+            bindings: serde_json::from_value(json!({"project": "demo", "job": "alpha"})).unwrap(),
+            path_arguments: BTreeMap::new(),
+            native_arguments: BTreeMap::new(),
+            unresolved: Vec::new(),
+            proposed: false,
+        };
+        let assessed = model.assess(&service, &[perm]).unwrap();
+        assert_eq!(assessed.direct[0].effects[0].status, Match::Match);
+
+        // 3. transport.body_format = opaque must not treat body.deny_unknown as excluding body args.
+        let mut opaque_def = valid.clone();
+        opaque_def["capabilities"]["describe_job"]["contract"]["operations"][0]["request"]["body"] =
+            json!({"allow": {}, "deny_unknown": true});
+        opaque_def["capabilities"]["describe_job"]["contract"]["operations"][0]["request"]["transport"]
+            ["body_format"] = json!("opaque");
+        opaque_def["capabilities"]["describe_job"]["contract"]["operations"][0]["request"]["transport"]
+            ["content_types"] = json!(["application/octet-stream"]);
+        let service = ServiceDefinition::from_value(opaque_def).unwrap();
+        let model = service.effect_model.as_ref().unwrap();
+        let perm = Permission {
+            id: "opaque".into(),
+            operation: "edit_definition".into(),
+            enforcement: Some("description_only".into()),
+            bindings: serde_json::from_value(json!({"project": "demo", "job": "alpha"})).unwrap(),
+            path_arguments: BTreeMap::new(),
+            native_arguments: BTreeMap::new(),
+            unresolved: Vec::new(),
+            proposed: false,
+        };
+        let assessed = model.assess(&service, &[perm]).unwrap();
+        assert!(
+            assessed.direct[0]
+                .possible_effects
+                .contains(&"executable_changed".to_owned()),
+            "opaque body must not falsely exclude body-conditioned effects"
         );
     }
     let mut candidate = valid;

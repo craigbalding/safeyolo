@@ -221,3 +221,54 @@ fn basic_padding_aliases_keep_credential_binding_checks() {
         }
     }
 }
+
+#[test]
+fn github_git_yaml_effect_model_validates_and_matches_all_regressions() {
+    use safeyolo_proxy::services::{ServiceDefinition, effects::assessment::Permission};
+
+    let service = ServiceDefinition::from_yaml(include_str!(
+        "../../cli/src/safeyolo/services/github-git.yaml"
+    ))
+    .unwrap();
+    let model = service
+        .effect_model
+        .as_ref()
+        .expect("github-git.yaml must ship a reviewed effect_model");
+    assert!(!model.regressions.is_empty());
+    for regression in &model.regressions {
+        let permissions: Vec<_> = regression
+            .grants
+            .iter()
+            .enumerate()
+            .map(|(i, grant)| Permission::example(format!("{}:{i}", regression.name), grant))
+            .collect();
+        let assessed = model.assess(&service, &permissions).unwrap();
+        assert!(
+            assessed.unresolved_conditions.is_empty(),
+            "{}: unexpected unresolved conditions: {:?}",
+            regression.name,
+            assessed.unresolved_conditions
+        );
+        for (i, (grant, expected)) in regression
+            .grants
+            .iter()
+            .zip(&regression.expected)
+            .enumerate()
+        {
+            let id = format!("{}:{i}", regression.name);
+            let direct = assessed
+                .direct
+                .iter()
+                .find(|entry| entry.permission.id == id)
+                .unwrap();
+            assert_eq!(direct.possible_effects, expected.possible_effects, "{id}");
+            assert_eq!(direct.excluded_effects, expected.excluded_effects, "{id}");
+            assert_eq!(
+                model.observed_effects(grant),
+                expected.observed_effects,
+                "{id}"
+            );
+            assert_eq!(direct.scopes, expected.scopes, "{id}");
+        }
+    }
+}
