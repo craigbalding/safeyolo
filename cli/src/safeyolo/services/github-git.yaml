@@ -35,3 +35,99 @@ risky_routes:
     methods: [POST]
     tactics: [impact]
     description: Push commits and update remote refs
+
+effect_model:
+  sources:
+    github_git_service:
+      location: cli/src/safeyolo/services/github-git.yaml
+      version: "1"
+    git_http_protocol:
+      location: https://git-scm.com/docs/http-protocol
+      version: "2"
+  resources:
+    repository:
+      description: GitHub Git repository identified by owner and repository name
+      identity: [owner, repository]
+  effects:
+    repository_read:
+      description: Read Git objects, branches, and tags from the repository
+      persists_after_access: false
+      evidence: [github_git_service, git_http_protocol]
+    refs_changed:
+      description: Push Git commits and update or delete remote branches and tags
+      persists_after_access: true
+      evidence: [github_git_service, git_http_protocol]
+  operations:
+    fetch:
+      method: POST
+      path: /{owner}/{repository}.git/git-upload-pack
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_git_service]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_git_service]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: repository_read, resource: repository, when: {kind: always}, evidence: [git_http_protocol]}
+      execution_authority: Upstream GitHub Git read access on the repository
+      evidence: [github_git_service, git_http_protocol]
+      gaps: []
+    push:
+      method: POST
+      path: /{owner}/{repository}.git/git-receive-pack
+      coverage: modeled
+      arguments:
+        path.owner: {location: path, field: owner, required: true, omission: {kind: invalid}, evidence: [github_git_service]}
+        path.repository: {location: path, field: repository, required: true, omission: {kind: invalid}, evidence: [github_git_service]}
+      resources:
+        repository:
+          owner: {kind: argument, argument: path.owner}
+          repository: {kind: argument, argument: path.repository}
+      effects:
+        - {effect: refs_changed, resource: repository, when: {kind: always}, evidence: [git_http_protocol]}
+      execution_authority: Upstream GitHub Git write access on the repository
+      evidence: [github_git_service, git_http_protocol]
+      gaps: []
+  enforcement: {}
+  rules: {}
+  alternatives: {}
+  regressions:
+    - name: route_wide_fetch
+      grants:
+        - operation: fetch
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [repository_read]
+          observed_effects: [repository_read]
+          excluded_effects: []
+          scopes:
+            repository:
+              owner: {kind: unrestricted}
+              repository: {kind: unrestricted}
+          evidence: [github_git_service]
+      rules: {}
+      evidence: [github_git_service]
+    - name: route_wide_push
+      grants:
+        - operation: push
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [refs_changed]
+          observed_effects: [refs_changed]
+          excluded_effects: []
+          scopes:
+            repository:
+              owner: {kind: unrestricted}
+              repository: {kind: unrestricted}
+          evidence: [github_git_service]
+      rules: {}
+      evidence: [github_git_service]
+  gaps:
+    - Git pack payloads (target branch names, force-push flags, and tag updates) are not inspected inside git-receive-pack.
+    - Upstream GitHub repository permissions and branch protection rules are not read from GitHub.

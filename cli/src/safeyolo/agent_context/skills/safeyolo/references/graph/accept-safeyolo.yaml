@@ -748,7 +748,7 @@ nodes:
         - path: proxy/src/native_client.rs
           sha256: 03083eb6c4683aa6f131d74b3b6c04cef3182fb1d5908a6c1b34b7b6864f3ac2
         - path: cli/src/safeyolo/services/github.yaml
-          sha256: af8a7bd26225e5fa4eb1d06a11a2909b9049eccd2f51addfac1fd77228e1ed8c
+          sha256: 5c6ce8ac9f72b6ff15729afb707d1fd2c43ebc035e5fe9afcfd64b940704ca53
         - path: proxy/tests/native_coord/upgrade.rs
           sha256: ead31ae0e2e33003970a4456492c417957c111a3a04247852bddf132867235bb
         - path: proxy/tests/native_coord/stage0.rs
