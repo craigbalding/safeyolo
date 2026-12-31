@@ -254,7 +254,7 @@ elif [ "$?" -ne 1 ]; then
   fail_selection 'cannot classify policy test inputs'
 fi
 policy_paths='proxy/src/policy/(budgets|evaluation|error|matching|values)\.rs$|proxy/src/policy\.rs$|tests/proxy_contracts/test_(agent_api_budgets|connect_budgets|operator_budgets)\.py$'
-policy_unit_paths='proxy/src/policy/(budgets|evaluation|error|matching|values|tests)\.rs$'
+policy_unit_paths='proxy/src/policy/(budgets|contracts|evaluation|error|matching|values|tests)\.rs$'
 coord_source_paths='proxy/coord(-client)?/'
 coord_paths="$coord_source_paths|cli/tests/test_coord_mcp_adapter\.py$|tests/proxy_contracts/test_work_timeline\.py$"
 # The timeline suite runs on Linux. A workflow change can select other
@@ -298,7 +298,7 @@ while IFS= read -r path; do
     focused_controls=false
   fi
   case "$path" in
-    proxy/src/policy/error.rs|proxy/src/policy/values.rs) focused_controls=false ;;
+    proxy/src/policy/contracts.rs|proxy/src/policy/error.rs|proxy/src/policy/values.rs) focused_controls=false ;;
   esac
   case "$path" in
     proxy/src/policy/budgets.rs|proxy/src/policy/evaluation.rs|proxy/src/policy/matching.rs|proxy/src/policy/circuit_settings.rs|proxy/src/circuits/*) policy_source=true ;;
@@ -372,7 +372,7 @@ elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2
   exit 2
 fi
-if grep -Eq '^(tests/blackbox/(installed_guest_proxy_relay\.py|fixtures/relay_h2_client\.go)$|guest/command/|proxy/src/(guest_commands|host_lifecycle)|scripts/(build_guest_command|install_native)|cli/src/safeyolo/(guest-|vm\.py|agent_command_supervisor)|cli/tests/test_(agent_command_supervisor|guest_command_observation|vm_recovery_recipe))' "$native_paths"; then
+if grep -Eq '^(tests/blackbox/(installed_guest_proxy_relay\.py|fixtures/relay_h2_client\.go)$|guest/command/|proxy/src/(host_platform/guest_commands|host_lifecycle)|scripts/(build_guest_command|install_native)|cli/src/safeyolo/(guest-|vm\.py|agent_command_supervisor)|cli/tests/test_(agent_command_supervisor|guest_command_observation|vm_recovery_recipe))' "$native_paths"; then
   echo 'guest=true' >> "$GITHUB_OUTPUT"
 elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2

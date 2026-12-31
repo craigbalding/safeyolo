@@ -313,6 +313,8 @@ EMBEDDED_PROXY_INPUTS = {"install.sh", "contrib/codex-command.sh", "contrib/safe
 PROXY_LIBRARY_TEST_INPUTS = {
     "proxy/src/coord_rooms/federation/tests.rs",
     "proxy/src/host_platform/tests.rs",
+    "proxy/src/tls_identity/tests.rs",
+    "proxy/src/tls_identity/server/tests.rs",
 }
 DELEGATED_EXPIRY_TEST = "proxy/runtime/tests/delegated_credential_expiry.rs"
 
@@ -466,8 +468,6 @@ def runtime_integration_targets(paths: list[str]) -> list[str]:
 
 RUNTIME_PRIVATE_TEST_INPUTS = {
     "proxy/src/observations/tests.rs",
-    "proxy/src/tls_identity/tests.rs",
-    "proxy/src/tls_identity/server/tests.rs",
     "proxy/src/traffic_view_runtime_tests.rs",
     "proxy/component-tests/runtime/network_trace.rs",
     *(f"proxy/component-tests/runtime/agent_api/{name}.rs" for name in (
@@ -593,7 +593,7 @@ def focused_native_checks(paths: list[str], head: str) -> dict[str, bool]:
         "proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway/task_action_tests.rs",
         "proxy/src/project/reconciliation.rs", "proxy/src/project/contributions.rs",
     }
-    if production_changed.intersection({"safeyolo-observations", "safeyolo-traffic-view", "safeyolo-credentials", "safeyolo-tls-identity", "safeyolo-host-platform", "safeyolo-admin-api", "safeyolo-http-proxy"}) or any(path in RUNTIME_PRIVATE_TEST_INPUTS or
+    if production_changed.intersection({"safeyolo-observations", "safeyolo-traffic-view", "safeyolo-credentials", "safeyolo-tls-identity", "safeyolo-host-platform", "safeyolo-admin-api", "safeyolo-http-proxy"}) or any(path in RUNTIME_PRIVATE_TEST_INPUTS or path == "proxy/src/policy/contracts.rs" or
            (path.startswith("proxy/src/") and path not in separately_tested_paths
             and not path.startswith((*component_paths, "proxy/src/bin/")))
            for path in paths):

@@ -419,9 +419,6 @@ impl ClientCapture {
             }
         }
     }
-    pub fn is_done(&self) -> bool {
-        self.done
-    }
     pub fn parsed(&self) -> Option<ClientHello> {
         if !self.done || self.hello.len() < 4 || self.hello[0] != 1 {
             return None;

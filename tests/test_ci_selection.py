@@ -5619,7 +5619,7 @@ def test_retained_tls_identity_runtime_tests_do_not_select_the_leaf_crate(histor
     write_candidate(changed)
     git(root, "add", ".")
     git(root, "commit", "-qm", "changed runtime-owned tls_identity tests")
-    assert run_native(root, base, event) == {"runtime_private_tests": "true"}
+    assert run_native(root, base, event) == {"policy": "true", "proxy_dependency_tests": "true", "macos": "true"}
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
@@ -5635,4 +5635,39 @@ def test_observations_metrics_private_tests_only_select_observations_component(h
     git(root, "add", ".")
     git(root, "commit", "-qm", "changed observations metrics private tests")
     assert run_native(root, base, event) == {"observations_tests": "true", "component_tests": "true"}
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+def test_moved_guest_commands_keeps_guest_and_host_platform_selection(history, event):
+    root, _ = history
+    (root / "proxy/Cargo.lock").write_text((ROOT / "proxy/Cargo.lock").read_text())
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "actual host_platform dependency graph")
+    base = git(root, "rev-parse", "HEAD")
+    changed = root / "proxy/src/host_platform/guest_commands.rs"
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    write_candidate(changed)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "changed moved guest_commands implementation")
+    selected = run_native(root, base, event)
+    for required in ("guest", "host_platform_tests", "runtime_private_tests", "rust"):
+        assert selected[required] == "true"
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+def test_moved_policy_contracts_runs_policy_unit_and_runtime_contract_suites(history, event):
+    root, _ = history
+    (root / "proxy/Cargo.lock").write_text((ROOT / "proxy/Cargo.lock").read_text())
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "actual policy dependency graph")
+    base = git(root, "rev-parse", "HEAD")
+    changed = root / "proxy/src/policy/contracts.rs"
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    write_candidate(changed)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "changed moved policy contracts implementation")
+    selected = run_native(root, base, event)
+    for required in ("policy_unit_tests", "rust", "runtime_private_tests", "component_tests"):
+        assert selected[required] == "true"
+
 

@@ -49,7 +49,7 @@ pub mod credential_resolver;
 pub mod credential_source;
 #[doc(hidden)]
 pub mod credential_text;
-pub use safeyolo_credentials as credentials;
+pub use safeyolo_credentials::store as credentials;
 pub(crate) mod desktop_diagnostics;
 #[doc(hidden)]
 pub mod desktop_present;

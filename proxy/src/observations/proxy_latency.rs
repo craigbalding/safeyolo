@@ -246,7 +246,7 @@ impl ProxyLatency {
     /// Return integer p95 proxy request overhead in milliseconds when enough
     /// samples exist to avoid idle false alarms.
     #[cfg(test)]
-    pub fn request_overhead_p95_ms(&self, min_samples: u64) -> Option<u64> {
+    pub(crate) fn request_overhead_p95_ms(&self, min_samples: u64) -> Option<u64> {
         let counts = self.request_overhead.bucket_snapshot();
         let total: u64 = counts.iter().sum();
         if total < min_samples {
