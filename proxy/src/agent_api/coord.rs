@@ -128,7 +128,10 @@ pub struct CoordOwner {
     snapshot_reads: Arc<inventory::SnapshotReads>,
     collaboration_scanner: Option<crate::inspection::Scanner>,
     work_watch: tokio::sync::broadcast::Sender<String>,
+    work_watch_permits: Arc<tokio::sync::Semaphore>,
 }
+
+const MAX_CONCURRENT_WORK_WATCHERS: usize = 64;
 
 impl CoordOwner {
     fn new(directory: Option<PathBuf>) -> Self {
@@ -160,7 +163,16 @@ impl CoordOwner {
             snapshot_reads: Arc::new(inventory::SnapshotReads::default()),
             collaboration_scanner,
             work_watch,
+            work_watch_permits: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_WORK_WATCHERS)),
         }
+    }
+
+    pub fn work_store_path(&self) -> PathBuf {
+        self.data_dir.join("v0.db")
+    }
+
+    pub fn try_acquire_work_watch(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        self.work_watch_permits.clone().try_acquire_owned().ok()
     }
 
     pub fn subscribe_work_watch(&self) -> tokio::sync::broadcast::Receiver<String> {

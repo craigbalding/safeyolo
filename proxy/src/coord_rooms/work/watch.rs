@@ -354,4 +354,80 @@ mod tests {
             400
         );
     }
+
+    #[test]
+    fn since_ahead_of_frontier_preserves_cursor_and_returns_empty() {
+        let (_dir, mut conn) = setup_room();
+        let _w1 = create_work(&mut conn, "backlog", "first", "op-1");
+        let page = read_page(&mut conn, "backlog", 99_999, 50, None).unwrap();
+        assert!(page.events.is_empty());
+        assert!(!page.has_more);
+        assert_eq!(page.next_cursor, 99_999);
+    }
+
+    #[test]
+    fn schema_14_upgrade_backfill_handles_colliding_operation_ids_accurately() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(dir.path().join("config.toml"), "").unwrap();
+        fs::write(data.join("instance_id"), "sy-test-upgrade-collision\n").unwrap();
+        coord_rooms::bootstrap(dir.path()).unwrap();
+
+        let mut conn = coord_rooms::open(dir.path()).unwrap();
+        conn.execute(
+            "INSERT INTO rooms(room_id, name, created_at) VALUES ('rm-col', 'col', 1000)",
+            [],
+        )
+        .unwrap();
+        // Use the SAME operation_id across different operation_types (brief.set,
+        // work.create, and work.cancel) — valid because operation_history's PK is
+        // (actor_kind, actor_id, operation_type, operation_id).
+        let w1 = create_work(&mut conn, "col", "collision work", "op-shared");
+        let cancel: work::Mutation = serde_json::from_value(json!({
+            "action": "cancel",
+            "work_id": w1,
+            "expected_version": 1,
+            "expected_generation": 0,
+            "reason": "done"
+        }))
+        .unwrap();
+        work::mutate(
+            None,
+            &mut conn,
+            "col",
+            Actor::Operator,
+            cancel,
+            Some("op-shared"),
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO coord_operations(principal_kind, principal_id, operation_type, operation_id, request_hash, outcome_kind, outcome_json, created_at)
+             VALUES ('operator', 'operator', 'coord.brief.set', 'op-shared', 'hash', 'ok', '{\"brief\":true}', 999)",
+            [],
+        )
+        .unwrap();
+
+        conn.execute_batch(
+            "DROP TRIGGER coord_work_watch_events_immutable_update;
+             DROP TRIGGER coord_work_watch_events_immutable_delete;
+             DROP TABLE coord_work_watch_events;
+             PRAGMA user_version = 14;",
+        )
+        .unwrap();
+        drop(conn);
+
+        coord_rooms::bootstrap(dir.path()).unwrap();
+        let mut upgraded = coord_rooms::open(dir.path()).unwrap();
+        let page = read_page(&mut upgraded, "col", 0, 50, None).unwrap();
+        assert_eq!(page.events.len(), 2);
+        assert_eq!(page.events[0].work_id, w1);
+        assert_eq!(page.events[0].version, 1);
+        assert_eq!(page.events[0].state, "open");
+        assert_eq!(page.events[0].operation_type, "coord.work.create");
+        assert_eq!(page.events[1].work_id, w1);
+        assert_eq!(page.events[1].version, 2);
+        assert_eq!(page.events[1].state, "cancelled");
+        assert_eq!(page.events[1].operation_type, "coord.work.cancel");
+    }
 }

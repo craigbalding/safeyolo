@@ -169,8 +169,26 @@ async fn work_wait_wakes_on_admin_agent_and_cli_mutations_and_filters_work_id() 
     )
     .await;
     assert_eq!(status, 404);
+    let (status, _) = admin_req(
+        admin_port,
+        super::stats_tests::TOKEN,
+        "GET",
+        "/admin/coord/rooms/bad%FFroom/work/wait?timeout=0",
+        None,
+    )
+    .await;
+    assert_eq!(status, 400);
+    let (status, _) = admin_req(
+        admin_port,
+        super::stats_tests::TOKEN,
+        "GET",
+        "/admin/coord/rooms/backlog/work/wait?timeout=-0",
+        None,
+    )
+    .await;
+    assert_eq!(status, 400);
 
-    // 2. Empty immediate poll returns cursor 0.
+    // 2. Empty immediate poll returns cursor 0; since > frontier preserves since.
     let (status, empty) = admin_req(
         admin_port,
         super::stats_tests::TOKEN,
@@ -183,6 +201,19 @@ async fn work_wait_wakes_on_admin_agent_and_cli_mutations_and_filters_work_id() 
     assert_eq!(empty["events"], json!([]));
     assert_eq!(empty["next_cursor"], 0);
     assert_eq!(empty["has_more"], false);
+
+    let (status, ahead) = admin_req(
+        admin_port,
+        super::stats_tests::TOKEN,
+        "GET",
+        "/admin/coord/rooms/backlog/work/wait?since=99999&timeout=0",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{ahead}");
+    assert_eq!(ahead["events"], json!([]));
+    assert_eq!(ahead["next_cursor"], 99999);
+    assert_eq!(ahead["has_more"], false);
 
     // 3. Blocking wait woken promptly by Admin API POST /work.
     let started = Instant::now();
@@ -326,15 +357,55 @@ async fn work_wait_wakes_on_admin_agent_and_cli_mutations_and_filters_work_id() 
     let c3 = page3["next_cursor"].as_i64().unwrap();
     assert!(c3 > c2);
 
-    // 6. Real CLI path (watch_cli::run) talks to the live Admin API and handles
-    //    both non-empty replay and successful-empty timeout without errors.
+    // 5b. Filtered wait that expires on timeout while an unrelated commit lands
+    //     returns events: [] with next_cursor advanced past the unrelated commit.
+    let wait_path =
+        format!("/admin/coord/rooms/backlog/work/wait?since={c3}&work_id={w1}&timeout=0.4");
+    let waiter = tokio::spawn(async move {
+        admin_req(
+            admin_port,
+            super::stats_tests::TOKEN,
+            "GET",
+            &wait_path,
+            None,
+        )
+        .await
+    });
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let (unrelated_status, _) = admin_req(
+        admin_port,
+        super::stats_tests::TOKEN,
+        "POST",
+        "/admin/coord/rooms/backlog/work",
+        Some(json!({
+            "action": "create",
+            "title": "unrelated during filtered timeout",
+            "operation_id": "op-unrelated-timeout"
+        })),
+    )
+    .await;
+    assert_eq!(unrelated_status, 200);
+    let (status, page_timeout) = waiter.await.unwrap();
+    assert_eq!(status, 200, "{page_timeout}");
+    assert_eq!(page_timeout["events"], json!([]));
+    let c4 = page_timeout["next_cursor"].as_i64().unwrap();
+    assert!(
+        c4 > c3,
+        "filtered timeout must advance next_cursor past unrelated commit: c3={c3}, c4={c4}"
+    );
+
+    // 6. Real CLI path (watch_cli::run_with_writer) talks to the live Admin API
+    //    and emits verified human & JSON output for replay, empty filter, and errors.
+    let cfg_path = root.join("config.toml");
     std::fs::write(
-        root.join("config.toml"),
+        &cfg_path,
         format!("admin_port = {admin_port}\nadmin_api_token_file = \"data/admin_token\"\n"),
     )
     .unwrap();
-    coord_rooms::watch_cli::run(
-        root,
+
+    let mut out = Vec::new();
+    coord_rooms::watch_cli::run_with_writer(
+        &cfg_path,
         &[
             "backlog".into(),
             "--since".into(),
@@ -345,24 +416,72 @@ async fn work_wait_wakes_on_admin_agent_and_cli_mutations_and_filters_work_id() 
             "0".into(),
             "--once".into(),
         ],
+        false,
+        &mut out,
     )
     .await
     .unwrap();
-    coord_rooms::watch_cli::run(
-        root,
+    let human = String::from_utf8(out).unwrap();
+    assert!(human.contains(&w1), "human replay missing work_id: {human}");
+    assert!(
+        human.contains("coord.work.create"),
+        "human replay missing create op: {human}"
+    );
+    assert!(
+        human.contains("coord.work.complete"),
+        "human replay missing complete op: {human}"
+    );
+
+    let mut out = Vec::new();
+    coord_rooms::watch_cli::run_with_writer(
+        &cfg_path,
         &[
             "backlog".into(),
             "--since".into(),
-            c3.to_string(),
+            "0".into(),
+            "--work-id".into(),
+            w1.clone(),
             "--timeout".into(),
             "0".into(),
             "--once".into(),
         ],
+        true,
+        &mut out,
     )
     .await
     .unwrap();
-    let err = coord_rooms::watch_cli::run(
-        root,
+    let parsed_json: Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(parsed_json["room_name"], "backlog");
+    assert_eq!(parsed_json["events"].as_array().unwrap().len(), 3);
+    assert_eq!(parsed_json["next_cursor"], c4);
+
+    let mut out = Vec::new();
+    coord_rooms::watch_cli::run_with_writer(
+        &cfg_path,
+        &[
+            "backlog".into(),
+            "--since".into(),
+            c4.to_string(),
+            "--work-id".into(),
+            w1.clone(),
+            "--timeout".into(),
+            "0".into(),
+            "--once".into(),
+        ],
+        false,
+        &mut out,
+    )
+    .await
+    .unwrap();
+    let empty_human = String::from_utf8(out).unwrap();
+    assert!(
+        empty_human.contains(&format!("for {w1}")),
+        "empty filtered human message must name work_id: {empty_human}"
+    );
+
+    let mut out = Vec::new();
+    let err = coord_rooms::watch_cli::run_with_writer(
+        &cfg_path,
         &[
             "missing-room".into(),
             "--since".into(),
@@ -371,6 +490,8 @@ async fn work_wait_wakes_on_admin_agent_and_cli_mutations_and_filters_work_id() 
             "0".into(),
             "--once".into(),
         ],
+        true,
+        &mut out,
     )
     .await
     .unwrap_err()
@@ -379,6 +500,11 @@ async fn work_wait_wakes_on_admin_agent_and_cli_mutations_and_filters_work_id() 
         err.contains("--since 7"),
         "CLI error must include resume cursor guidance: {err}"
     );
+    let err_json: Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(err_json["ok"], false);
+    assert_eq!(err_json["room_name"], "missing-room");
+    assert_eq!(err_json["since"], "7");
+    assert!(err_json["error"].as_str().unwrap().contains("--since 7"));
 
     proxy.shutdown().await;
 }
@@ -548,5 +674,132 @@ async fn proxy_shutdown_cancels_in_flight_work_wait_without_hanging() {
     assert_eq!(
         status, 503,
         "expected 503 on shutdown, got {status}: {body}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn custom_config_file_without_config_toml_works_for_wait_and_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let config = setup_proxy_config(root);
+    // Seed a Work item before removing config.toml, then keep only custom.toml
+    // so any hidden dependency on <root>/config.toml in /work/wait or watch_cli
+    // fails loudly.
+    {
+        let mut conn = coord_rooms::open(root).unwrap();
+        let create: work::Mutation = serde_json::from_value(json!({
+            "action": "create",
+            "title": "custom config work"
+        }))
+        .unwrap();
+        work::mutate(
+            None,
+            &mut conn,
+            "backlog",
+            work::Actor::Operator,
+            create,
+            Some("op-custom"),
+        )
+        .unwrap();
+    }
+    let custom = root.join("custom.toml");
+    std::fs::rename(root.join("config.toml"), &custom).unwrap();
+    assert!(!root.join("config.toml").exists());
+
+    let proxy = Proxy::start(config).await.unwrap();
+    let admin_port = proxy
+        .runtime
+        .read()
+        .unwrap()
+        .admin_address()
+        .unwrap()
+        .port();
+
+    let (status, page) = admin_req(
+        admin_port,
+        super::stats_tests::TOKEN,
+        "GET",
+        "/admin/coord/rooms/backlog/work/wait?since=0&timeout=0",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["events"].as_array().unwrap().len(), 1);
+
+    std::fs::write(
+        &custom,
+        format!("admin_port = {admin_port}\nadmin_api_token_file = \"data/admin_token\"\n"),
+    )
+    .unwrap();
+    let mut out = Vec::new();
+    coord_rooms::watch_cli::run_with_writer(
+        &custom,
+        &[
+            "backlog".into(),
+            "--since".into(),
+            "0".into(),
+            "--timeout".into(),
+            "0".into(),
+            "--once".into(),
+        ],
+        true,
+        &mut out,
+    )
+    .await
+    .unwrap();
+    let parsed: Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(parsed["events"].as_array().unwrap().len(), 1);
+
+    let mut out = Vec::new();
+    let err = coord_rooms::watch_cli::run_with_writer(
+        &custom,
+        &[
+            "missing".into(),
+            "--since".into(),
+            "latest".into(),
+            "--timeout".into(),
+            "0".into(),
+            "--once".into(),
+        ],
+        false,
+        &mut out,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(
+        err.contains("--config"),
+        "custom config error must reference --config: {err}"
+    );
+    assert!(
+        err.contains("Retry:") && !err.contains("without skipping"),
+        "latest error must say Retry without claiming lossless resume: {err}"
+    );
+
+    proxy.shutdown().await;
+}
+
+#[test]
+fn cli_spec_resolves_and_parses_coord_work_watch() {
+    let words = [
+        "coord", "work", "watch", "backlog", "--since", "0", "--once", "--json",
+    ];
+    let (command, consumed) = crate::cli_spec::resolve(&words).expect("resolve coord work watch");
+    assert_eq!(consumed, 3);
+    assert_eq!(command.handler, crate::cli_spec::Handler::CoordWorkWatch);
+    let rest: Vec<std::ffi::OsString> = words[consumed..]
+        .iter()
+        .map(std::ffi::OsString::from)
+        .collect();
+    let (parsed, json_flag) = command.parse(&rest, false).expect("parse options");
+    assert!(json_flag);
+    assert_eq!(
+        parsed,
+        vec![
+            std::ffi::OsString::from("backlog"),
+            std::ffi::OsString::from("--since"),
+            std::ffi::OsString::from("0"),
+            std::ffi::OsString::from("--once"),
+        ]
     );
 }

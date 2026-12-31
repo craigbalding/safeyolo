@@ -174,8 +174,9 @@ safeyolo coord work watch ROOM --work-id WORK_ID --json
 
 The command calls `GET /admin/coord/rooms/ROOM/work/wait` on the running proxy's
 Admin API with optional `since` (`0..=i64::MAX` or `latest`, default `0` on the
-API and `latest` in the CLI), `timeout` (`0..=60` seconds, default `30`),
-`limit` (`1..=200`, default `50`), and `work_id`.
+API and `latest` in the CLI), `timeout` (`0..=60` seconds on the API and with
+`--once`, `1..=60` seconds in continuous CLI mode, default `30`), `limit`
+(`1..=200`, default `50`), and `work_id`.
 
 Each committed Work revision receives a durable monotonic `cursor` in
 `coord_work_watch_events` that survives proxy restarts and SQLite `VACUUM`.

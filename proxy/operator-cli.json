@@ -5132,7 +5132,7 @@
             "--timeout"
           ],
           "SECONDS",
-          "Set each server wait window from 0 to 60 seconds (default: 30)."
+          "Set each server wait window in seconds (1 to 60 in continuous mode; 0 to 60 with --once; default: 30)."
         ],
         [
           [
@@ -5145,7 +5145,7 @@
           [
             "--once"
           ],
-          "",
+          null,
           "Perform one wait call and exit after printing any returned events."
         ]
       ],

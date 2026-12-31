@@ -79,7 +79,10 @@ fn parse_query(query: Option<&str>) -> Result<WaitParams, (StatusCode, &'static 
                             "timeout must be a number between 0 and 60",
                         )
                     })?;
-                    if !parsed.is_finite() || !(0.0..=MAX_TIMEOUT_SECONDS).contains(&parsed) {
+                    if !parsed.is_finite()
+                        || parsed.is_sign_negative()
+                        || parsed > MAX_TIMEOUT_SECONDS
+                    {
                         return Err((
                             StatusCode::BAD_REQUEST,
                             "timeout must be a number between 0 and 60",
@@ -152,6 +155,17 @@ async fn wait_for_room(rx: &mut broadcast::Receiver<String>, room_id: &str) {
     }
 }
 
+fn drain_queued_wakes(rx: &mut broadcast::Receiver<String>) {
+    loop {
+        match rx.try_recv() {
+            Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => continue,
+            Err(broadcast::error::TryRecvError::Empty | broadcast::error::TryRecvError::Closed) => {
+                return;
+            }
+        }
+    }
+}
+
 pub(super) async fn respond<B>(
     request: &Request<B>,
     encoded_room: &str,
@@ -161,6 +175,15 @@ pub(super) async fn respond<B>(
     if request.method() != Method::GET {
         return Ok(unsupported(request.method()));
     }
+    let room = match services::decode_name(encoded_room) {
+        Ok(room) => room,
+        Err(_) => {
+            return Ok(response(
+                StatusCode::BAD_REQUEST,
+                json!({"error": "invalid percent-encoding in room"}),
+            ));
+        }
+    };
     let params = match parse_query(request.uri().query()) {
         Ok(params) => params,
         Err((status, message)) => return Ok(response(status, json!({"error": message}))),
@@ -171,20 +194,17 @@ pub(super) async fn respond<B>(
             json!({"error": "work runtime unavailable"}),
         ));
     };
-    let room = services::decode_name(encoded_room)?;
-    let (root, coord_owner) = {
+    let coord_owner = {
         let active = state.read().map_err(|_| Error::ServiceMutation)?;
-        (
-            active.config.native_config_dir.clone(),
-            active.coord.owner(),
-        )
+        active.coord.owner()
     };
-    let Some(root) = root else {
+    let Some(_permit) = coord_owner.try_acquire_work_watch() else {
         return Ok(response(
             StatusCode::SERVICE_UNAVAILABLE,
-            json!({"error": "work root unavailable"}),
+            json!({"error": "too many concurrent coord work watchers"}),
         ));
     };
+    let db_path = coord_owner.work_store_path();
 
     // Subscribe BEFORE any SQLite snapshot so commits racing the initial read
     // are buffered in `wake_rx` rather than lost.
@@ -193,17 +213,32 @@ pub(super) async fn respond<B>(
     let since = match params.since {
         SinceParam::Cursor(cursor) => cursor,
         SinceParam::Latest => {
-            let root_clone = root.clone();
+            let db_clone = db_path.clone();
             let room_clone = room.clone();
             let resolved = tokio::task::spawn_blocking(move || {
-                let mut conn = safeyolo_proxy::coord_rooms::open(&root_clone).map_err(|e| {
-                    safeyolo_proxy::coord_rooms::work::WorkError(503, e.to_string())
-                })?;
+                let mut conn =
+                    safeyolo_proxy::coord_rooms::open_read_only_db(&db_clone).map_err(|e| {
+                        safeyolo_proxy::coord_rooms::work::WorkError(503, e.to_string())
+                    })?;
                 safeyolo_proxy::coord_rooms::work::watch::current_cursor(&mut conn, &room_clone)
             })
             .await;
             match resolved {
-                Ok(Ok((_room_id, frontier))) => frontier,
+                Ok(Ok((room_id, frontier))) => {
+                    if params.timeout.is_zero() {
+                        return Ok(response(
+                            StatusCode::OK,
+                            json!({
+                                "room_id": room_id,
+                                "room_name": room,
+                                "events": [],
+                                "next_cursor": frontier,
+                                "has_more": false,
+                            }),
+                        ));
+                    }
+                    frontier
+                }
                 Ok(Err(error)) => {
                     return Ok(response(
                         StatusCode::from_u16(error.0).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
@@ -230,12 +265,17 @@ pub(super) async fn respond<B>(
             ));
         }
 
-        let root_clone = root.clone();
+        // Drain already-queued wakes BEFORE taking the SQLite read snapshot so
+        // bursts of unrelated commits collapse into one snapshot read while
+        // commits after the snapshot still enqueue a fresh wake.
+        drain_queued_wakes(&mut wake_rx);
+
+        let db_clone = db_path.clone();
         let room_clone = room.clone();
         let work_id_clone = params.work_id.clone();
         let limit = params.limit;
         let read = tokio::task::spawn_blocking(move || {
-            let mut conn = safeyolo_proxy::coord_rooms::open(&root_clone)
+            let mut conn = safeyolo_proxy::coord_rooms::open_read_only_db(&db_clone)
                 .map_err(|e| safeyolo_proxy::coord_rooms::work::WorkError(503, e.to_string()))?;
             safeyolo_proxy::coord_rooms::work::watch::read_page(
                 &mut conn,

@@ -167,12 +167,17 @@ pub fn bootstrap(root: &Path) -> Result<(), Error> {
                 r.room_id,
                 r.work_id,
                 r.version,
-                COALESCE(json_extract(r.document_json, '$.state'), 'open'),
+                CASE WHEN json_extract(r.document_json, '$.state') IN ('open','claimed','done','cancelled')
+                     THEN json_extract(r.document_json, '$.state')
+                     ELSE 'open' END,
                 COALESCE(
                     (SELECT o.operation_type FROM coord_operations o
                      WHERE o.principal_kind = r.actor_kind
                        AND o.principal_id = r.actor_id
                        AND o.operation_id = r.operation_id
+                       AND o.operation_type LIKE 'coord.work.%'
+                       AND json_extract(o.outcome_json, '$.work.work_id') = r.work_id
+                       AND json_extract(o.outcome_json, '$.work.version') = r.version
                      LIMIT 1),
                     'coord.work.revision'
                 ),
@@ -246,6 +251,20 @@ pub fn bootstrap(root: &Path) -> Result<(), Error> {
 
 pub fn open(root: &Path) -> Result<Connection, Error> {
     open_with_flags(root, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+}
+
+/// Open an already-resolved Coord SQLite store path read-only without re-reading config.toml.
+pub fn open_read_only_db(db_path: &Path) -> Result<Connection, Error> {
+    let connection =
+        Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    connection.busy_timeout(Duration::from_secs(5))?;
+    connection.execute_batch("PRAGMA foreign_keys=ON;")?;
+    if connection.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?
+        != SCHEMA_VERSION
+    {
+        return Err("Coord store is not operational".into());
+    }
+    Ok(connection)
 }
 
 /// Retirement inspects existing records without bootstrapping or mutating Coord.
@@ -1155,7 +1174,7 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
             return timeline_cli::run(root, arguments).await;
         }
         [kind, command, arguments @ ..] if kind == "work" && command == "watch" => {
-            return watch_cli::run(root, arguments).await;
+            return watch_cli::run(config, arguments).await;
         }
         [kind, arguments @ ..] if kind == "work" => work_cli::run(root, arguments).await?,
         [kind, options @ ..]
