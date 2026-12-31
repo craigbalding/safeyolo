@@ -82,21 +82,18 @@ impl Grant {
     }
 
     pub(crate) fn warnings(&self) -> Vec<String> {
-        let mut warnings = vec!["Revocation, narrowing and expiry prevent newly unauthorized operations. Admitted commands may continue; disclosed data and file or external changes cannot be undone.".into()];
+        let mut warnings = Vec::new();
         if self
             .diagnostics
             .as_ref()
             .is_some_and(|scope| scope.incidents)
         {
-            warnings.push("Retained VZ incidents disclose raw console, kernel, process/mount context and helper evidence for the selected outer VM. Evidence can contain credentials and data from every nested worker in that VM. Runtime inspection alone does not grant this evidence. Disclosure grants no recovery action.".into());
+            warnings.push("Retained VZ incidents include raw console, kernel, process and mount evidence for the outer VM, which can contain data from any nested worker in that VM.".into());
         }
         if self.guest_admin {
-            warnings.push("Guest administration of both producer and reviewer is common administrative control. Configured actor checks still apply, but the reviewer is not independent of this manager. Keep a required independent decider outside the manager's administration.".into());
-            warnings.push("Guest administration permits arbitrary guest commands, including existing passwordless guest sudo, all target-accessible files, writable mounts, credentials, network and services, Agent API permissions and existing delegations. Authority can reach other peers and approval decisions through the target. Standing grants follow capabilities later given to the target. Direct target checks do not confine this indirect reach.".into());
-            warnings.push("The authority report shows typed upstream and downstream reach within the selected owner inventory and authorized disclosure. Inspect its supporting paths and unknown frontier. Partial evidence cannot establish reviewer independence.".into());
-        }
-        if !self.guest_logs.is_empty() {
-            warnings.push("Selected log paths are read inside the guest. Guest links may lead to any target-accessible data, including shared mounts and credentials. This permission is broader than host-observed inspection.".into());
+            warnings.push("Guest administration runs arbitrary commands inside the target VM (including guest sudo, writable mounts, active tokens and delegations).".into());
+        } else if !self.guest_logs.is_empty() {
+            warnings.push("Selected log paths are read inside the target VM; a compromised guest controls what is stored at those paths.".into());
         }
         warnings
     }
@@ -226,5 +223,83 @@ impl Policy {
             .as_ref()
             .and_then(|native| parse(&native.authored).ok())
             .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base_grant() -> Grant {
+        Grant {
+            instance_id: "sy-0123456789abcdef0123456789abcdef".into(),
+            support: Agent {
+                name: "codey".into(),
+                agent_id: "ag-0123456789abcdef0123456789abcdef".into(),
+            },
+            support_instance_id: None,
+            support_peer_epoch: None,
+            targets: vec![Agent {
+                name: "dron".into(),
+                agent_id: "ag-fedcba9876543210fedcba9876543210".into(),
+            }],
+            guest_admin: false,
+            guest_logs: Vec::new(),
+            lifecycle: Vec::new(),
+            notifications: Vec::new(),
+            signal_rooms: Vec::new(),
+            factory_directions: Vec::new(),
+            diagnostics: None,
+            expires_at: None,
+            acknowledgment: None,
+        }
+    }
+
+    #[test]
+    fn warnings_are_conditional_and_free_of_unconditional_boilerplate() {
+        let mut grant = base_grant();
+        assert!(
+            grant.warnings().is_empty(),
+            "inspection-only grant should emit no unconditional boilerplate"
+        );
+
+        grant.guest_logs = vec!["/var/log/app.log".into()];
+        let log_warnings = grant.warnings();
+        assert_eq!(log_warnings.len(), 1);
+        assert!(log_warnings[0].contains("Selected log paths"));
+
+        grant.guest_admin = true;
+        let admin_with_logs = grant.warnings();
+        assert_eq!(
+            admin_with_logs.len(),
+            1,
+            "guest_admin should emit one concise warning without redundant guest_logs or unconditional common-control boilerplate"
+        );
+        assert!(admin_with_logs[0].contains("Guest administration"));
+
+        grant.guest_logs.clear();
+        let admin_only = grant.warnings();
+        assert_eq!(admin_only.len(), 1);
+        assert!(admin_only[0].contains("Guest administration"));
+
+        let mut incidents_grant = base_grant();
+        incidents_grant.diagnostics = Some(diagnostics::Scope {
+            audit: false,
+            runtime: false,
+            incidents: true,
+            rooms: Vec::new(),
+            system_categories: Vec::new(),
+            history: diagnostics::History {
+                since: None,
+                until: None,
+                future: false,
+            },
+            runs: BTreeMap::new(),
+            snapshot: false,
+            traffic: None,
+        });
+        let incident_warnings = incidents_grant.warnings();
+        assert_eq!(incident_warnings.len(), 1);
+        assert!(incident_warnings[0].contains("Retained VZ incidents"));
     }
 }

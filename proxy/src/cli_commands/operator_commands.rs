@@ -2964,6 +2964,21 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
                     safe(text(&effect["explanation"]))
                 );
             }
+            for conflict in value["authority"]["considered"]["after"]["common_control"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                println!(
+                    "Common-control conflict: {}:{} controls both reviewer {}:{} and beneficiary {}:{} (reviewer is not independent of this controller)",
+                    safe(text(&conflict["controller"]["instance_id"])),
+                    safe(text(&conflict["controller"]["agent_id"])),
+                    safe(text(&conflict["reviewer"]["instance_id"])),
+                    safe(text(&conflict["reviewer"]["agent_id"])),
+                    safe(text(&conflict["beneficiary"]["instance_id"])),
+                    safe(text(&conflict["beneficiary"]["agent_id"]))
+                );
+            }
             println!(
                 "Report: {}. Use --json to inspect owner facts, deciding scopes, coverage and supporting paths.",
                 safe(text(&value["authority"]["considered"]["report_id"]))
