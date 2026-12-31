@@ -90,6 +90,8 @@ pub struct Renderer {
     pub policy: fn(&Value, &Value) -> Result<(), Error>,
     pub coord: fn(&Value) -> Result<(), Error>,
     pub work_timeline: fn(&Value) -> Result<(), Error>,
+    pub decision_tier1: fn(&crate::decision_record::DecisionRecord),
+    pub decision_tier2: fn(&crate::decision_record::DecisionRecord),
 }
 
 static RENDERER: std::sync::OnceLock<Renderer> = std::sync::OnceLock::new();
@@ -141,4 +143,12 @@ pub fn coord(value: &Value) -> Result<(), Error> {
 
 pub fn work_timeline(value: &Value) -> Result<(), Error> {
     (renderer().work_timeline)(value)
+}
+
+pub fn decision_tier1(record: &crate::decision_record::DecisionRecord) {
+    (renderer().decision_tier1)(record);
+}
+
+pub fn decision_tier2(record: &crate::decision_record::DecisionRecord) {
+    (renderer().decision_tier2)(record);
 }

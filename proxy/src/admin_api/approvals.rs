@@ -553,13 +553,33 @@ pub(super) async fn delegations<B: Body<Data = Bytes>>(
                         .map_err(|error| safeyolo_proxy::approvals::invalid(error.to_string()))?;
                     if operation == "apply" {
                         if !safeyolo_proxy::peer_support::authority::acknowledged(&input.authority, &report) {
+                            let before = saved_policy.delegations().get(&name).cloned();
+                            let record = safeyolo_proxy::decision_assessment::assess_approval_delegation_preview(
+                                &saved_policy,
+                                &name,
+                                before.as_ref(),
+                                &prepared,
+                                &report,
+                                &view["acknowledgment"],
+                            );
                             safeyolo_proxy::peer_support::authority::attach(&mut view, &input.authority, report);
+                            view["decision_record"] = json!(record);
                             view["error"] = json!("authority evidence changed or was not acknowledged; inspect and acknowledge this refreshed preview");
                             return Ok(view);
                         }
                         safeyolo_proxy::approvals::delegations::apply(&state, &name, input, &report)
                     } else {
+                        let before = saved_policy.delegations().get(&name).cloned();
+                        let record = safeyolo_proxy::decision_assessment::assess_approval_delegation_preview(
+                            &saved_policy,
+                            &name,
+                            before.as_ref(),
+                            &prepared,
+                            &report,
+                            &view["acknowledgment"],
+                        );
                         safeyolo_proxy::peer_support::authority::attach(&mut view, &input.authority, report);
+                        view["decision_record"] = json!(record);
                         Ok(view)
                     }
                 }))),

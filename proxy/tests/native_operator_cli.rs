@@ -1299,7 +1299,7 @@ async fn guided_credential_scope_selects_the_canonical_pending_request() {
         .stdin
         .take()
         .unwrap()
-        .write_all(format!("{}\nhelper\nworker\nc\n1\nn\nstanding\nrun\na\n", "").as_bytes())
+        .write_all(b"helper\nworker\nc\n1\nn\nstanding\nrun\na\n")
         .await
         .unwrap();
     let output = timeout(Duration::from_secs(30), child.wait_with_output())
@@ -1327,6 +1327,164 @@ async fn guided_credential_scope_selects_the_canonical_pending_request() {
     assert_eq!(after["status"], "pending");
     assert_eq!(after["action"], before["action"]);
     assert!(after["result"].is_null());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn configure_support_and_approvals_non_interactive_and_decision_record_preview() {
+    let fixture = Fixture::new().await;
+    configure(&fixture);
+
+    // 1. --dry-run renders 80-column Tier-1 Decision Card without mutating saved state.
+    let dry_run = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        .arg("--instance-dir")
+        .arg(fixture.root.path())
+        .args([
+            "configure",
+            "support",
+            "ops-full",
+            "--from",
+            "helper",
+            "--to",
+            "worker",
+            "--preset",
+            "full",
+            "--dry-run",
+        ])
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        dry_run.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&dry_run.stdout),
+        String::from_utf8_lossy(&dry_run.stderr)
+    );
+    let card = String::from_utf8_lossy(&dry_run.stdout);
+    assert!(
+        card.contains("Grant \"ops-full\""),
+        "expected Tier-1 card title: {card}"
+    );
+    assert!(
+        card.contains("Full control inside worker's VM"),
+        "expected plain-English Allows line: {card}"
+    );
+    assert!(
+        card.lines().all(|line| line.chars().count() <= 80),
+        "expected all Tier-1 card lines <= 80 columns:\n{card}"
+    );
+    let before_grants = success(fixture.root.path(), &["support", "grants", "--json"]).await;
+    assert!(before_grants["grants"].as_array().unwrap().is_empty());
+
+    // 2. --dry-run --json includes DecisionRecord with analysis_complete and acknowledgment.
+    let preview = success(
+        fixture.root.path(),
+        &[
+            "configure",
+            "support",
+            "ops-full",
+            "--from",
+            "helper",
+            "--to",
+            "worker",
+            "--preset",
+            "full",
+            "--dry-run",
+            "--json",
+        ],
+    )
+    .await;
+    assert_eq!(preview["decision_record"]["analysis_complete"], true);
+    assert!(preview["decision_record"]["acknowledgment"]["report_id"].is_string());
+
+    // 3. --yes applies non-interactively through acknowledged preview -> apply.
+    let applied = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        .arg("--instance-dir")
+        .arg(fixture.root.path())
+        .args([
+            "configure",
+            "support",
+            "ops-full",
+            "--from",
+            "helper",
+            "--to",
+            "worker",
+            "--preset",
+            "full",
+            "--yes",
+        ])
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        applied.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&applied.stdout),
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    let after_grants = success(fixture.root.path(), &["support", "grants", "--json"]).await;
+    assert_eq!(after_grants["grants"].as_array().unwrap().len(), 1);
+    assert_eq!(after_grants["grants"][0]["grant"]["guest_admin"], true);
+    assert_eq!(
+        after_grants["grants"][0]["grant"]["lifecycle"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+
+    // 4. Previewing an approval delegation where helper (who already has guest_admin on worker)
+    //    reviews worker surfaces a live common_control conflict in DecisionRecord and Tier-1 card.
+    let delegation_preview = success(
+        fixture.root.path(),
+        &[
+            "configure",
+            "approvals",
+            "net-review",
+            "--reviewer",
+            "helper",
+            "--beneficiary",
+            "worker",
+            "--scope-network",
+            "api.example.com:443/request",
+            "--dry-run",
+            "--json",
+        ],
+    )
+    .await;
+    let conflicts = delegation_preview["decision_record"]["conflicts"]
+        .as_array()
+        .unwrap();
+    assert!(
+        !conflicts.is_empty(),
+        "expected common_control conflict when helper controls worker: {delegation_preview}"
+    );
+    let del_card_out = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        .arg("--instance-dir")
+        .arg(fixture.root.path())
+        .args([
+            "configure",
+            "approvals",
+            "net-review",
+            "--reviewer",
+            "helper",
+            "--beneficiary",
+            "worker",
+            "--scope-network",
+            "api.example.com:443/request",
+            "--dry-run",
+        ])
+        .output()
+        .await
+        .unwrap();
+    assert!(del_card_out.status.success());
+    let del_card = String::from_utf8_lossy(&del_card_out.stdout);
+    let normalized = del_card.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        del_card.contains("Watch out:")
+            && normalized.contains("not an independent reviewer")
+            && del_card.lines().all(|line| line.chars().count() <= 80),
+        "expected conflict surfaced in 80-col Tier-1 card:\n{del_card}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

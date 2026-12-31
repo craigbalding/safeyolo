@@ -5,8 +5,8 @@ use crate::Error;
 use serde_json::Value;
 
 pub use safeyolo_operator_cli::operator_output::{
-    coord, evidence, field, json, json_requested, path, rows, set_json_requested, table, text,
-    without_json,
+    coord, decision_tier1, decision_tier2, evidence, field, json, json_requested, path, rows,
+    set_json_requested, table, text, without_json,
 };
 pub(crate) use safeyolo_operator_cli::operator_output::{timeline_time, work_timeline};
 

@@ -156,13 +156,33 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
                             .map_err(|error| safeyolo_proxy::approvals::invalid(error.to_string()))?;
                         if operation == "apply" {
                             if !safeyolo_proxy::peer_support::authority::acknowledged(&proposal.authority, &report) {
+                                let before = policy.support_grants().remove(&name);
+                                let record = safeyolo_proxy::decision_assessment::assess_support_grant_preview(
+                                    &policy,
+                                    &name,
+                                    before.as_ref(),
+                                    &prepared,
+                                    &report,
+                                    &view["acknowledgment"],
+                                );
                                 safeyolo_proxy::peer_support::authority::attach(&mut view, &proposal.authority, report);
+                                view["decision_record"] = json!(record);
                                 view["error"] = json!("authority evidence changed or was not acknowledged; inspect this refreshed preview and acknowledge its report before apply");
                                 return Ok(view);
                             }
                             safeyolo_proxy::peer_support::grants::apply(&state, &name, proposal, &report)
                         } else {
+                            let before = policy.support_grants().remove(&name);
+                            let record = safeyolo_proxy::decision_assessment::assess_support_grant_preview(
+                                &policy,
+                                &name,
+                                before.as_ref(),
+                                &prepared,
+                                &report,
+                                &view["acknowledgment"],
+                            );
                             safeyolo_proxy::peer_support::authority::attach(&mut view, &proposal.authority, report);
+                            view["decision_record"] = json!(record);
                             Ok(view)
                         }
                     },
