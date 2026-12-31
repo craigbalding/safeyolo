@@ -3086,6 +3086,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "safeyolo-audit-log",
+ "serde",
  "serde_json",
  "shlex",
  "syn 2.0.119",

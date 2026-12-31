@@ -814,6 +814,14 @@ impl Policy {
             .map(|native| native.identity_root.as_path())
     }
 
+    pub(crate) fn native_agents(&self) -> Option<(&serde_json::Map<String, Value>, &Path)> {
+        let native = self.native.as_ref()?;
+        Some((
+            native.authored["agents"].as_object()?,
+            native.identity_root.as_path(),
+        ))
+    }
+
     pub(crate) fn source_path(&self) -> Option<&Path> {
         self.baseline_path.as_deref()
     }

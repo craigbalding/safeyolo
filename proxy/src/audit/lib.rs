@@ -129,7 +129,9 @@ pub fn valid_agent_id(agent_id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 mod sanitize;
-pub use sanitize::{sanitize, sanitize_with_limit, unicode_range_contains, unicode_safe};
+pub use sanitize::{
+    sanitize, sanitize_with_limit, strip_terminal_escapes, unicode_range_contains, unicode_safe,
+};
 mod command;
 pub use command::{display_command, shell_quote};
 
