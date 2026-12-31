@@ -20,6 +20,7 @@ mod resources;
 pub use resources::ResourceSubject;
 pub mod message;
 mod websocket;
+pub mod ws;
 
 /// Trusted run metadata supplied by the connection owner.
 pub struct AgentRunSummary {

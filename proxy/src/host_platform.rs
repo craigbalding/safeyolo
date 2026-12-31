@@ -3,29 +3,35 @@
 //! Linux uses runsc's connected-FD port forwarding. macOS uses the existing
 //! per-agent VZ shell bridge. Neither path opens a host TCP listener.
 
+#[cfg(target_os = "linux")]
+pub use safeyolo_host_platform::runsc_root;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-mod command_output;
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) use command_output::wait_guest_command_output_bounded;
+pub(crate) use safeyolo_host_platform::wait_guest_command_output_bounded;
+pub use safeyolo_host_platform::{
+    HostStateLock, config_dir, config_path, in_config, in_instance, lock_host_state,
+    process_has_config_path, process_has_path_argument, try_lock_host_state, valid_agent_name,
+    with_config,
+};
+pub(crate) use safeyolo_host_platform::{agent_proxy_dir, lock_host_state_async};
+#[cfg(target_os = "macos")]
+use safeyolo_host_platform::{macos_process_arguments_detail, vz_diagnostic_path};
 
 #[cfg(target_os = "linux")]
 pub(crate) use safeyolo_boot::is_runsc_boot;
 #[cfg(target_os = "macos")]
 use safeyolo_boot::vz_boot_inputs;
 
+use std::io;
 #[cfg(all(test, target_os = "linux"))]
 use std::os::unix::fs::OpenOptionsExt;
 #[cfg(target_os = "linux")]
-use std::os::unix::process::CommandExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 #[cfg(target_os = "linux")]
-use std::os::unix::{
-    ffi::OsStrExt,
-    fs::{MetadataExt, PermissionsExt},
-};
+use std::os::unix::process::CommandExt;
+#[cfg(any(test, target_os = "macos"))]
+use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 use std::time::Duration;
-use std::{io, path::PathBuf};
 #[cfg(target_os = "macos")]
 use std::{
     os::unix::{
@@ -35,13 +41,6 @@ use std::{
     pin::Pin,
     task::{Context, Poll},
 };
-
-#[cfg(target_os = "macos")]
-#[link(name = "proc")]
-unsafe extern "C" {
-    fn proc_pidinfo(pid: i32, flavor: i32, arg: u64, buffer: *mut libc::c_void, size: i32) -> i32;
-    fn proc_pidpath(pid: i32, buffer: *mut libc::c_void, size: u32) -> i32;
-}
 
 #[cfg(target_os = "macos")]
 pub(crate) fn macos_process_token(pid: i64) -> Option<String> {
@@ -66,233 +65,6 @@ fn macos_process_token_detail(pid: i64) -> Result<String, String> {
 }
 
 #[cfg(target_os = "macos")]
-fn process_arguments(pid: i32, executable: &std::path::Path) -> Option<Vec<Vec<u8>>> {
-    macos_process_arguments_detail(pid, executable).ok()
-}
-
-#[cfg(target_os = "macos")]
-fn macos_process_arguments_detail(
-    pid: i32,
-    executable: &std::path::Path,
-) -> Result<Vec<Vec<u8>>, String> {
-    let mut buffer = [0u8; 4096];
-    let size = unsafe { proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
-    if size <= 0 {
-        return Err(format!(
-            "stage=proc_pidpath return={size} errno={:?}",
-            io::Error::last_os_error().raw_os_error()
-        ));
-    }
-    let path = std::ffi::CStr::from_bytes_until_nul(&buffer)
-        .map_err(|_| format!("stage=proc_pidpath_parse return={size} missing_terminator"))?;
-    let path = std::path::Path::new(std::ffi::OsStr::from_bytes(path.to_bytes()));
-    let actual = path.canonicalize().map_err(|error| {
-        format!(
-            "stage=actual_executable_canonicalize path={} errno={:?}",
-            vz_diagnostic_path(path),
-            error.raw_os_error()
-        )
-    })?;
-    let expected = executable.canonicalize().map_err(|error| {
-        format!(
-            "stage=expected_executable_canonicalize actual_executable={} errno={:?}",
-            vz_diagnostic_path(&actual),
-            error.raw_os_error()
-        )
-    })?;
-    if actual != expected {
-        return Err(format!(
-            "stage=executable_mismatch actual_executable={} expected_executable={}",
-            vz_diagnostic_path(&actual),
-            vz_diagnostic_path(&expected)
-        ));
-    }
-    // A helper executable alone cannot identify an agent. Bind its actual
-    // launch arguments to this instance's private control endpoint.
-    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
-    let mut size = 0;
-    let returned = unsafe {
-        libc::sysctl(
-            mib.as_mut_ptr(),
-            3,
-            std::ptr::null_mut(),
-            &mut size,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    if returned != 0 {
-        return Err(format!(
-            "stage=sysctl_argv_size return={returned} errno={:?}",
-            io::Error::last_os_error().raw_os_error()
-        ));
-    }
-    if size > 1024 * 1024 {
-        return Err(format!(
-            "stage=sysctl_argv_size observed_size={size} limit=1048576"
-        ));
-    }
-    let mut bytes = vec![0u8; size];
-    let returned = unsafe {
-        libc::sysctl(
-            mib.as_mut_ptr(),
-            3,
-            bytes.as_mut_ptr().cast(),
-            &mut size,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    if returned != 0 {
-        return Err(format!(
-            "stage=sysctl_argv return={returned} errno={:?}",
-            io::Error::last_os_error().raw_os_error()
-        ));
-    }
-    bytes.truncate(size);
-    let malformed = || format!("stage=argv_parse size={size} malformed_arguments");
-    let argc = i32::from_ne_bytes(
-        bytes
-            .get(..4)
-            .ok_or_else(malformed)?
-            .try_into()
-            .map_err(|_| malformed())?,
-    );
-    if !(1..=1024).contains(&argc) {
-        return Err(format!(
-            "stage=argv_parse argc={argc} invalid_argument_count"
-        ));
-    }
-    let mut offset = 4
-        + bytes
-            .get(4..)
-            .ok_or_else(malformed)?
-            .iter()
-            .position(|b| *b == 0)
-            .ok_or_else(malformed)?
-        + 1;
-    while bytes.get(offset) == Some(&0) {
-        offset += 1;
-    }
-    let mut arguments = Vec::new();
-    for _ in 0..argc {
-        let length = bytes
-            .get(offset..)
-            .ok_or_else(malformed)?
-            .iter()
-            .position(|b| *b == 0)
-            .ok_or_else(malformed)?;
-        arguments.push(bytes[offset..offset + length].to_vec());
-        offset += length + 1;
-    }
-    Ok(arguments)
-}
-
-#[cfg(target_os = "linux")]
-fn process_arguments(pid: i32, executable: &std::path::Path) -> Option<Vec<Vec<u8>>> {
-    let proc = PathBuf::from(format!("/proc/{pid}"));
-    if std::fs::read_link(proc.join("exe"))
-        .ok()?
-        .canonicalize()
-        .ok()?
-        != executable.canonicalize().ok()?
-    {
-        return None;
-    }
-    Some(
-        std::fs::read(proc.join("cmdline"))
-            .ok()?
-            .split(|byte| *byte == 0)
-            .filter(|part| !part.is_empty())
-            .map(<[u8]>::to_vec)
-            .collect(),
-    )
-}
-
-pub fn process_has_path_argument(
-    pid: i64,
-    executable: &std::path::Path,
-    flag: &[u8],
-    path: &std::path::Path,
-) -> bool {
-    i32::try_from(pid)
-        .ok()
-        .filter(|pid| *pid > 0)
-        .and_then(|pid| process_arguments(pid, executable))
-        .is_some_and(|arguments| {
-            arguments
-                .windows(2)
-                .any(|pair| pair[0] == flag && pair[1] == path.as_os_str().as_bytes())
-        })
-}
-
-#[cfg(target_os = "linux")]
-fn process_working_directory(pid: i32) -> Option<PathBuf> {
-    std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
-}
-
-#[cfg(target_os = "macos")]
-fn process_working_directory(pid: i32) -> Option<PathBuf> {
-    let mut info = std::mem::MaybeUninit::<libc::proc_vnodepathinfo>::zeroed();
-    let size = std::mem::size_of::<libc::proc_vnodepathinfo>();
-    let returned = unsafe {
-        proc_pidinfo(
-            pid,
-            libc::PROC_PIDVNODEPATHINFO,
-            0,
-            info.as_mut_ptr().cast(),
-            size as i32,
-        )
-    };
-    if returned != size as i32 {
-        return None;
-    }
-    let info = unsafe { info.assume_init() };
-    let bytes: Vec<u8> = info
-        .pvi_cdir
-        .vip_path
-        .iter()
-        .flatten()
-        .map(|byte| *byte as u8)
-        .collect();
-    let path = std::ffi::CStr::from_bytes_until_nul(&bytes).ok()?;
-    Some(PathBuf::from(std::ffi::OsStr::from_bytes(path.to_bytes())))
-}
-
-pub fn process_has_config_path(
-    pid: i64,
-    executable: &std::path::Path,
-    config: &std::path::Path,
-) -> bool {
-    let Some(pid) = i32::try_from(pid).ok().filter(|pid| *pid > 0) else {
-        return false;
-    };
-    let Ok(config) = config.canonicalize() else {
-        return false;
-    };
-    process_arguments(pid, executable).is_some_and(|arguments| {
-        arguments.windows(2).any(|pair| {
-            if pair[0] != b"--config" {
-                return false;
-            }
-            let path = std::path::Path::new(std::ffi::OsStr::from_bytes(&pair[1]));
-            // A relative launch argument belongs to the process's working
-            // directory, which can differ from the current CLI caller's.
-            let path = if path.is_absolute() {
-                path.to_owned()
-            } else if let Some(directory) =
-                process_working_directory(pid).filter(|directory| directory.is_absolute())
-            {
-                directory.join(path)
-            } else {
-                return false;
-            };
-            path.canonicalize().is_ok_and(|path| path == config)
-        })
-    })
-}
-
-#[cfg(target_os = "macos")]
 pub(crate) fn vm_process_token(name: &str, pid: i32) -> Option<String> {
     vm_process_token_detail(name, pid).ok()
 }
@@ -300,19 +72,6 @@ pub(crate) fn vm_process_token(name: &str, pid: i32) -> Option<String> {
 #[cfg(target_os = "macos")]
 pub(crate) fn vm_process_token_in(root: &std::path::Path, name: &str, pid: i32) -> Option<String> {
     vm_process_token_detail_in(root, name, pid).ok()
-}
-
-#[cfg(target_os = "macos")]
-fn vz_diagnostic_path(path: &std::path::Path) -> String {
-    let escaped = format!("{path:?}");
-    if escaped.chars().count() <= 512 {
-        escaped
-    } else {
-        format!(
-            "{}...<truncated>",
-            escaped.chars().take(512).collect::<String>()
-        )
-    }
 }
 
 #[cfg(target_os = "macos")]
@@ -414,64 +173,8 @@ use tokio::process::{Child, ChildStdin, ChildStdout};
 
 use crate::tunnels::BoxStream;
 
-pub fn config_dir() -> PathBuf {
-    if let Ok(root) = INSTANCE_ROOT.try_with(Clone::clone) {
-        return root;
-    }
-    std::env::var_os("SAFEYOLO_CONFIG_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".safeyolo")
-        })
-}
-
-tokio::task_local! { static INSTANCE_ROOT: PathBuf; }
-tokio::task_local! { static INSTANCE_CONFIG: PathBuf; }
 #[cfg(all(test, target_os = "macos"))]
 tokio::task_local! { static VZ_TEST_IDENTITY_FAULT: (i32, PathBuf); }
-
-pub fn config_path() -> PathBuf {
-    if let Ok(path) = INSTANCE_CONFIG.try_with(Clone::clone) {
-        return path;
-    }
-    if let Ok(root) = INSTANCE_ROOT.try_with(Clone::clone) {
-        return root.join("config.toml");
-    }
-    std::env::var_os("SAFEYOLO_NATIVE_CONFIG_PATH")
-        .map(PathBuf::from)
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "toml")
-        })
-        .unwrap_or_else(|| config_dir().join("config.toml"))
-}
-
-pub async fn in_config<T>(path: PathBuf, work: impl std::future::Future<Output = T>) -> T {
-    let root = path
-        .parent()
-        .unwrap_or(std::path::Path::new("."))
-        .to_owned();
-    INSTANCE_ROOT
-        .scope(root, INSTANCE_CONFIG.scope(path, work))
-        .await
-}
-
-pub async fn in_instance<T>(root: PathBuf, work: impl std::future::Future<Output = T>) -> T {
-    INSTANCE_ROOT.scope(root, work).await
-}
-
-pub fn with_config<T>(path: PathBuf, work: impl FnOnce() -> T) -> T {
-    let root = path
-        .parent()
-        .unwrap_or(std::path::Path::new("."))
-        .to_owned();
-    INSTANCE_ROOT.sync_scope(root, || INSTANCE_CONFIG.sync_scope(path, work))
-}
-
-/// Only this directory is mounted into the Linux guest's proxy share.
-pub(crate) fn agent_proxy_dir(name: &str) -> PathBuf {
-    config_dir().join("agents").join(name).join("proxy")
-}
 
 pub fn agent_proxy_listener(name: &str, ip: &str) -> crate::AgentListener {
     crate::AgentListener {
@@ -499,39 +202,6 @@ pub(crate) fn is_managed_agent_listener(listener: &crate::AgentListener) -> bool
             .is_some_and(|(ip, name)| {
                 ip.parse::<std::net::Ipv4Addr>().is_ok() && valid_agent_name(name)
             })
-}
-
-pub fn lock_host_state(path: &std::path::Path) -> io::Result<HostStateLock> {
-    host_state_lock(path, false)
-}
-
-pub fn try_lock_host_state(path: &std::path::Path) -> io::Result<HostStateLock> {
-    host_state_lock(path, true)
-}
-
-pub(crate) async fn lock_host_state_async(path: &std::path::Path) -> io::Result<HostStateLock> {
-    loop {
-        match try_lock_host_state(path) {
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            }
-            result => return result,
-        }
-    }
-}
-
-pub use safeyolo_audit_log::HostStateLock;
-use safeyolo_audit_log::host_state_lock;
-
-pub fn valid_agent_name(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    !bytes.is_empty()
-        && bytes.len() <= 63
-        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
-        && (bytes[bytes.len() - 1].is_ascii_lowercase() || bytes[bytes.len() - 1].is_ascii_digit())
-        && bytes
-            .iter()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-')
 }
 
 fn unavailable() -> io::Error {
@@ -758,13 +428,6 @@ pub(crate) fn runsc_command(name: &str) -> io::Result<Command> {
     let mut command = userns_command(name, "runsc")?;
     command.arg("--root").arg(runsc_root());
     Ok(command)
-}
-
-#[cfg(target_os = "linux")]
-pub fn runsc_root() -> PathBuf {
-    std::env::var_os("SAFEYOLO_RUNSC_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| config_dir().join("run"))
 }
 
 #[cfg(target_os = "linux")]
@@ -2534,7 +2197,7 @@ pub(crate) async fn guest_command_output_bounded(
 ) -> Result<serde_json::Value, crate::Error> {
     let child =
         spawn_guest_command_with_output_authorized(name, command, true, false, check).await?;
-    Ok(command_output::wait_guest_command_output_bounded(child, timeout, limit).await?)
+    Ok(wait_guest_command_output_bounded(child, timeout, limit).await?)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

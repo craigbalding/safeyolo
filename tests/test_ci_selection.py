@@ -1344,7 +1344,7 @@ def test_verifier_and_gateway_fixtures_select_their_required_jobs(history, paths
      {"circuit_tests", "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "coord_policy_tests",
       "project_tests", "project_launch_tests", "project_coord_tests", "delegated_expiry_tests", "runtime_private_tests", "component_tests",
       "gateway_refresh_tests", "circuit_unit_tests", "inspection_tests", "audit_tests", "archive_tests", "boot_tests",
-      "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests", "operator_cli_component_tests", "cli_commands_tests", "host_component_tests", "observations_tests", "traffic_view_tests", "admin_api_tests", "http_proxy_tests"}, ["focused-pr", "macos-pr"]),
+      "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests", "operator_cli_component_tests", "cli_commands_tests", "host_component_tests", "observations_tests", "traffic_view_tests", "credentials_tests", "tls_identity_tests", "host_platform_tests", "admin_api_tests", "http_proxy_tests"}, ["focused-pr", "macos-pr"]),
     (["proxy/src/circuits/config.rs", "unclassified-input"], None, []),
 ])
 def test_circuit_inputs_use_affected_proxy_checks(history, paths, expected, producers, event):
@@ -3589,6 +3589,9 @@ def test_invalid_lock_comparison_emits_no_build_selection(history, damage):
     ("safeyolo-host", "proxy/src/host/Cargo.toml"),
     ("safeyolo-observations", "proxy/src/observations/Cargo.toml"),
     ("safeyolo-traffic-view", "proxy/src/traffic_view/Cargo.toml"),
+    ("safeyolo-credentials", "proxy/src/credentials/Cargo.toml"),
+    ("safeyolo-tls-identity", "proxy/src/tls_identity/Cargo.toml"),
+    ("safeyolo-host-platform", "proxy/src/host_platform/Cargo.toml"),
     ("safeyolo-admin-api", "proxy/src/admin_api/Cargo.toml"),
     ("safeyolo-http-proxy", "proxy/src/http_proxy/Cargo.toml"),
     ("safeyolo-cli-commands", "proxy/src/cli_commands/Cargo.toml"),
@@ -4400,6 +4403,9 @@ def test_coord_accounting_selects_authorization_inputs_without_unrelated_rust(hi
     ("client_tests", "Coord client"), ("dispatch_component_tests", "Dispatch"),
     ("host_component_tests", "host"), ("observations_tests", "observations"),
     ("traffic_view_tests", "traffic view"),
+    ("credentials_tests", "credentials"),
+    ("tls_identity_tests", "TLS identity"),
+    ("host_platform_tests", "host platform"),
     ("admin_api_tests", "admin API"),
     ("http_proxy_tests", "HTTP proxy"),
 ])
@@ -5568,3 +5574,65 @@ def test_retained_traffic_view_runtime_tests_do_not_select_the_leaf_crate(histor
     git(root, "add", ".")
     git(root, "commit", "-qm", "changed runtime-owned traffic view tests")
     assert run_native(root, base, event) == {"runtime_private_tests": "true"}
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize(("path", "flag", "package", "step_name"), [
+    ("proxy/src/credentials/store.rs", "credentials_tests", "safeyolo-credentials", "Test the affected credentials component"),
+    ("proxy/src/tls_identity/server.rs", "tls_identity_tests", "safeyolo-tls-identity", "Test the affected TLS identity component"),
+    ("proxy/src/host_platform/paths.rs", "host_platform_tests", "safeyolo-host-platform", "Test the affected host platform component"),
+])
+def test_new_leaf_crate_production_changes_keep_runtime_and_component_consumers(history, event, path, flag, package, step_name):
+    root, _ = history
+    (root / "proxy/Cargo.lock").write_text((ROOT / "proxy/Cargo.lock").read_text())
+    git(root, "add", ".")
+    git(root, "commit", "-qm", f"actual {package} dependency graph")
+    base = git(root, "rev-parse", "HEAD")
+    changed = root / path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    write_candidate(changed)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", f"changed {package} implementation")
+    selected = run_native(root, base, event)
+    for required in (flag, "runtime_private_tests", "cli_commands_tests", "host_component_tests"):
+        assert selected[required] == "true"
+    step = next(step for step in select_ci_checks.focused_runtime_steps() if step.get("name") == step_name)
+    assert f"-p {package} --no-deps --all-targets -- -D warnings" in step["run"]
+    workflow = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
+    names = [entry.get("name") for entry in workflow["jobs"]["focused-pr-component-tests"]["steps"]]
+    assert names.index(step["name"]) < names.index("Check Rust formatting and lint")
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("path", [
+    "proxy/src/tls_identity/tests.rs",
+    "proxy/src/tls_identity/server/tests.rs",
+])
+def test_retained_tls_identity_runtime_tests_do_not_select_the_leaf_crate(history, event, path):
+    root, _ = history
+    (root / "proxy/Cargo.lock").write_text((ROOT / "proxy/Cargo.lock").read_text())
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "actual tls_identity dependency graph")
+    base = git(root, "rev-parse", "HEAD")
+    changed = root / path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    write_candidate(changed)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "changed runtime-owned tls_identity tests")
+    assert run_native(root, base, event) == {"runtime_private_tests": "true"}
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+def test_observations_metrics_private_tests_only_select_observations_component(history, event):
+    root, _ = history
+    (root / "proxy/Cargo.lock").write_text((ROOT / "proxy/Cargo.lock").read_text())
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "actual observations dependency graph")
+    base = git(root, "rev-parse", "HEAD")
+    changed = root / "proxy/src/observations/metrics/tests.rs"
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    write_candidate(changed)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "changed observations metrics private tests")
+    assert run_native(root, base, event) == {"observations_tests": "true", "component_tests": "true"}
+

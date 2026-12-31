@@ -12,6 +12,8 @@ path = "evaluation.rs"
 [dependencies]
 indexmap = "=2.14.2"
 num-bigint = "0.4"
+percent-encoding = "2"
+regex = "1"
 safeyolo-python-json = { path = "../../python-json", features = ["toml"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }

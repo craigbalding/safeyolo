@@ -155,8 +155,8 @@ remain unknown coverage.
 |------|----------|
 | Native policy enforcement | [policy_runtime.rs](../proxy/src/policy_runtime.rs), [policy.rs](../proxy/src/policy.rs) |
 | Credential detection and type mapping | [credential_guard.rs](../proxy/src/credential_guard.rs) |
-| Credential vault | [credentials.rs](../proxy/src/credentials.rs) |
-| HMAC fingerprinting | [credential_guard.rs](../proxy/src/credential_guard.rs); key loading in [credential_hmac.rs](../proxy/src/credential_hmac.rs) |
+| Credential vault | [credentials.rs](../proxy/src/credentials/store.rs) |
+| HMAC fingerprinting | [credential_guard.rs](../proxy/src/credential_guard.rs); key loading in [credential_hmac.rs](../proxy/src/credentials/hmac.rs) |
 | Shannon entropy | [credential_guard.rs](../proxy/src/credential_guard.rs) |
 | Budget tracking | [policy/budgets.rs](../proxy/src/policy/budgets.rs) |
 | Circuit breaker | [circuits.rs](../proxy/src/circuits.rs) |

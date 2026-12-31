@@ -12,6 +12,7 @@ use std::{
     },
 };
 mod budgets;
+pub mod contracts;
 mod error;
 mod matching;
 pub mod values;

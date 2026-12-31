@@ -1,0 +1,17 @@
+[package]
+name = "safeyolo-tls-identity"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+license-file = "../../../LICENSE"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+safeyolo-audit-log.workspace = true
+ring.workspace = true
+rustls.workspace = true
+time.workspace = true
+x509-parser.workspace = true

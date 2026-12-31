@@ -16,9 +16,9 @@ use tungstenite::protocol::frame::{
     coding::{CloseCode, Control, Data, OpCode},
 };
 
-use crate::Error;
-pub use crate::traffic_view::message::MessageType;
-pub use crate::traffic_view::message::{MessageContent, StoredBytes};
+pub type Error = Box<dyn std::error::Error + Send + Sync>;
+pub use crate::message::MessageType;
+pub use crate::message::{MessageContent, StoredBytes};
 
 const MEMORY_BYTES: usize = 64 * 1024;
 const CHUNK: usize = 16 * 1024;
@@ -407,7 +407,7 @@ impl Message {
     pub fn spilled(&self) -> bool {
         self.body.spilled() || matches!(self.fragments, StoredBytes::File { .. })
     }
-    pub(crate) fn content(&self) -> Arc<MessageContent> {
+    pub fn content(&self) -> Arc<MessageContent> {
         self.body.clone()
     }
     /// Execute on a blocking worker. Text is already valid UTF-8; binary uses
@@ -541,7 +541,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
 
     /// The desktop's fixed producers need bounded assembly. Generic proxy
     /// inspection retains its existing complete-message spill behavior.
-    pub(crate) fn with_message_limit(mut self, bytes: u64) -> Self {
+    pub fn with_message_limit(mut self, bytes: u64) -> Self {
         self.message_limit = bytes;
         self
     }
@@ -768,7 +768,7 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
         }
     }
     /// Send one borrowed binary frame without copying the capture buffer.
-    pub(crate) async fn binary(&mut self, mut bytes: &[u8]) -> Result<(), Error> {
+    pub async fn binary(&mut self, mut bytes: &[u8]) -> Result<(), Error> {
         if self.compression.is_some() {
             return Err("binary stream requires uncompressed frames".into());
         }
@@ -874,7 +874,7 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
         self.stream.flush().await?;
         Ok(())
     }
-    pub(crate) async fn shutdown(&mut self) -> Result<(), Error> {
+    pub async fn shutdown(&mut self) -> Result<(), Error> {
         self.stream.shutdown().await?;
         Ok(())
     }

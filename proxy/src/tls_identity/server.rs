@@ -4,13 +4,13 @@
 use super::*;
 
 // The largest ServerHello has a u16 extension vector and 72 fixed bytes.
-const HELLO_LIMIT: usize = 4 + 72 + u16::MAX as usize;
-const RETRY_RANDOM: [u8; 32] = [
+pub const HELLO_LIMIT: usize = 4 + 72 + u16::MAX as usize;
+pub const RETRY_RANDOM: [u8; 32] = [
     0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91,
     0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
 ];
 
-pub(crate) use safeyolo_audit_log::schemas::tls::{ServerHello, ServerHelloObservation, Status};
+pub use safeyolo_audit_log::schemas::tls::{ServerHello, ServerHelloObservation, Status};
 
 /// JA4S follows FoxIO's ordered server-extension algorithm. JA4S is subject to
 /// FoxIO License 1.1, not SafeYolo's MIT license. See
@@ -40,7 +40,7 @@ fn ja4s(version: u16, cipher: u16, extensions: &[u16], alpn: Option<&[u8]>) -> S
 /// JA3S is MD5 over decimal version,cipher,ordered-extension-types. Unlike
 /// JA3's client list helper, Salesforce's JA3S implementation retains all types.
 /// No implementation source is copied from Salesforce.
-fn parse(body: &[u8]) -> Option<(ServerHello, bool)> {
+pub fn parse(body: &[u8]) -> Option<(ServerHello, bool)> {
     let mut input = Reader(body);
     let legacy_version = input.word()?;
     let retry = input.take(32)? == RETRY_RANDOM;
@@ -116,16 +116,24 @@ fn parse(body: &[u8]) -> Option<(ServerHello, bool)> {
 }
 
 #[derive(Default)]
-struct Capture {
+pub struct ServerCapture {
     header: Vec<u8>,
     remaining: usize,
     record_type: u8,
     hello: Vec<u8>,
-    observation: ServerHelloObservation,
+    pub observation: ServerHelloObservation,
 }
 
-impl Capture {
-    fn feed(&mut self, mut bytes: &[u8]) {
+impl ServerCapture {
+    pub fn hello_len(&self) -> usize {
+        self.hello.len()
+    }
+
+    pub fn header_len(&self) -> usize {
+        self.header.len()
+    }
+
+    pub fn feed(&mut self, mut bytes: &[u8]) {
         while !bytes.is_empty() && self.observation.status == Status::Incomplete {
             if self.remaining == 0 {
                 let count = (5 - self.header.len()).min(bytes.len());
@@ -210,75 +218,3 @@ impl Capture {
         }
     }
 }
-
-struct ObservedServer {
-    stream: BoxStream,
-    connection: Connection,
-    capture: Option<Capture>,
-}
-
-pub fn observe_server(stream: BoxStream, connection: Option<Connection>) -> BoxStream {
-    match connection {
-        Some(connection) => Box::new(ObservedServer {
-            stream,
-            connection,
-            capture: Some(Capture::default()),
-        }),
-        None => stream,
-    }
-}
-
-impl ObservedServer {
-    fn finish(&mut self) {
-        if let Some(capture) = self.capture.take() {
-            self.connection.server_hello(capture.observation);
-        }
-    }
-}
-
-impl Drop for ObservedServer {
-    fn drop(&mut self) {
-        self.finish();
-    }
-}
-
-impl AsyncRead for ObservedServer {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buffer: &mut ReadBuf<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        let start = buffer.filled().len();
-        let can_read = buffer.remaining() > 0;
-        let result = Pin::new(&mut self.stream).poll_read(cx, buffer);
-        if let Some(capture) = &mut self.capture {
-            capture.feed(&buffer.filled()[start..]);
-            if capture.observation.status != Status::Incomplete
-                || matches!(result, Poll::Ready(Err(_)))
-                || can_read && result.is_ready() && buffer.filled().len() == start
-            {
-                self.finish();
-            }
-        }
-        result
-    }
-}
-
-impl AsyncWrite for ObservedServer {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        bytes: &[u8],
-    ) -> Poll<std::io::Result<usize>> {
-        Pin::new(&mut self.stream).poll_write(cx, bytes)
-    }
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.stream).poll_flush(cx)
-    }
-    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.stream).poll_shutdown(cx)
-    }
-}
-
-#[cfg(test)]
-pub(super) mod tests;

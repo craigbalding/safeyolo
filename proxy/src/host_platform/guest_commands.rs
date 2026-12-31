@@ -1,6 +1,6 @@
 //! Native guest boot inputs shared by host lifecycle and the installed CLI.
 
-use crate::Error;
+pub type Error = Box<dyn std::error::Error + Send + Sync>;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -26,12 +26,12 @@ pub fn payload_identity(path: &Path) -> Result<Value, Error> {
 }
 
 use safeyolo_coord_client::state_files::prepare_json;
-pub(crate) use safeyolo_coord_client::state_files::{
+pub use safeyolo_coord_client::state_files::{
     open_state, read_open_state_bounded, read_state_bounded,
 };
 pub use safeyolo_coord_client::state_files::{read_state, write_json};
 
-pub(crate) fn copy_executable(source: &Path, destination: &Path, mode: u32) -> Result<(), Error> {
+pub fn copy_executable(source: &Path, destination: &Path, mode: u32) -> Result<(), Error> {
     let parent = destination.parent().ok_or("guest asset has no parent")?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
     std::io::copy(&mut fs::File::open(source)?, &mut temporary)?;

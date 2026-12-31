@@ -224,7 +224,7 @@ fn actual_source_eighteen_workflows_preserve_reports_and_clock_order() {
     use serde_json::json;
     use std::cell::RefCell;
     let source: Value =
-        serde_json::from_str(include_str!("../../tests/metrics_source.json")).unwrap();
+        serde_json::from_str(include_str!("../../../tests/metrics_source.json")).unwrap();
     let rows = source["rows"].as_array().unwrap();
     assert_eq!(rows.len(), 18);
     for row in rows {

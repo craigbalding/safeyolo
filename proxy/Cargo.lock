@@ -2791,6 +2791,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "safeyolo-credentials"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "fernet",
+ "libc",
+ "ring",
+ "safeyolo-github-checks",
+ "safeyolo-inspection",
+ "safeyolo-python-json",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "time",
+ "zeroize",
+]
+
+[[package]]
 name = "safeyolo-dispatch"
 version = "0.1.0"
 dependencies = [
@@ -2907,6 +2925,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "safeyolo-host-platform"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "safeyolo-audit-log",
+ "safeyolo-coord-client",
+ "serde_json",
+ "tempfile",
+ "time",
+ "tokio",
+]
+
+[[package]]
 name = "safeyolo-http-proxy"
 version = "0.1.0"
 dependencies = [
@@ -2974,10 +3005,13 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "indexmap",
  "libc",
+ "num-bigint 0.4.8",
  "ring",
  "rustls",
  "safeyolo-audit-log",
+ "safeyolo-circuits",
  "safeyolo-inspection",
  "serde",
  "serde_json",
@@ -3020,6 +3054,8 @@ version = "0.1.0"
 dependencies = [
  "indexmap",
  "num-bigint 0.4.8",
+ "percent-encoding",
+ "regex",
  "safeyolo-python-json",
  "serde",
  "serde_json",
@@ -3120,11 +3156,13 @@ dependencies = [
  "safeyolo-circuits",
  "safeyolo-coord-client",
  "safeyolo-coord-timeline",
+ "safeyolo-credentials",
  "safeyolo-dispatch",
  "safeyolo-flow-store",
  "safeyolo-github-checks",
  "safeyolo-guest-archive",
  "safeyolo-host-executor",
+ "safeyolo-host-platform",
  "safeyolo-http-proxy",
  "safeyolo-inspection",
  "safeyolo-observations",
@@ -3135,6 +3173,7 @@ dependencies = [
  "safeyolo-python-json",
  "safeyolo-records",
  "safeyolo-request-trace",
+ "safeyolo-tls-identity",
  "safeyolo-traffic-view",
  "schemars",
  "serde",
@@ -3199,6 +3238,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "safeyolo-tls-identity"
+version = "0.1.0"
+dependencies = [
+ "ring",
+ "rustls",
+ "safeyolo-audit-log",
+ "time",
+ "x509-parser",
+]
+
+[[package]]
 name = "safeyolo-traffic-view"
 version = "0.1.0"
 dependencies = [
@@ -3221,6 +3271,7 @@ dependencies = [
  "tempfile",
  "time",
  "tokio",
+ "tungstenite",
  "zeroize",
 ]
 

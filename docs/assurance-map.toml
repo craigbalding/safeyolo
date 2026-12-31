@@ -626,7 +626,7 @@ effects = "Vault file reads/writes for authenticated services, authorized header
 failure = "Missing required binding, denied risk grant or failed injection stops delivery. An unavailable vault stops authenticated delivery. Routine audit uses fingerprints; stored raw HTTP flow bodies and headers remain operator-accessible evidence."
 tests = ["proxy/tests/credential_guard.rs", "proxy/tests/gateway_workflow.rs", "tests/proxy_contracts/test_native_oauth_refresh.py", "tests/proxy_contracts/test_gateway_scope.py", "tests/proxy_contracts/test_guard_approval_audit.py", "tests/blackbox/installed_access.py", "tests/blackbox/installed_state_transition.py"]
 symbols = [
-  "proxy/src/credentials.rs::unlock",
+  "proxy/src/credentials/store.rs::unlock",
   "proxy/src/inspection/src/secret.rs::Secret::expose_secret",
   "proxy/src/credential_injection.rs::prepare",
   "proxy/src/credential_injection.rs::apply",
@@ -743,11 +743,11 @@ symbols = [
   "proxy/src/lib.rs::peer_closed_after_readable_event",
   "proxy/src/lib.rs::poll_agent_disconnect",
   "proxy/src/lib.rs::monitor_agent_disconnect",
-  "proxy/src/credential_hmac.rs::close",
+  "proxy/src/credentials/hmac.rs::close",
   "proxy/src/audit/writer.rs::close",
   "proxy/src/circuits/lib.rs::close_snapshot",
   "proxy/src/traffic_view/message.rs::StoredBytes::with_bytes",
   "proxy/src/traffic_view/message.rs::MessageContent::with_bytes",
-  "proxy/src/websocket.rs::with_text",
+  "proxy/src/traffic_view/ws.rs::with_text",
   "proxy/src/traffic_view/filter.rs::Predicate::matches",
 ]

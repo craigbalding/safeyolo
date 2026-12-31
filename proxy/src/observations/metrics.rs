@@ -10,7 +10,8 @@ use indexmap::IndexMap;
 use serde_json::Value;
 use zeroize::Zeroize;
 
-use crate::{circuits::CircuitValue as C, network_guard::sanitize_with_limit};
+use safeyolo_audit_log::sanitize_with_limit;
+use safeyolo_circuits::CircuitValue as C;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorKind {
@@ -122,8 +123,8 @@ impl Drop for State {
 }
 
 pub struct Metrics {
-    pub(crate) observations: OnceLock<Arc<crate::observations::Counters>>,
-    pub(crate) proxy_latency: OnceLock<Arc<crate::proxy_latency::ProxyLatency>>,
+    pub observations: OnceLock<Arc<crate::observations::Counters>>,
+    pub proxy_latency: OnceLock<Arc<crate::proxy_latency::ProxyLatency>>,
     state: Mutex<State>,
 }
 impl Metrics {
@@ -249,7 +250,7 @@ impl Metrics {
         let now = clock();
         let state = self.lock()?;
         let mut domains: Vec<_> = state.domains.iter().collect();
-        domains.sort_by(|left, right| right.1.requests.cmp(&left.1.requests));
+        domains.sort_by_key(|left| std::cmp::Reverse(left.1.requests));
         let mut problems = Vec::new();
         for (host, stats) in &domains {
             let mut issues = Vec::new();

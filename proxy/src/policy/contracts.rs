@@ -9,7 +9,9 @@ use serde::{
 };
 use serde_json::{Map, Value};
 
-use crate::{Error, services::normalize_path};
+use crate::normalize_path;
+
+pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn get_method() -> String {
     "GET".into()
@@ -41,7 +43,7 @@ const TIERS: &[&str] = &[
 ];
 
 impl ContractTemplate {
-    pub(crate) fn validate_bound_value(&self, name: &str, value: &Value) -> bool {
+    pub fn validate_bound_value(&self, name: &str, value: &Value) -> bool {
         let Some(definition) = self.bindings.get(name).and_then(Value::as_object) else {
             return false;
         };
@@ -70,7 +72,7 @@ impl ContractTemplate {
         }
     }
 
-    pub(crate) fn binding_errors(
+    pub fn binding_errors(
         &self,
         values: &Map<String, Value>,
         operations: &[String],
@@ -694,16 +696,16 @@ pub fn enforce_request(
         auth_header,
         request,
         BoundValueTypes {
-            timestamps: &crate::policy::TimestampPaths::default(),
+            timestamps: &safeyolo_python_json::temporal::TimestampPaths::default(),
             mapping_available: true,
         },
     )
 }
-pub(crate) struct BoundValueTypes<'a> {
-    pub timestamps: &'a crate::policy::TimestampPaths,
+pub struct BoundValueTypes<'a> {
+    pub timestamps: &'a safeyolo_python_json::temporal::TimestampPaths,
     pub mapping_available: bool,
 }
-pub(crate) fn enforce_request_with_timestamps(
+pub fn enforce_request_with_timestamps(
     contract: &ContractTemplate,
     binding: Option<&ContractBinding>,
     auth_header: &str,
@@ -1038,7 +1040,7 @@ fn check_object(
     Ok(())
 }
 
-pub(crate) fn check_json_shape(
+pub fn check_json_shape(
     rules: &Constraints,
     value: &Map<String, Value>,
 ) -> Result<(), ContractDenial> {
@@ -1048,7 +1050,7 @@ pub(crate) fn check_json_shape(
         "",
         &Map::new(),
         &BoundValueTypes {
-            timestamps: &crate::policy::TimestampPaths::default(),
+            timestamps: &safeyolo_python_json::temporal::TimestampPaths::default(),
             mapping_available: true,
         },
     )
@@ -1236,7 +1238,7 @@ struct StrictJson(Value);
 impl<'de> Deserialize<'de> for StrictJson {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let raw = Box::<serde_json::value::RawValue>::deserialize(deserializer)?;
-        crate::policy::parse_json(raw.get(), true)
+        safeyolo_python_json::document::parse_json(raw.get(), true)
             .map(Self)
             .map_err(de::Error::custom)
     }
@@ -1248,7 +1250,7 @@ fn deserialize_bound_values<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Map<String, Value>, D::Error> {
     let raw = Box::<serde_json::value::RawValue>::deserialize(deserializer)?;
-    match crate::policy::parse_json(raw.get(), false).map_err(de::Error::custom)? {
+    match safeyolo_python_json::document::parse_json(raw.get(), false).map_err(de::Error::custom)? {
         Value::Object(values) => Ok(values),
         _ => Err(de::Error::custom("bound_values must be an object")),
     }

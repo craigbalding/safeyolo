@@ -29,7 +29,7 @@ use serde_json::{Map, Value};
 use time::OffsetDateTime;
 use zeroize::Zeroizing;
 
-use crate::policy::{expiry_has_offset, parse_expiry};
+use safeyolo_python_json::temporal::{expiry_has_offset, parse_expiry};
 
 const SALT_LENGTH: usize = 16;
 const KDF_ITERATIONS: u32 = 480_000;
@@ -120,7 +120,7 @@ pub struct Credential {
     pub expires_at: Option<String>,
     pub github_app: Option<safeyolo_github_checks::App>,
     pub codex: Option<CodexAuthorization>,
-    pub(crate) codex_tokens: CodexTokens,
+    pub codex_tokens: CodexTokens,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,7 +144,7 @@ pub struct CodexAuthorization {
 
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct CodexTokens {
+pub struct CodexTokens {
     pub access: Vec<[u8; 32]>,
     pub refresh: Vec<[u8; 32]>,
 }
@@ -437,7 +437,7 @@ impl Vault {
         })
     }
 
-    pub(crate) fn unlock_native(path: PathBuf, key: &Secret, create: bool) -> Result<Self> {
+    pub fn unlock_native(path: PathBuf, key: &Secret, create: bool) -> Result<Self> {
         if key.expose_secret() == PASSPHRASE_KEY_MARKER {
             return Err(error(ErrorKind::Locked));
         }
@@ -613,7 +613,7 @@ impl Vault {
     }
     /// First-trust preparation must not replace a key another concurrent
     /// preparation has already returned. The caller reads the retained row.
-    pub(crate) fn store_if_absent(&self, credential: Credential) -> Result<bool> {
+    pub fn store_if_absent(&self, credential: Credential) -> Result<bool> {
         let name = credential.name.clone();
         self.mutate(
             None,
@@ -631,7 +631,7 @@ impl Vault {
     /// Merge verified issuance under the existing cross-process vault lock.
     /// The caller checks the exact imported authority against this current row;
     /// concurrent observations must not discard each other's evidence.
-    pub(crate) fn record_codex_tokens(
+    pub fn record_codex_tokens(
         &self,
         name: &str,
         access: Option<[u8; 32]>,

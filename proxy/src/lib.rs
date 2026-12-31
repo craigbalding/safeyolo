@@ -20,7 +20,7 @@ pub mod audit;
 pub mod circuit_runtime;
 pub use circuit_runtime::now as circuit_time;
 pub mod circuits;
-pub mod proxy_latency;
+pub use safeyolo_observations::proxy_latency;
 pub use safeyolo_operator_cli::cli_spec;
 mod client_observations;
 pub mod codex_package;
@@ -33,23 +33,23 @@ pub mod config;
 pub mod connection_events;
 #[doc(hidden)]
 pub mod connection_tasks;
-pub mod contracts;
 pub use safeyolo_coord_client::coord_acp_attention;
 pub use safeyolo_coord_client::coord_claude_attention;
 pub use safeyolo_coord_client::coord_codex_attention;
+pub use safeyolo_policy::contracts;
 pub mod coord_rooms;
 pub use safeyolo_coord_client::coord_setup;
 pub mod coord_supervisor;
 #[doc(hidden)]
 pub use safeyolo_coord_client::coord_tools;
 pub mod credential_guard;
-mod credential_hmac;
+pub(crate) use safeyolo_credentials::hmac as credential_hmac;
 pub mod credential_injection;
 pub mod credential_resolver;
 pub mod credential_source;
 #[doc(hidden)]
 pub mod credential_text;
-pub mod credentials;
+pub use safeyolo_credentials as credentials;
 pub(crate) mod desktop_diagnostics;
 #[doc(hidden)]
 pub mod desktop_present;
@@ -68,8 +68,8 @@ mod flow_writer;
 pub mod github_git;
 pub mod grants;
 pub mod guest_acquisition;
-pub mod guest_commands;
 pub use safeyolo_guest_archive::guest_oci;
+pub use safeyolo_host_platform::guest_commands;
 #[doc(hidden)]
 pub mod host_agents;
 #[doc(hidden)]
@@ -132,7 +132,7 @@ mod kernel_vmcore;
 pub mod memory_monitor;
 #[doc(hidden)]
 pub mod memory_runtime;
-pub mod metrics;
+pub use safeyolo_observations::metrics;
 pub mod native_client;
 pub mod native_config;
 #[cfg(test)]
@@ -196,7 +196,7 @@ pub use safeyolo_traffic_view as traffic_view;
 mod traffic_view_runtime_tests;
 #[doc(hidden)]
 pub mod tunnels;
-pub mod websocket;
+pub use safeyolo_traffic_view::ws as websocket;
 mod websocket_relay;
 
 pub use config::{AgentListener, CollaborationConfig, Config, Inspection};
