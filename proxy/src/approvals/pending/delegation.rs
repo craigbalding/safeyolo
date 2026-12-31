@@ -16,6 +16,18 @@ pub(crate) fn authorize(
     name: &str,
     option: &str,
 ) -> Result<IssuedAccess> {
+    let outcomes = crate::approvals::outcome_port::default_outcomes();
+    authorize_with(policy, record, reviewer, name, option, outcomes.as_ref())
+}
+
+pub(crate) fn authorize_with(
+    policy: &Policy,
+    record: &Record,
+    reviewer: &crate::peer_support::Caller,
+    name: &str,
+    option: &str,
+    outcomes: &dyn crate::approvals::outcome_port::ApprovalOutcomePort,
+) -> Result<IssuedAccess> {
     if !reviewer.current(policy) {
         return Err(invalid("reviewer current-run identity is unavailable"));
     }
@@ -34,21 +46,11 @@ pub(crate) fn authorize(
             "this complete approval option does not fit one current delegation",
         ));
     }
-    if record.authority.action["kind"] == "operator_action" {
-        let path = policy
-            .identity_root()
-            .ok_or_else(|| invalid("desktop host configuration unavailable"))?
-            .join("config.toml");
-        if !crate::host_platform::with_config(path, || {
-            (if record.authority.action["action_id"] == crate::operator_actions::WEB_PRESENT {
-                crate::desktop_present::web::configuration_revision()
-            } else {
-                crate::desktop_present::configuration_revision()
-            })
-            .is_ok_and(|revision| record.authority.action["configuration_revision"] == revision)
-        }) {
-            return Err(invalid("desktop host configuration changed"));
-        }
+    if record.authority.action["kind"] == "operator_action"
+        && !outcomes
+            .operator_action_configuration_revision_current(policy, &record.authority.action)?
+    {
+        return Err(invalid("desktop host configuration changed"));
     }
     issue(policy, record, name, Some(decider), option)
 }

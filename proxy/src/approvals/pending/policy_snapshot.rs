@@ -52,7 +52,7 @@ pub(crate) fn request(
     run: &AgentRun,
     operation_id: &str,
 ) -> Result<Record> {
-    if !crate::agent_api::valid_request_id(operation_id) {
+    if !safeyolo_coord_client::request_ids::valid_request_id(operation_id) {
         return Err(invalid(
             "operation_id must be a req- identifier chosen before submission",
         ));

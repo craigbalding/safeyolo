@@ -131,12 +131,16 @@ impl Record {
         }
     }
 
-    fn refresh_result(&mut self, policy: &Policy) -> Result<Option<Ready>> {
+    fn refresh_result(
+        &mut self,
+        policy: &Policy,
+        outcomes: &dyn crate::approvals::outcome_port::ApprovalOutcomePort,
+    ) -> Result<Option<Ready>> {
         if matches!(self.status.as_str(), "challenged" | "applying") {
             return Ok(None);
         }
         if self.status == "pending" {
-            let status = self.current_status(policy)?;
+            let status = self.current_status_with(policy, outcomes)?;
             if matches!(status.as_str(), "approved" | "expired") {
                 if status == "approved" {
                     let receipt = self
@@ -149,7 +153,7 @@ impl Record {
                     {
                         // The canonical decision did not commit. The policy
                         // receipt cannot establish that execution started.
-                        crate::operator_actions::mark_execution_interrupted(&mut self.result);
+                        outcomes.mark_operator_action_interrupted(&mut self.result);
                     }
                 }
                 self.status = status;
@@ -186,7 +190,12 @@ impl Record {
 impl Store {
     /// A bounded scan also materializes expiry and recovered committed decisions
     /// while the requester is offline. No per-request polling is required.
-    pub(crate) fn result_page(&self, policy: &Policy, after: i64) -> Result<(i64, Vec<Ready>)> {
+    pub(crate) fn result_page(
+        &self,
+        policy: &Policy,
+        after: i64,
+        outcomes: &dyn crate::approvals::outcome_port::ApprovalOutcomePort,
+    ) -> Result<(i64, Vec<Ready>)> {
         let mut connection = self.connect()?;
         let tx = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -207,7 +216,7 @@ impl Store {
             if record
                 .decided_at
                 .is_some_and(|at| now() >= at.saturating_add(RETAIN_SECONDS))
-                && !crate::project::retains_review(policy, &record)
+                && !outcomes.project_retains_review(policy, &record)
             {
                 tx.execute(
                     "DELETE FROM policy_snapshots WHERE approval_id=?1",
@@ -215,7 +224,7 @@ impl Store {
                 )
                 .map_err(unavailable)?;
             }
-            if let Some(mut result) = record.refresh_result(policy)? {
+            if let Some(mut result) = record.refresh_result(policy, outcomes)? {
                 result.scan_position = position;
                 ready.push(result);
             }
@@ -231,7 +240,12 @@ impl Store {
         Ok((next, ready))
     }
 
-    pub(crate) fn result(&self, reference: &Reference, policy: &Policy) -> Result<Option<Ready>> {
+    pub(crate) fn result(
+        &self,
+        reference: &Reference,
+        policy: &Policy,
+        outcomes: &dyn crate::approvals::outcome_port::ApprovalOutcomePort,
+    ) -> Result<Option<Ready>> {
         let mut ready = None;
         self.decide(&reference.approval_id, |record| {
             if reference.source == "review" {
@@ -241,7 +255,7 @@ impl Store {
                     .find(|ready| ready.reference == *reference);
             }
             if record.result_reference() == *reference {
-                ready = record.refresh_result(policy)?;
+                ready = record.refresh_result(policy, outcomes)?;
             }
             Ok(())
         })?;

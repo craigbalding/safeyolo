@@ -282,7 +282,7 @@ nodes:
         - path: proxy/Cargo.lock
           sha256: 19af2c955133f8f3b574a9f2bb2097f1ba67257c383e5c145b0e72b7c2d063d2
         - path: proxy/src/lib.rs
-          sha256: 40227f830f2671febab07b73e60137585dd568fea35e23609179c1f7ab8991b3
+          sha256: 75552abf620e2fc740f1acd9639a78ef8710bf25c2dc869e104e2bd951e75fae
         - path: proxy/src/bin/safeyolo.rs
           sha256: 5395eed4380ab272d91418dff8252fa5872ec3fa7d53b98b4055df4d0b6b4fab
         - path: scripts/run_claude_blackbox.py
@@ -391,7 +391,7 @@ nodes:
         - path: proxy/Cargo.lock
           sha256: 19af2c955133f8f3b574a9f2bb2097f1ba67257c383e5c145b0e72b7c2d063d2
         - path: proxy/src/lib.rs
-          sha256: 40227f830f2671febab07b73e60137585dd568fea35e23609179c1f7ab8991b3
+          sha256: 75552abf620e2fc740f1acd9639a78ef8710bf25c2dc869e104e2bd951e75fae
         - path: proxy/src/bin/safeyolo.rs
           sha256: 5395eed4380ab272d91418dff8252fa5872ec3fa7d53b98b4055df4d0b6b4fab
         - path: proxy/src/jobs/vz-guest-init.sh
@@ -746,7 +746,7 @@ nodes:
         - path: proxy/coord-client/src/coord_tools/github.rs
           sha256: 113e34fbf91d7ea477acf1017afec6bce9569eaffac852cafabb5d5aea735db3
         - path: proxy/src/native_client.rs
-          sha256: 146f6fa2fa0fb08eb2a2f4c13bd8680d065f1480bd4b1c45a579c96b794a27aa
+          sha256: 03083eb6c4683aa6f131d74b3b6c04cef3182fb1d5908a6c1b34b7b6864f3ac2
         - path: cli/src/safeyolo/services/github.yaml
           sha256: af8a7bd26225e5fa4eb1d06a11a2909b9049eccd2f51addfac1fd77228e1ed8c
         - path: proxy/tests/native_coord/upgrade.rs

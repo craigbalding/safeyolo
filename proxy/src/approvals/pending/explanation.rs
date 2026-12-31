@@ -8,25 +8,7 @@ use crate::{
     policy::Policy,
 };
 
-fn diagnostic_authority(action: &Value) -> Value {
-    use crate::operator_actions::diagnostic_lifetime::Lifetime;
-
-    match Lifetime::parse(&action["diagnostic_lifetime"]) {
-        Ok(Lifetime::Standing { .. }) => {
-            json!("Verified runs of the approved agent share one total call budget.")
-        }
-        Ok(Lifetime::OneOff { .. }) => json!(
-            "The original run can investigate until the call budget or time limit is reached."
-        ),
-        Ok(Lifetime::Timed { calls: Some(calls) }) => json!(format!(
-            "The original run can recheck the approved scope until expiry or {calls} calls total."
-        )),
-        Ok(Lifetime::Timed { calls: None }) => {
-            json!("The original run can recheck the approved scope until the grant expires.")
-        }
-        Err(_) => json!("The diagnostic lifetime is unavailable."),
-    }
-}
+use crate::approvals::outcome_port::{OperatorActionKind, for_state};
 
 pub fn explain(
     writer: &Writer,
@@ -55,6 +37,7 @@ pub fn explain_view(
     option: Option<&str>,
     view: &Value,
 ) -> Result<Value> {
+    let outcomes = for_state(state);
     let action = &record.authority.action;
     let method = match record.authority.method.as_str() {
         method @ ("GET" | "HEAD" | "POST" | "PUT" | "DELETE" | "PATCH" | "OPTIONS" | "CONNECT"
@@ -62,9 +45,10 @@ pub fn explain_view(
         _ => "[custom method omitted]",
     };
     let kind = action["kind"].as_str().unwrap_or("");
-    let inspect = action["action_id"] == crate::operator_actions::host_inspect::ACTION;
-    let health = action["action_id"] == crate::operator_actions::host_health::ACTION;
-    let triage = action["action_id"] == crate::operator_actions::service_triage::ACTION;
+    let action_kind = outcomes.classify_operator_action(&action["action_id"]);
+    let inspect = action_kind == OperatorActionKind::HostInspect;
+    let health = action_kind == OperatorActionKind::HostHealth;
+    let triage = action_kind == OperatorActionKind::ServiceTriage;
     let (stopped, mut non_grants, graph_node) = match kind {
         "policy_change" => (
             "The requester explicitly submitted an immutable complete local policy candidate for the human operator's decision.",
@@ -284,14 +268,14 @@ pub fn explain_view(
     if inspect {
         facts["action_id"] = action["action_id"].clone();
         facts["target"] = action["parameters"]["target"].clone();
-        facts["authority_delta"] = diagnostic_authority(action);
+        facts["authority_delta"] = outcomes.diagnostic_lifetime_authority(action);
         unknowns = vec!["Process and socket visibility depend on the host account's access."];
     } else if health {
         facts["action_id"] = action["action_id"].clone();
         facts["ttl_seconds"] = action["parameters"]["ttl_seconds"].clone();
         facts["instance_id"] = action["instance_id"].clone();
         facts["diagnostic_lifetime"] = action["diagnostic_lifetime"].clone();
-        facts["authority_delta"] = diagnostic_authority(action);
+        facts["authority_delta"] = outcomes.diagnostic_lifetime_authority(action);
         unknowns = vec!["Process counters describe the processes visible to the SafeYOLO account."];
     } else if triage {
         facts["action_id"] = action["action_id"].clone();
@@ -299,7 +283,7 @@ pub fn explain_view(
         facts["ttl_seconds"] = action["parameters"]["ttl_seconds"].clone();
         facts["instance_id"] = action["instance_id"].clone();
         facts["diagnostic_lifetime"] = action["diagnostic_lifetime"].clone();
-        facts["authority_delta"] = diagnostic_authority(action);
+        facts["authority_delta"] = outcomes.diagnostic_lifetime_authority(action);
         unknowns = vec![
             "The host account's journal and process permissions determine what evidence is available.",
         ];
@@ -319,7 +303,7 @@ pub fn explain_view(
             // read must not wait for that effect to finish before reporting it.
             facts["current_preview"] = json!({"reuses_gate":null,"independent_source_count":null});
         } else if let Some(state) = state
-            && let Some(preview) = crate::operator_actions::preview(state, record, false)
+            && let Some(preview) = outcomes.operator_action_preview(state, record, false)
         {
             facts["current_preview"] = json!({"reuses_gate":true,"independent_source_count":preview["sources"].as_array().map_or(0,Vec::len)});
         } else {
@@ -336,11 +320,7 @@ pub fn explain_view(
         facts["room_id"] = action["room_id"].clone();
         facts["permissions"] = json!(["receive", "send"]);
         facts["current_participants"] = json!(
-            crate::coord_rooms::membership::participants(
-                policy,
-                action["room_id"].as_str().unwrap_or("")
-            )
-            .ok()
+            outcomes.coord_room_participants(policy, action["room_id"].as_str().unwrap_or(""))
         );
         facts["authority_delta"] = json!(
             "Create one collaboration room and separately sourced send/receive rights for these durable identities until the request deadline. The host operator retains ordinary room access. Independent rights remain. Existing-room delegations cannot decide this request. Revocation cannot retract disclosed content."
@@ -356,11 +336,8 @@ pub fn explain_view(
         for field in ["room_id", "room_name", "permissions", "participants"] {
             facts[field] = action[field].clone();
         }
-        let participants = crate::coord_rooms::membership::participants(
-            policy,
-            action["room_id"].as_str().unwrap_or(""),
-        )
-        .ok();
+        let participants =
+            outcomes.coord_room_participants(policy, action["room_id"].as_str().unwrap_or(""));
         let before = participants.as_ref().and_then(|members| {
             members.iter().find(|member| {
                 member.principal_kind == "agent" && action["agent_id"] == member.principal_id
@@ -520,14 +497,14 @@ pub fn explain_view(
         "interpretation":"The effects describe the offered approval, not a recommendation to approve. An explanation grants no permission and does not establish the agent's intent.",
         "evidence":{"source":"canonical pending approval recorded at enforcement",
             "graph":if matches!(kind,"coord_access" | "coord_collaboration") { "accept-safeyolo" } else { "triage-approval-required" },"node":graph_node,
-            "details_command":format!("safeyolo --instance-dir {} approvals show {} --json", crate::host_lifecycle::shell_quote(&policy.identity_root().unwrap_or(std::path::Path::new(".")).to_string_lossy()), record.approval_id)}});
+            "details_command":format!("safeyolo --instance-dir {} approvals show {} --json", safeyolo_audit_log::shell_quote(&policy.identity_root().unwrap_or(std::path::Path::new(".")).to_string_lossy()), record.approval_id)}});
     if view["status"] != "pending" {
         result["current_policy"] = json!(
             "This approval is no longer pending. The effects describe its recorded options, not an available new grant. Inspect current state before deciding."
         );
     }
     if kind == "operator_action" {
-        result["result"] = crate::operator_actions::agent_result(&view["result"]);
+        result["result"] = outcomes.operator_action_agent_result(&view["result"]);
         result["activation_status"] = view["activation_status"].clone();
         result["grant_active"] = view["grant_active"].clone();
         result["current_policy"] = json!(

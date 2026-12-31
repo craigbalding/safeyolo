@@ -1,0 +1,731 @@
+//! Concrete domain port inverting approval outcome dispatch and live-state
+//! checks out of `approvals::pending`.
+//!
+//! Approval persistence, authority digests, option validation, and decision
+//! transactions remain inside `approvals::pending`. Domain-specific revision
+//! lookups, live-state inspection, and outcome execution route through
+//! [`ApprovalOutcomePort`].
+
+use std::{path::Path, sync::Arc};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::{
+    ApprovalError, ErrorKind, Result, invalid,
+    network_action::Decision,
+    pending::{Record, unavailable},
+};
+use crate::{
+    Runtime, RuntimeState,
+    audit::Writer,
+    policy::{Policy, delegation::IssuedAccess},
+};
+
+/// Minimal participant view required by approval explanations.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomParticipantView {
+    pub principal_kind: String,
+    pub principal_id: String,
+    pub permissions: Vec<String>,
+}
+
+/// Serialized delegated reviewer identity passed across the approval outcome port.
+#[derive(Clone, Debug)]
+pub struct DelegationReviewer {
+    pub caller: Value,
+    pub delegation: String,
+}
+
+/// Classification of an `operator_action` approval's `action_id`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OperatorActionKind {
+    WebPublish,
+    ServiceTriage,
+    HostHealth,
+    HostInspect,
+    DesktopPresent,
+}
+
+impl OperatorActionKind {
+    pub fn is_diagnostic(self) -> bool {
+        matches!(
+            self,
+            Self::ServiceTriage | Self::HostHealth | Self::HostInspect
+        )
+    }
+}
+
+/// Narrow domain port for approval revision checks, live-state queries, and
+/// outcome execution owned by higher-layer subsystems.
+pub trait ApprovalOutcomePort: Send + Sync {
+    fn host_operation_revision(&self, policy: &Policy, action: &Value) -> Option<String>;
+    fn signal_response_revision(&self, policy: &Policy, action: &Value) -> Option<String>;
+    fn coord_collaboration_revision(&self, policy: &Policy, action: &Value) -> Option<String>;
+    fn coord_access_room_basis(&self, policy: &Policy, room_id: &str) -> Option<Value>;
+
+    fn classify_operator_action(&self, action_id: &Value) -> OperatorActionKind;
+    fn diagnostic_lifetime_authority(&self, action: &Value) -> Value;
+    fn operator_action_remaining_calls(&self, action: &Value, diagnostic_calls: u32)
+    -> Option<u32>;
+    fn operator_action_agent_result(&self, result: &Value) -> Value;
+    fn operator_action_preview(
+        &self,
+        state: &RuntimeState,
+        record: &Record,
+        operator_detail: bool,
+    ) -> Option<Value>;
+    fn coord_room_participants(
+        &self,
+        policy: &Policy,
+        room_id: &str,
+    ) -> Option<Vec<RoomParticipantView>>;
+
+    fn peer_support_instance_id(&self, identity_root: &Path) -> Option<String>;
+    fn operator_action_configuration_current(&self, state: &RuntimeState, action: &Value) -> bool;
+    fn host_operation_principal_current(
+        &self,
+        runtime: &Runtime,
+        policy: &Policy,
+        action: &Value,
+    ) -> bool;
+    fn coord_access_issued_effective(&self, policy: &Policy, grant: &IssuedAccess) -> bool;
+    fn desktop_presentation_source_state(
+        &self,
+        state: &RuntimeState,
+        action: &Value,
+        approval_id: &str,
+    ) -> Option<(bool, Option<String>)>;
+    fn coord_collaboration_active_participants(
+        &self,
+        policy: &Policy,
+        room_id: &str,
+    ) -> Result<Vec<String>>;
+
+    fn resolve_signal_response(
+        &self,
+        state: &RuntimeState,
+        writer: &Writer,
+        id: &str,
+        decision: Decision,
+        delegated: bool,
+    ) -> Result<(u16, Value)>;
+    fn resolve_operator_action(
+        &self,
+        state: &RuntimeState,
+        writer: &Writer,
+        id: &str,
+        decision: Decision,
+        option: Option<&str>,
+        reviewer: Option<&DelegationReviewer>,
+    ) -> Result<(u16, Value)>;
+    fn verify_host_operation_principal(
+        &self,
+        state: &RuntimeState,
+        policy: &Policy,
+        action: &Value,
+    ) -> Result<()>;
+    fn prepare_coord_collaboration(&self, policy: &Policy, record: &Record) -> Result<()>;
+    fn prepare_coord_membership(
+        &self,
+        policy: &Policy,
+        saved: &Policy,
+        record: &Record,
+        issued: &IssuedAccess,
+    ) -> Result<IssuedAccess>;
+    fn revoke_collaboration_identity(
+        &self,
+        data_dir: &Path,
+        agent_id: &str,
+    ) -> std::result::Result<(), crate::Error>;
+    fn mark_operator_action_interrupted(&self, result: &mut Value);
+    fn project_retains_review(&self, policy: &Policy, record: &Record) -> bool;
+    fn operator_action_configuration_revision_current(
+        &self,
+        policy: &Policy,
+        action: &Value,
+    ) -> Result<bool>;
+}
+
+/// Default production approval-outcome implementation delegating to the
+/// concrete Coord, Peer Support, Signals, Host Execution, Operator Actions,
+/// and Desktop Presentation modules.
+pub struct RuntimeApprovalOutcomes;
+
+impl ApprovalOutcomePort for RuntimeApprovalOutcomes {
+    fn host_operation_revision(&self, policy: &Policy, action: &Value) -> Option<String> {
+        crate::host_execution::gateway::approval_revision(policy, action)
+    }
+
+    fn signal_response_revision(&self, policy: &Policy, action: &Value) -> Option<String> {
+        crate::signals::approval_revision(policy, action)
+    }
+
+    fn coord_collaboration_revision(&self, policy: &Policy, action: &Value) -> Option<String> {
+        crate::coord_rooms::collaboration::revision(policy, action)
+    }
+
+    fn coord_access_room_basis(&self, policy: &Policy, room_id: &str) -> Option<Value> {
+        crate::coord_rooms::membership::room_basis(policy, room_id).ok()
+    }
+
+    fn classify_operator_action(&self, action_id: &Value) -> OperatorActionKind {
+        match action_id.as_str() {
+            Some(crate::operator_actions::WEB_PRESENT) => OperatorActionKind::WebPublish,
+            Some(crate::operator_actions::service_triage::ACTION) => {
+                OperatorActionKind::ServiceTriage
+            }
+            Some(crate::operator_actions::host_health::ACTION) => OperatorActionKind::HostHealth,
+            Some(crate::operator_actions::host_inspect::ACTION) => OperatorActionKind::HostInspect,
+            _ => OperatorActionKind::DesktopPresent,
+        }
+    }
+
+    fn diagnostic_lifetime_authority(&self, action: &Value) -> Value {
+        use crate::operator_actions::diagnostic_lifetime::Lifetime;
+
+        match Lifetime::parse(&action["diagnostic_lifetime"]) {
+            Ok(Lifetime::Standing { .. }) => {
+                json!("Verified runs of the approved agent share one total call budget.")
+            }
+            Ok(Lifetime::OneOff { .. }) => json!(
+                "The original run can investigate until the call budget or time limit is reached."
+            ),
+            Ok(Lifetime::Timed { calls: Some(calls) }) => json!(format!(
+                "The original run can recheck the approved scope until expiry or {calls} calls total."
+            )),
+            Ok(Lifetime::Timed { calls: None }) => {
+                json!("The original run can recheck the approved scope until the grant expires.")
+            }
+            Err(_) => json!("The diagnostic lifetime is unavailable."),
+        }
+    }
+
+    fn operator_action_remaining_calls(
+        &self,
+        action: &Value,
+        diagnostic_calls: u32,
+    ) -> Option<u32> {
+        crate::operator_actions::diagnostic_lifetime::Lifetime::parse(
+            &action["diagnostic_lifetime"],
+        )
+        .ok()
+        .and_then(|lifetime| lifetime.calls())
+        .map(|budget| budget.saturating_sub(diagnostic_calls))
+    }
+
+    fn operator_action_agent_result(&self, result: &Value) -> Value {
+        crate::operator_actions::agent_result(result)
+    }
+
+    fn operator_action_preview(
+        &self,
+        state: &RuntimeState,
+        record: &Record,
+        operator_detail: bool,
+    ) -> Option<Value> {
+        crate::operator_actions::preview(state, record, operator_detail)
+    }
+
+    fn coord_room_participants(
+        &self,
+        policy: &Policy,
+        room_id: &str,
+    ) -> Option<Vec<RoomParticipantView>> {
+        crate::coord_rooms::membership::participants(policy, room_id)
+            .ok()
+            .map(|members| {
+                members
+                    .into_iter()
+                    .map(|member| RoomParticipantView {
+                        principal_kind: member.principal_kind,
+                        principal_id: member.principal_id,
+                        permissions: member.permissions,
+                    })
+                    .collect()
+            })
+    }
+
+    fn peer_support_instance_id(&self, identity_root: &Path) -> Option<String> {
+        crate::peer_support::events::instance(identity_root).ok()
+    }
+
+    fn operator_action_configuration_current(&self, state: &RuntimeState, action: &Value) -> bool {
+        crate::operator_actions::configuration_current(state, action)
+    }
+
+    fn host_operation_principal_current(
+        &self,
+        runtime: &Runtime,
+        policy: &Policy,
+        action: &Value,
+    ) -> bool {
+        let Ok(binding) = crate::host_execution::gateway::binding(
+            policy,
+            action["host_binding"].as_str().unwrap_or(""),
+        ) else {
+            return false;
+        };
+        let Ok(run) = serde_json::from_value::<crate::host_runs::AgentRun>(action["run"].clone())
+        else {
+            return false;
+        };
+        binding.principal(runtime, &run).is_ok()
+    }
+
+    fn coord_access_issued_effective(&self, policy: &Policy, grant: &IssuedAccess) -> bool {
+        crate::coord_rooms::membership::issued_effective(policy, grant).unwrap_or(false)
+    }
+
+    fn desktop_presentation_source_state(
+        &self,
+        state: &RuntimeState,
+        action: &Value,
+        approval_id: &str,
+    ) -> Option<(bool, Option<String>)> {
+        let path = crate::operator_actions::config_path(state).ok()?;
+        crate::host_platform::with_config(path, || {
+            crate::desktop_present::source_state(
+                &crate::operator_actions::publication_key(action)?,
+                approval_id,
+            )
+        })
+    }
+
+    fn coord_collaboration_active_participants(
+        &self,
+        policy: &Policy,
+        room_id: &str,
+    ) -> Result<Vec<String>> {
+        let members = (|| -> std::result::Result<_, crate::Error> {
+            let root = crate::coord_rooms::membership::root(policy)?;
+            let conn = crate::coord_rooms::open(&root)?;
+            crate::coord_rooms::collaboration::members(&conn, room_id)
+        })()
+        .map_err(unavailable)?;
+        Ok(members
+            .into_iter()
+            .map(|member| member.participant.principal_id)
+            .collect())
+    }
+
+    fn resolve_signal_response(
+        &self,
+        state: &RuntimeState,
+        writer: &Writer,
+        id: &str,
+        decision: Decision,
+        delegated: bool,
+    ) -> Result<(u16, Value)> {
+        crate::signals::resolve(state, writer, id, decision, delegated)
+    }
+
+    fn resolve_operator_action(
+        &self,
+        state: &RuntimeState,
+        writer: &Writer,
+        id: &str,
+        decision: Decision,
+        option: Option<&str>,
+        reviewer: Option<&DelegationReviewer>,
+    ) -> Result<(u16, Value)> {
+        let caller = reviewer
+            .map(|reviewer| {
+                serde_json::from_value::<crate::peer_support::Caller>(reviewer.caller.clone())
+                    .map(|caller| (caller, reviewer.delegation.as_str()))
+            })
+            .transpose()
+            .map_err(unavailable)?;
+        let caller_ref = caller
+            .as_ref()
+            .map(|(caller, delegation)| (caller, *delegation));
+        crate::operator_actions::resolve(state, writer, id, decision, option, caller_ref)
+    }
+
+    fn verify_host_operation_principal(
+        &self,
+        state: &RuntimeState,
+        policy: &Policy,
+        action: &Value,
+    ) -> Result<()> {
+        let binding = crate::host_execution::gateway::binding(
+            policy,
+            action["host_binding"]
+                .as_str()
+                .ok_or_else(|| invalid("host binding unavailable"))?,
+        )
+        .map_err(unavailable)?;
+        let run: crate::host_runs::AgentRun =
+            serde_json::from_value(action["run"].clone()).map_err(unavailable)?;
+        let runtime = state
+            .read()
+            .map_err(|_| invalid("host runtime unavailable"))?
+            .clone();
+        binding.principal(&runtime, &run).map_err(unavailable)?;
+        Ok(())
+    }
+
+    fn prepare_coord_collaboration(&self, policy: &Policy, record: &Record) -> Result<()> {
+        crate::coord_rooms::collaboration::prepare(policy, record).map_err(|_| ApprovalError {
+            kind: ErrorKind::Io,
+            message: "collaboration room preparation unavailable; inspect Coord status and the canonical approval before retrying".into(),
+        })
+    }
+
+    fn prepare_coord_membership(
+        &self,
+        policy: &Policy,
+        saved: &Policy,
+        record: &Record,
+        issued: &IssuedAccess,
+    ) -> Result<IssuedAccess> {
+        crate::coord_rooms::membership::prepare(policy, saved, record, issued).map_err(unavailable)
+    }
+
+    fn revoke_collaboration_identity(
+        &self,
+        data_dir: &Path,
+        agent_id: &str,
+    ) -> std::result::Result<(), crate::Error> {
+        crate::coord_rooms::collaboration::revoke_identity(data_dir, agent_id)
+    }
+
+    fn mark_operator_action_interrupted(&self, result: &mut Value) {
+        crate::operator_actions::mark_execution_interrupted(result);
+    }
+
+    fn project_retains_review(&self, policy: &Policy, record: &Record) -> bool {
+        crate::project::retains_review(policy, record)
+    }
+
+    fn operator_action_configuration_revision_current(
+        &self,
+        policy: &Policy,
+        action: &Value,
+    ) -> Result<bool> {
+        let path = policy
+            .identity_root()
+            .ok_or_else(|| invalid("desktop host configuration unavailable"))?
+            .join("config.toml");
+        Ok(crate::host_platform::with_config(path, || {
+            (if action["action_id"] == crate::operator_actions::WEB_PRESENT {
+                crate::desktop_present::web::configuration_revision()
+            } else {
+                crate::desktop_present::configuration_revision()
+            })
+            .is_ok_and(|revision| action["configuration_revision"] == revision)
+        }))
+    }
+}
+
+/// Construct the default production [`ApprovalOutcomePort`] implementation.
+pub fn default_outcomes() -> Arc<dyn ApprovalOutcomePort> {
+    Arc::new(RuntimeApprovalOutcomes)
+}
+
+/// Resolve the active [`ApprovalOutcomePort`] from `RuntimeState`, falling back
+/// to the default implementation when called without a live runtime.
+pub(crate) fn for_state(state: Option<&RuntimeState>) -> Arc<dyn ApprovalOutcomePort> {
+    state
+        .and_then(|state| state.read().ok())
+        .map(|runtime| runtime.approval_outcomes().clone())
+        .unwrap_or_else(default_outcomes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingOutcomes {
+        signal_revisions: AtomicUsize,
+        signal_resolves: AtomicUsize,
+        revoked_identities: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl CountingOutcomes {
+        fn new() -> Self {
+            Self {
+                signal_revisions: AtomicUsize::new(0),
+                signal_resolves: AtomicUsize::new(0),
+                revoked_identities: std::sync::Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl ApprovalOutcomePort for CountingOutcomes {
+        fn host_operation_revision(&self, _policy: &Policy, _action: &Value) -> Option<String> {
+            Some("host-rev-stub".into())
+        }
+        fn signal_response_revision(&self, _policy: &Policy, _action: &Value) -> Option<String> {
+            self.signal_revisions.fetch_add(1, Ordering::SeqCst);
+            Some("signal-rev-stub".into())
+        }
+        fn coord_collaboration_revision(
+            &self,
+            _policy: &Policy,
+            _action: &Value,
+        ) -> Option<String> {
+            Some("collab-rev-stub".into())
+        }
+        fn coord_access_room_basis(&self, _policy: &Policy, _room_id: &str) -> Option<Value> {
+            Some(json!({"room":"stub"}))
+        }
+        fn classify_operator_action(&self, _action_id: &Value) -> OperatorActionKind {
+            OperatorActionKind::DesktopPresent
+        }
+        fn diagnostic_lifetime_authority(&self, _action: &Value) -> Value {
+            json!("stub")
+        }
+        fn operator_action_remaining_calls(
+            &self,
+            _action: &Value,
+            _diagnostic_calls: u32,
+        ) -> Option<u32> {
+            None
+        }
+        fn operator_action_agent_result(&self, result: &Value) -> Value {
+            result.clone()
+        }
+        fn operator_action_preview(
+            &self,
+            _state: &RuntimeState,
+            _record: &Record,
+            _operator_detail: bool,
+        ) -> Option<Value> {
+            None
+        }
+        fn coord_room_participants(
+            &self,
+            _policy: &Policy,
+            _room_id: &str,
+        ) -> Option<Vec<RoomParticipantView>> {
+            None
+        }
+        fn peer_support_instance_id(&self, _identity_root: &Path) -> Option<String> {
+            None
+        }
+        fn operator_action_configuration_current(
+            &self,
+            _state: &RuntimeState,
+            _action: &Value,
+        ) -> bool {
+            true
+        }
+        fn host_operation_principal_current(
+            &self,
+            _runtime: &Runtime,
+            _policy: &Policy,
+            _action: &Value,
+        ) -> bool {
+            true
+        }
+        fn coord_access_issued_effective(&self, _policy: &Policy, _grant: &IssuedAccess) -> bool {
+            true
+        }
+        fn desktop_presentation_source_state(
+            &self,
+            _state: &RuntimeState,
+            _action: &Value,
+            _approval_id: &str,
+        ) -> Option<(bool, Option<String>)> {
+            None
+        }
+        fn coord_collaboration_active_participants(
+            &self,
+            _policy: &Policy,
+            _room_id: &str,
+        ) -> Result<Vec<String>> {
+            Ok(Vec::new())
+        }
+        fn resolve_signal_response(
+            &self,
+            _state: &RuntimeState,
+            _writer: &Writer,
+            id: &str,
+            _decision: Decision,
+            _delegated: bool,
+        ) -> Result<(u16, Value)> {
+            self.signal_resolves.fetch_add(1, Ordering::SeqCst);
+            Ok((200, json!({"approval_id": id, "stubbed": true})))
+        }
+        fn resolve_operator_action(
+            &self,
+            _state: &RuntimeState,
+            _writer: &Writer,
+            _id: &str,
+            _decision: Decision,
+            _option: Option<&str>,
+            _reviewer: Option<&DelegationReviewer>,
+        ) -> Result<(u16, Value)> {
+            Err(invalid("unused in stub"))
+        }
+        fn verify_host_operation_principal(
+            &self,
+            _state: &RuntimeState,
+            _policy: &Policy,
+            _action: &Value,
+        ) -> Result<()> {
+            Ok(())
+        }
+        fn prepare_coord_collaboration(&self, _policy: &Policy, _record: &Record) -> Result<()> {
+            Ok(())
+        }
+        fn prepare_coord_membership(
+            &self,
+            _policy: &Policy,
+            _saved: &Policy,
+            _record: &Record,
+            issued: &IssuedAccess,
+        ) -> Result<IssuedAccess> {
+            Ok(issued.clone())
+        }
+        fn revoke_collaboration_identity(
+            &self,
+            _data_dir: &Path,
+            agent_id: &str,
+        ) -> std::result::Result<(), crate::Error> {
+            self.revoked_identities
+                .lock()
+                .unwrap()
+                .push(agent_id.to_owned());
+            Ok(())
+        }
+        fn mark_operator_action_interrupted(&self, _result: &mut Value) {}
+        fn project_retains_review(&self, _policy: &Policy, _record: &Record) -> bool {
+            false
+        }
+        fn operator_action_configuration_revision_current(
+            &self,
+            _policy: &Policy,
+            _action: &Value,
+        ) -> Result<bool> {
+            Ok(true)
+        }
+    }
+
+    #[test]
+    fn revision_with_routes_through_injected_outcome_port() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("policy.toml");
+        std::fs::write(&path, "[agents]\n").unwrap();
+        let policy = Policy::from_native_path(&path).unwrap();
+        let port = CountingOutcomes::new();
+        let rev = crate::approvals::pending::revision_with(
+            &port,
+            &policy,
+            &json!({"kind": "signal_response"}),
+        );
+        assert_eq!(rev.as_deref(), Some("signal-rev-stub"));
+        assert_eq!(port.signal_revisions.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            crate::approvals::pending::revision_with(
+                &port,
+                &policy,
+                &json!({"kind": "host_operation"}),
+            )
+            .as_deref(),
+            Some("host-rev-stub")
+        );
+        assert_eq!(
+            crate::approvals::pending::revision_with(
+                &port,
+                &policy,
+                &json!({"kind": "coord_collaboration"}),
+            )
+            .as_deref(),
+            Some("collab-rev-stub")
+        );
+        assert!(
+            crate::approvals::pending::revision_with(
+                &port,
+                &policy,
+                &json!({"kind": "coord_access", "room_id": "room-1"}),
+            )
+            .is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn resolve_as_and_reload_route_through_injected_runtime_outcome_port() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy_path = dir.path().join("policy.toml");
+        let agent_id = "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        std::fs::write(
+            &policy_path,
+            format!("[agents.alice]\nagent_id = \"{agent_id}\"\n"),
+        )
+        .unwrap();
+        let mut config: crate::Config = serde_json::from_value(json!({
+            "native_product": true,
+            "policy_file": policy_path,
+            "data_dir": dir.path().join("data"),
+            "listeners": [],
+            "admin_port": 0,
+            "readiness_file": dir.path().join("ready"),
+            "audit_log_path": dir.path().join("audit.jsonl"),
+            "flow_store_enabled": false,
+            "circuit_breaker_enabled": false,
+        }))
+        .unwrap();
+        config.native_config_dir = Some(dir.path().to_owned());
+        let port = Arc::new(CountingOutcomes::new());
+        let mut proxy = crate::Proxy::start_with_ports(
+            config.clone(),
+            crate::admin_api::route,
+            crate::http::handler(),
+            Box::new(crate::proxy_lifecycle::NoopProxyLifecycle),
+            port.clone(),
+        )
+        .await
+        .unwrap();
+
+        // Reload removing alice must preserve the injected port and invoke revocation through it.
+        std::fs::write(&policy_path, "[agents]\n").unwrap();
+        proxy.reload(config).await.unwrap();
+        assert_eq!(
+            *port.revoked_identities.lock().unwrap(),
+            vec![agent_id.to_owned()]
+        );
+
+        let state = proxy.runtime_for_test();
+        let runtime = state.read().unwrap().clone();
+        let writer = runtime.audit().clone();
+        let policy = runtime.policy.as_deref().unwrap();
+        let authority = crate::approvals::pending::Authority {
+            action: json!({"kind": "signal_response", "agent": "alice", "agent_id": "agent-1"}),
+            revision: "signal-rev-stub".into(),
+            method: "POST".into(),
+            scheme: "https".into(),
+            port: None,
+            resource_digest: "digest-stub".into(),
+            options: vec![crate::approvals::pending::OptionScope {
+                id: "once".into(),
+                effect: "Once".into(),
+                session_id: None,
+                parameters: json!({}),
+            }],
+            expires_at: None,
+            credential_bindings: std::collections::BTreeMap::new(),
+        };
+        let record = writer
+            .approvals()
+            .submit(authority, "req-stub", policy)
+            .unwrap();
+        let result = crate::approvals::pending::resolve_as(
+            &state,
+            &writer,
+            &record.approval_id,
+            Decision::Approve,
+            Some("once"),
+            None,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(result.0, 200);
+        assert_eq!(result.1["stubbed"], json!(true));
+        assert_eq!(port.signal_resolves.load(Ordering::SeqCst), 1);
+        proxy.shutdown().await;
+    }
+}

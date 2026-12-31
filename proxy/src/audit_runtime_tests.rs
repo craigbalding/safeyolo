@@ -86,7 +86,7 @@ fn coord_delivery_requires_an_explicit_namespace() {
                 let proxy = Proxy::start(config(directory, &directory.join("audit.jsonl")))
                     .await
                     .unwrap();
-                assert!(proxy.coord_delivery.is_none());
+                assert!(!proxy.lifecycle.has_coord_delivery());
                 proxy.shutdown().await;
                 unsafe {
                     std::env::set_var("SAFEYOLO_COORD_DATA_DIR", directory.join("selected-coord"));
@@ -94,7 +94,7 @@ fn coord_delivery_requires_an_explicit_namespace() {
                 let proxy = Proxy::start(config(directory, &directory.join("audit.jsonl")))
                     .await
                     .unwrap();
-                assert!(proxy.coord_delivery.is_some());
+                assert!(proxy.lifecycle.has_coord_delivery());
                 proxy.shutdown().await;
                 assert!(!directory.join("selected-coord/v0.db").exists());
             });
