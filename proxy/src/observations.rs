@@ -12,6 +12,3 @@ pub(crate) fn observe(
 ) -> crate::tunnels::BoxStream {
     Box::new(safeyolo_observations::observations::observe(stream, source))
 }
-
-#[cfg(test)]
-pub(crate) mod tests;

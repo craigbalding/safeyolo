@@ -358,26 +358,161 @@ def validate_controls(controls: list[dict], root: Path) -> set[str]:
     return set(ids)
 
 
-def _resolve_rust_module(file: Path, name: str, *, crate_root: bool, target_kind: str) -> Path | None:
-    source = file.read_text()
-    module = re.search(r"\bmod\s+" + re.escape(name) + r"\s*([;{])", source)
+def _mask_rust_non_code(source: str) -> str:
+    """Replace Rust comments, char literals, and string/raw-string literals with spaces, preserving indices."""
+    out = list(source)
+    i, n = 0, len(source)
+    while i < n:
+        ch = source[i]
+        # Line comment
+        if ch == "/" and i + 1 < n and source[i + 1] == "/":
+            while i < n and source[i] != "\n":
+                out[i] = " "
+                i += 1
+            continue
+        # Nested block comment
+        if ch == "/" and i + 1 < n and source[i + 1] == "*":
+            depth = 1
+            out[i] = out[i + 1] = " "
+            i += 2
+            while i < n and depth > 0:
+                if source[i] == "/" and i + 1 < n and source[i + 1] == "*":
+                    depth += 1
+                    out[i] = out[i + 1] = " "
+                    i += 2
+                elif source[i] == "*" and i + 1 < n and source[i + 1] == "/":
+                    depth -= 1
+                    out[i] = out[i + 1] = " "
+                    i += 2
+                else:
+                    if source[i] != "\n":
+                        out[i] = " "
+                    i += 1
+            continue
+        # Raw string literal: r"...", r#"..."#, br#"..."#, cr#"..."#
+        raw_start = None
+        if ch == "r":
+            raw_start = i
+        elif ch in ("b", "c") and i + 1 < n and source[i + 1] == "r":
+            raw_start = i + 1
+        if raw_start is not None and (i == 0 or not (source[i - 1].isalnum() or source[i - 1] == "_")):
+            j = raw_start + 1
+            while j < n and source[j] == "#":
+                j += 1
+            if j < n and source[j] == '"':
+                hashes = j - (raw_start + 1)
+                closing = '"' + "#" * hashes
+                for k in range(i, j + 1):
+                    out[k] = " "
+                i = j + 1
+                end = source.find(closing, i)
+                stop = n if end == -1 else end + len(closing)
+                while i < stop:
+                    if source[i] != "\n":
+                        out[i] = " "
+                    i += 1
+                continue
+        # Standard string literal: "...", b"...", c"..."
+        if ch == '"':
+            out[i] = " "
+            i += 1
+            while i < n:
+                if source[i] == "\\" and i + 1 < n:
+                    out[i] = " "
+                    if source[i + 1] != "\n":
+                        out[i + 1] = " "
+                    i += 2
+                    continue
+                end_quote = source[i] == '"'
+                if source[i] != "\n":
+                    out[i] = " "
+                i += 1
+                if end_quote:
+                    break
+            continue
+        # Char literal (avoid lifetimes like 'a or 'static)
+        if ch == "'":
+            if i + 3 < n and source[i + 1] == "\\" and source[i + 2] != "\n":
+                j = i + 3
+                while j < n and source[j] not in ("'", "\n"):
+                    j += 1
+                if j < n and source[j] == "'":
+                    for k in range(i, j + 1):
+                        out[k] = " "
+                    i = j + 1
+                    continue
+            elif i + 2 < n and source[i + 1] not in ("\\", "\n") and source[i + 2] == "'":
+                out[i] = out[i + 1] = out[i + 2] = " "
+                i += 3
+                continue
+        i += 1
+    return "".join(out)
+
+
+def _inline_module_body(source: str, masked: str, open_brace: int) -> str:
+    depth = 0
+    for index in range(open_brace, len(masked)):
+        if masked[index] == "{":
+            depth += 1
+        elif masked[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return source[open_brace + 1 : index]
+    raise ValueError("unbalanced braces in inline Rust module")
+
+
+def _mask_nested_blocks(masked: str) -> str:
+    """Replace characters inside `{ ... }` blocks with spaces so searches match depth-0 items only."""
+    out = list(masked)
+    depth = 0
+    for index, ch in enumerate(masked):
+        if ch == "{":
+            if depth > 0:
+                out[index] = " "
+            depth += 1
+        elif ch == "}":
+            if depth == 0:
+                raise ValueError("unbalanced braces in inline Rust module")
+            depth -= 1
+            if depth > 0:
+                out[index] = " "
+        elif depth > 0 and ch != "\n":
+            out[index] = " "
+    return "".join(out)
+
+
+def _resolve_rust_module(
+    file: Path,
+    name: str,
+    *,
+    crate_root: bool,
+    target_kind: str,
+    source: str | None = None,
+) -> tuple[Path, str | None] | None:
+    text = file.read_text() if source is None else source
+    masked = _mask_rust_non_code(text)
+    top_level = _mask_nested_blocks(masked)
+    module = re.search(r"\bmod\s+" + re.escape(name) + r"\s*([;{])", top_level)
     if not module:
         return None
     if module[1] == "{":
-        return file
-    explicit = re.search(
-        r'#\[path\s*=\s*"([^"]+)"\](?:\s*#\[[^\]]*\])*\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+'
-        + re.escape(name) + r"\s*;",
-        source,
-    )
-    if explicit:
-        return (file.parent / explicit[1]).resolve()
+        return (file, _inline_module_body(text, masked, module.end() - 1))
+    prefix = top_level[: module.start()]
+    attrs_match = re.search(r"((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?$", prefix)
+    if attrs_match:
+        span_start, span_end = attrs_match.start(1), attrs_match.end(1)
+        for attr in re.finditer(r"#\[[^\]]*\]", top_level[span_start:span_end]):
+            if re.fullmatch(r"#\[\s*path\s*=\s*\]", attr.group(0)):
+                raw_attr = text[span_start + attr.start() : span_start + attr.end()]
+                explicit = re.search(r'"([^"]+)"', raw_attr)
+                if explicit:
+                    return ((file.parent / explicit[1]).resolve(), None)
     directory = file.parent if (crate_root and target_kind == "lib") or file.name == "mod.rs" else file.parent / file.stem
     candidate = directory / f"{name}.rs"
     if candidate.is_file():
-        return candidate.resolve()
+        return (candidate.resolve(), None)
     mod_rs = directory / name / "mod.rs"
-    return mod_rs.resolve() if mod_rs.is_file() else candidate.resolve()
+    return (mod_rs.resolve() if mod_rs.is_file() else candidate.resolve(), None)
 
 
 def validate_cargo_source(witness: dict, root: Path) -> None:
@@ -392,21 +527,30 @@ def validate_cargo_source(witness: dict, root: Path) -> None:
     segments = witness["module"].split("::")
     leaf = segments[-1]
     current = target
+    scope = None
     for segment in segments[:-1]:
         resolved_parent = _resolve_rust_module(
-            current, segment, crate_root=(current.resolve() == target), target_kind=witness["target"],
+            current,
+            segment,
+            crate_root=(current.resolve() == target),
+            target_kind=witness["target"],
+            source=scope,
         )
-        if resolved_parent is None or not resolved_parent.is_file():
+        if resolved_parent is None or not resolved_parent[0].is_file():
             raise ValueError(f"unresolved Cargo module identity: {witness['module']}")
-        current = resolved_parent
+        current, scope = resolved_parent
     if current.resolve() != owner.resolve():
         raise ValueError(f"unresolved Cargo module identity: {witness['module']}")
     resolved = _resolve_rust_module(
-        owner, leaf, crate_root=(owner.resolve() == target), target_kind=witness["target"],
+        owner,
+        leaf,
+        crate_root=(owner.resolve() == target),
+        target_kind=witness["target"],
+        source=scope,
     )
     if resolved is None:
         raise ValueError(f"unwired Cargo module: {witness['paths']}")
-    if any(resolved.resolve() != (root / path).resolve() for path in witness["paths"]):
+    if any(resolved[0].resolve() != (root / path).resolve() for path in witness["paths"]):
         raise ValueError(f"unwired Cargo source: {witness['paths']}")
 
 

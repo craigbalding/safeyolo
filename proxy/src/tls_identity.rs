@@ -12,12 +12,8 @@ use crate::{connection_events::Connection, tunnels::BoxStream};
 
 pub use server::observe_server;
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 pub(crate) use safeyolo_tls_identity::certificate;
-#[cfg(test)]
-use safeyolo_tls_identity::{
-    ALPN_LIMIT, LIST_LIMIT, NAME_LIMIT, alpn_code, client_hello, sha256, short_hash,
-};
 pub(crate) use safeyolo_tls_identity::{
     Certificate, ClientCapture as Capture, ClientHello, ServerHelloObservation, TlsSession,
     observed_session,
@@ -95,10 +91,6 @@ mod server {
     use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
     use crate::{connection_events::Connection, tunnels::BoxStream};
-    #[cfg(test)]
-    use safeyolo_tls_identity::alpn_display;
-    #[cfg(test)]
-    use safeyolo_tls_identity::server::{HELLO_LIMIT, RETRY_RANDOM, parse};
     use safeyolo_tls_identity::server::{ServerCapture as Capture, Status};
 
     struct ObservedServer {
@@ -172,10 +164,4 @@ mod server {
             Pin::new(&mut self.stream).poll_shutdown(cx)
         }
     }
-
-    #[cfg(test)]
-    pub(super) mod tests;
 }
-
-#[cfg(test)]
-mod tests;

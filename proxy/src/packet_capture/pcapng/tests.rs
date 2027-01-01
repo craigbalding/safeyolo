@@ -1,4 +1,5 @@
 use super::*;
+#[path = "tests/native_tls.rs"]
 mod native_tls;
 
 fn word(bytes: &[u8], at: usize) -> u32 {
@@ -91,7 +92,7 @@ async fn token_file_whitespace_cannot_grant_secrets_to_the_capture_reader() {
         for (bearer, authorized) in std::iter::once(("capture-reader", false))
             .chain(secret_bearer.map(|bearer| (bearer, true)))
         {
-            let mut stream = TcpStream::connect(runtime.admin_address.unwrap())
+            let mut stream = TcpStream::connect(runtime.admin_address().unwrap())
                 .await
                 .unwrap();
             stream.write_all(format!("GET /admin/capture HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nAuthorization: Bearer {bearer}\r\n\r\n").as_bytes()).await.unwrap();

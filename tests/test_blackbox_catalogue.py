@@ -75,6 +75,70 @@ def test_workspace_library_keeps_private_tests_with_the_selected_package(tmp_pat
         assert catalogue.cargo_selected(witness, node, command) is selected
 
 
+def test_nested_inline_modules_resolve_distinct_path_attributes_and_ignore_non_code_braces(tmp_path):
+    proxy = tmp_path / "proxy"
+    (proxy / "runtime").mkdir(parents=True)
+    (proxy / "component-tests/runtime").mkdir(parents=True)
+    (proxy / "src/a").mkdir(parents=True)
+    (proxy / "src/b/nested").mkdir(parents=True)
+    (proxy / "Cargo.toml").write_text('[workspace]\nmembers=["runtime"]\n')
+    (proxy / "runtime/Cargo.toml").write_text(
+        '[package]\nname="safeyolo-proxy-runtime"\n'
+        '[[test]]\nname="runtime_proxy"\npath="../component-tests/runtime/runtime_proxy.rs"\n'
+    )
+    (proxy / "src/a/tests.rs").write_text("#[test]\nfn alpha() {}\n")
+    (proxy / "src/b/tests.rs").write_text("#[test]\nfn beta() {}\n")
+    (proxy / "src/b/nested/tests.rs").write_text("#[test]\nfn nested_beta() {}\n")
+    (proxy / "component-tests/runtime/runtime_proxy.rs").write_text('''
+#[path = "."]
+mod alpha {
+    // Comment with stray } and mod tests;
+    /* Nested /* block } comment */ still comment } */
+    const S: &str = "string with } and \\"}";
+    const R: &str = r#"raw } string"#;
+    const C: (char, char, u8) = ('\\'', '{', b'\\'');
+    #[allow(dead_code)]
+    // #[path = "../../src/fake.rs"]
+    #[doc = r#"#[path = "../../src/fake2.rs"]"#]
+    #[path = "../../src/a/tests.rs"]
+    pub(crate) mod tests;
+}
+#[path = "."]
+mod beta {
+    #[path = "."]
+    mod inner {
+        #[path = "../../src/b/nested/tests.rs"]
+        mod tests;
+    }
+    #[path = "../../src/b/tests.rs"]
+    mod tests;
+}
+''')
+    for module, rel_path in [
+        ("alpha::tests", "proxy/src/a/tests.rs"),
+        ("beta::tests", "proxy/src/b/tests.rs"),
+        ("beta::inner::tests", "proxy/src/b/nested/tests.rs"),
+    ]:
+        witness = {
+            "kind": "cargo",
+            "target": "runtime_proxy",
+            "package": "safeyolo-proxy-runtime",
+            "module": module,
+            "owner": "proxy/component-tests/runtime/runtime_proxy.rs",
+            "paths": [rel_path],
+        }
+        catalogue.validate_cargo_source(witness, tmp_path)
+
+    # Unbalanced braces (unclosed or unmatched closing) must fail closed.
+    broken = tmp_path / "broken.rs"
+    broken.write_text("mod broken {\n    #[path = \"x.rs\"] mod tests;\n")
+    with pytest.raises(ValueError, match="unbalanced braces"):
+        catalogue._resolve_rust_module(broken, "broken", crate_root=True, target_kind="runtime_proxy")
+    broken.write_text("}\nmod broken {}\n")
+    with pytest.raises(ValueError, match="unbalanced braces"):
+        catalogue._resolve_rust_module(broken, "broken", crate_root=True, target_kind="runtime_proxy")
+
+
 @pytest.fixture
 def catalogue_root(tmp_path, monkeypatch):
     for path in ("tests/blackbox/host/identity", "docs", ".github/workflows"):

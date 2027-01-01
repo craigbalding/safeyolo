@@ -78,6 +78,12 @@ impl ConnectionEvents {
         }))
     }
 
+    #[cfg(any(test, feature = "runtime-tests"))]
+    #[doc(hidden)]
+    pub fn novelty_for_test(&self) -> &Mutex<novelty::History> {
+        &self.novelty
+    }
+
     /// Add scope without submitting: the caller retains its ordinary or
     /// confirmed audit write and pending-approval binding.
     pub fn bind_request(&self, identity: &ConnectionIdentity, event: &mut audit::Event) {
@@ -795,6 +801,3 @@ impl Drop for Flow {
 #[cfg(any(test, feature = "runtime-tests"))]
 #[path = "connection_events/tests/shared.rs"]
 pub mod test_support;
-
-#[cfg(test)]
-pub mod tests;

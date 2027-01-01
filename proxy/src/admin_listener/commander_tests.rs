@@ -179,7 +179,11 @@ async fn paired_listener_scopes_requests_and_closes_revoked_event_streams() {
             .0,
         401
     );
-    assert!(devices::registration(&data, session).unwrap().is_none());
+    assert!(
+        devices::registration_for_test(&data, session)
+            .unwrap()
+            .is_none()
+    );
     tokio::time::timeout(Duration::from_secs(5), events.read_to_end(&mut Vec::new()))
         .await
         .unwrap()

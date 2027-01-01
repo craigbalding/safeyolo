@@ -672,8 +672,8 @@ mod tests {
         let port = Arc::new(CountingOutcomes::new());
         let mut proxy = crate::Proxy::start_with_ports(
             config.clone(),
-            crate::admin_api::route,
-            crate::http::handler(),
+            crate::test_handlers::admin_router,
+            crate::test_handlers::http_handler(),
             crate::coord_support::noop_coord(),
             Box::new(crate::proxy_lifecycle::NoopProxyLifecycle),
             port.clone(),

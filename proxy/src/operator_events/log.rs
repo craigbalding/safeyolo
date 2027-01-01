@@ -636,13 +636,17 @@ mod tests {
         use serde_json::json;
 
         let root = tempfile::tempdir().unwrap();
-        let runtime = Runtime::new(
-            crate::connection_events::tests::config(root.path()),
-            "test",
-            None,
-            None,
-        )
+        let policy = root.path().join("policy.json");
+        std::fs::write(&policy, "{}").unwrap();
+        let config = serde_json::from_value(json!({
+            "listeners":[{"agent_id":"alice","source_id":"192.0.2.20","socket_path":root.path().join("alice.sock")}],
+            "policy_file":policy,"data_dir":root.path().join("data"),"readiness_file":root.path().join("ready"),
+            "audit_log_path":root.path().join("audit.jsonl"),"flow_store_enabled":false,
+            "flow_store_db_path":root.path().join("unused.sqlite3"),
+            "circuit_breaker_enabled":false,"circuit_state_file":""
+        }))
         .unwrap();
+        let runtime = Runtime::new(config, "test", None, None).unwrap();
         let identity = ConnectionIdentity {
             agent_id: "alice".into(),
             authorization_principal: None,

@@ -106,6 +106,15 @@ pub(crate) fn registration(data: &Path, session: &str) -> Result<Option<Zeroizin
         .map(Zeroizing::new))
 }
 
+#[cfg(any(test, feature = "runtime-tests"))]
+#[doc(hidden)]
+pub fn registration_for_test(
+    data: &Path,
+    session: &str,
+) -> Result<Option<Zeroizing<String>>, Error> {
+    registration(data, session)
+}
+
 pub(crate) fn set_registration(
     data: &Path,
     session: &str,

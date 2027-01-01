@@ -587,7 +587,7 @@ async fn wss_authorization_binary_frames_and_session_start_cross_real_tls() {
     let proxy = crate::Proxy::start(config).await.unwrap();
     let runtime = proxy.runtime.read().unwrap().clone();
     let bus = bus(&runtime);
-    let admin = runtime.admin_address.unwrap();
+    let admin = runtime.admin_address().unwrap();
     let capture = bus.capture.get().unwrap();
     // The product reuses the existing Tailscale TLS publication of its native
     // operator listener. This owned TLS bridge exercises that HTTP boundary
@@ -796,7 +796,7 @@ fn capture_endpoint_shield_covers_mapped_addresses_without_claiming_other_hosts(
         address: address.parse().unwrap(),
         ipv6_only: false,
     };
-    shield.protect_capture_endpoint(endpoint("127.0.0.2:46378"));
+    shield.protect_capture_endpoint_for_test(endpoint("127.0.0.2:46378"));
     assert!(shield.protects_port(46378));
     assert!(shield.blocks_request_destination("127.0.0.2", 46378));
     assert!(shield.blocks_request_destination("::ffff:127.0.0.2", 46378));
@@ -806,14 +806,14 @@ fn capture_endpoint_shield_covers_mapped_addresses_without_claiming_other_hosts(
     assert!(!shield.blocks_address("127.0.0.1:46378".parse().unwrap()));
     assert!(!shield.blocks_address("[::1]:46378".parse().unwrap()));
     assert!(!shield.blocks_address("192.0.2.22:46378".parse().unwrap()));
-    shield.protect_capture_endpoint(endpoint("127.0.0.1:46378"));
+    shield.protect_capture_endpoint_for_test(endpoint("127.0.0.1:46378"));
     assert!(shield.blocks_request_destination("127.1", 46378));
     assert!(shield.blocks_request_destination("0.0.0.0", 46378));
-    shield.protect_capture_endpoint(endpoint("0.0.0.0:46378"));
+    shield.protect_capture_endpoint_for_test(endpoint("0.0.0.0:46378"));
     assert!(shield.blocks_address("127.0.0.2:46378".parse().unwrap()));
     assert!(!shield.blocks_address("[::1]:46378".parse().unwrap()));
     assert!(!shield.blocks_address("192.0.2.22:46378".parse().unwrap()));
-    shield.protect_capture_endpoint(endpoint("[::ffff:0.0.0.0]:46378"));
+    shield.protect_capture_endpoint_for_test(endpoint("[::ffff:0.0.0.0]:46378"));
     assert!(shield.blocks_address("127.0.0.2:46378".parse().unwrap()));
     assert!(!shield.blocks_address("[::1]:46378".parse().unwrap()));
 }
@@ -921,7 +921,7 @@ async fn ipv6_only_capture_leaves_an_unrelated_ipv4_listener_accessible() {
     assert!(bound.endpoint.ipv6_only);
     let port = bound.endpoint.address.port();
     let mut shield = crate::admin_shield::AdminShield::new(9090, "").unwrap();
-    shield.protect_capture_endpoint(bound.endpoint);
+    shield.protect_capture_endpoint_for_test(bound.endpoint);
     assert!(shield.blocks_address(SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port))));
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     assert!(!shield.blocks_address(address));
@@ -1241,7 +1241,7 @@ async fn wire_source_failure_refuses_later_collectors_but_sink_gaps_allow_reconn
     eof(&mut active).await;
     assert_eq!(bus.counters.wire_source_errors.load(Ordering::Relaxed), 1);
     eof(&mut TcpStream::connect(address).await.unwrap()).await;
-    let mut websocket = TcpStream::connect(runtime.admin_address.unwrap())
+    let mut websocket = TcpStream::connect(runtime.admin_address().unwrap())
         .await
         .unwrap();
     websocket.write_all(b"GET /admin/capture HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nAuthorization: Bearer wire-failure-test\r\n\r\n").await.unwrap();
@@ -1386,7 +1386,7 @@ async fn pcapng_source_failure_is_explicit_for_existing_and_later_collectors() {
                 .any(|b| b == id.runtime_id.as_bytes())
         );
     }
-    let mut ws = TcpStream::connect(runtime.admin_address.unwrap())
+    let mut ws = TcpStream::connect(runtime.admin_address().unwrap())
         .await
         .unwrap();
     ws.write_all(b"GET /admin/capture HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nAuthorization: Bearer pcapng-failure-test\r\n\r\n").await.unwrap();
@@ -1462,7 +1462,7 @@ async fn native_wire_acquisition_excludes_unrelated_and_live_export_transports()
         .unwrap()
         .with_root_certificates(roots)
         .with_no_client_auth();
-    let admin = runtime.admin_address.unwrap();
+    let admin = runtime.admin_address().unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let wss_address = listener.local_addr().unwrap();
     let bridge = tokio::spawn(async move {

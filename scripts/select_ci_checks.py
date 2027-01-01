@@ -313,8 +313,6 @@ EMBEDDED_PROXY_INPUTS = {"install.sh", "contrib/codex-command.sh", "contrib/safe
 PROXY_LIBRARY_TEST_INPUTS = {
     "proxy/src/host_platform/tests.rs",
     "proxy/src/http_proxy/vz_stop_tests.rs",
-    "proxy/src/tls_identity/tests.rs",
-    "proxy/src/tls_identity/server/tests.rs",
 }
 DELEGATED_EXPIRY_TEST = "proxy/runtime/tests/delegated_credential_expiry.rs"
 
@@ -327,6 +325,7 @@ RUNTIME_INTEGRATION_TARGETS = (
     "runtime_services",
     "runtime_http",
     "runtime_host",
+    "runtime_proxy",
     "admin_transport",
     "audit",
     "circuit_persistence_close",
@@ -344,11 +343,30 @@ RUNTIME_INTEGRATION_TARGETS = (
 )
 
 RUNTIME_INTEGRATION_INPUTS = {
+    "proxy/component-tests/http-proxy.rs": ("runtime_proxy",),
     "proxy/component-tests/runtime/runtime_controls.rs": ("runtime_controls",),
     "proxy/component-tests/runtime/runtime_credentials.rs": ("runtime_credentials",),
     "proxy/component-tests/runtime/runtime_host.rs": ("runtime_host",),
     "proxy/component-tests/runtime/runtime_http.rs": ("runtime_http",),
+    "proxy/component-tests/runtime/runtime_proxy.rs": ("runtime_proxy",),
     "proxy/component-tests/runtime/runtime_services.rs": ("runtime_services",),
+    "proxy/src/admin_listener/commander_tests.rs": ("runtime_proxy",),
+    "proxy/src/admin_listener/mutation_tests.rs": ("runtime_proxy",),
+    "proxy/src/admin_listener/stats_tests.rs": ("runtime_proxy",),
+    "proxy/src/audit_runtime_tests.rs": ("runtime_proxy",),
+    "proxy/src/connection_events/novelty/tests.rs": ("runtime_proxy",),
+    "proxy/src/connection_events/novelty/tests/origin_ip.rs": ("runtime_proxy",),
+    "proxy/src/connection_events/tests.rs": ("runtime_proxy",),
+    "proxy/src/listener_reload_tests.rs": ("runtime_proxy",),
+    "proxy/src/observations/tests.rs": ("runtime_proxy",),
+    "proxy/src/packet_capture/pcapng/tests.rs": ("runtime_proxy",),
+    "proxy/src/packet_capture/pcapng/tests/native_tls.rs": ("runtime_proxy",),
+    "proxy/src/packet_capture/tests.rs": ("runtime_proxy",),
+    "proxy/src/prompt_injection/exposure/tests.rs": ("runtime_proxy",),
+    "proxy/src/prompt_injection/tests.rs": ("runtime_proxy",),
+    "proxy/src/tls_identity/server/tests.rs": ("runtime_proxy",),
+    "proxy/src/tls_identity/tests.rs": ("runtime_proxy",),
+    "proxy/src/traffic_view_runtime_tests.rs": ("runtime_proxy",),
     "proxy/tests/admin_audit_source.json": ("admin_transport",),
     "proxy/tests/admin_budgets.rs": ("runtime_controls",),
     "proxy/tests/admin_budgets_oracle.py": ("runtime_controls",),
@@ -467,8 +485,6 @@ def runtime_integration_targets(paths: list[str]) -> list[str]:
 
 
 RUNTIME_PRIVATE_TEST_INPUTS = {
-    "proxy/src/observations/tests.rs",
-    "proxy/src/traffic_view_runtime_tests.rs",
     "proxy/component-tests/runtime/network_trace.rs",
     *(f"proxy/component-tests/runtime/agent_api/{name}.rs" for name in (
         "agent_api", "agent_api_agents", "agent_api_declarations", "agent_api_explain",
@@ -669,7 +685,7 @@ def focused_native_checks(paths: list[str], head: str) -> dict[str, bool]:
                   ("safeyolo-operator-cli", "proxy/src/operator_cli/"),
                   ("safeyolo-policy", "proxy/src/policy/"),
                   ("safeyolo-circuits", "proxy/src/circuits/"))
-    runtime_only_tests = RUNTIME_PRIVATE_TEST_INPUTS | PROXY_LIBRARY_TEST_INPUTS
+    runtime_only_tests = RUNTIME_PRIVATE_TEST_INPUTS | PROXY_LIBRARY_TEST_INPUTS | set(RUNTIME_INTEGRATION_INPUTS)
     changed = {package for package, prefix in components if any(path.startswith(prefix) and path not in runtime_only_tests for path in paths)}
     production_changed = {package for package, prefix in components
                           if any(path.startswith(prefix) and path not in runtime_only_tests
@@ -689,7 +705,7 @@ def focused_native_checks(paths: list[str], head: str) -> dict[str, bool]:
         selected["component_tests"] = True
     component_paths = tuple(prefix for _, prefix in components)
     # Existing jobs own these private tests and the focused Project adapters.
-    separately_tested_paths = PROXY_LIBRARY_TEST_INPUTS | {
+    separately_tested_paths = PROXY_LIBRARY_TEST_INPUTS | set(RUNTIME_INTEGRATION_INPUTS) | {
         "proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway/task_action_tests.rs",
         "proxy/src/project/reconciliation.rs", "proxy/src/project/contributions.rs",
     }

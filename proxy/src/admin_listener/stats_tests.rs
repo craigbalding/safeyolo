@@ -29,7 +29,7 @@ pub(super) fn config(directory: &Path) -> Config {
 
 fn seed(runtime: &Runtime) {
     for host in ["first.invalid", "second.invalid"] {
-        runtime.circuits.force_open(host, 0.).unwrap();
+        runtime.circuits().force_open(host, 0.).unwrap();
     }
     runtime
         .test_context
@@ -94,7 +94,7 @@ async fn stats_at(runtime: &Runtime, path: &str, authorized: bool) -> (u16, Valu
     let request =
         format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{auth}\r\n");
     let (status, body) = exchange(
-        TcpStream::connect(runtime.admin_address.unwrap())
+        TcpStream::connect(runtime.admin_address().unwrap())
             .await
             .unwrap(),
         request.as_bytes(),
@@ -105,7 +105,7 @@ async fn stats_at(runtime: &Runtime, path: &str, authorized: bool) -> (u16, Valu
 
 fn states(runtime: &Runtime) -> Value {
     runtime
-        .circuits
+        .circuits()
         .snapshot(crate::circuit_runtime::now())
         .unwrap()["states"]
         .clone()
@@ -253,7 +253,7 @@ async fn authenticated_stats_share_counters_and_reached_read_effects_across_relo
         ]
     );
     let (status, _) = exchange(
-        TcpStream::connect(runtime.admin_address.unwrap())
+        TcpStream::connect(runtime.admin_address().unwrap())
             .await
             .unwrap(),
         b"GET /metrics HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
@@ -264,7 +264,7 @@ async fn authenticated_stats_share_counters_and_reached_read_effects_across_relo
         "GET /metrics HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {TOKEN}\r\nConnection: close\r\n\r\n"
     );
     let (status, metrics_bytes) = exchange(
-        TcpStream::connect(runtime.admin_address.unwrap())
+        TcpStream::connect(runtime.admin_address().unwrap())
             .await
             .unwrap(),
         auth_metrics.as_bytes(),
@@ -425,7 +425,7 @@ async fn expiring_access_api_renews_a_declaration_and_audits_without_exposing_it
     );
     let send = || async {
         exchange(
-            TcpStream::connect(runtime.admin_address.unwrap())
+            TcpStream::connect(runtime.admin_address().unwrap())
                 .await
                 .unwrap(),
             request.as_bytes(),

@@ -13,6 +13,7 @@ use tokio::{
 
 const LIMIT: Duration = Duration::from_secs(5);
 
+#[path = "tests/origin_ip.rs"]
 mod origin_ip;
 
 fn key(agent: &str, destination: &str) -> Key {
@@ -49,10 +50,7 @@ fn session(cert: char, spki: Option<char>) -> TlsSession {
 
 #[test]
 fn fifo_repeats_eviction_and_tls_after_eviction_are_bounded() {
-    let mut history = History {
-        capacity: 2,
-        ..History::default()
-    };
+    let mut history = History::with_capacity(2);
     let a = key("alice", "a.invalid:443");
     let b = key("alice", "b.invalid:443");
     let c = key("bob", "a.invalid:443");
@@ -77,7 +75,7 @@ fn fifo_repeats_eviction_and_tls_after_eviction_are_bounded() {
     assert!(history.destination(&a, observation("a2")).is_none());
     assert!(history.destination(&c, observation("c1")).is_some());
     assert!(
-        !history.entries.contains_key(&a),
+        !history.contains_key_for_test(&a),
         "repetition does not refresh FIFO age"
     );
     assert!(
@@ -98,15 +96,15 @@ fn fifo_repeats_eviction_and_tls_after_eviction_are_bounded() {
             .negotiation(&a, "a.invalid", &changed, observation("new-baseline"))
             .is_none()
     );
-    assert_eq!(history.entries.len(), 2);
-    assert_eq!(history.oldest.len(), 2);
-    assert!(!history.entries.contains_key(&b));
+    assert_eq!(history.entries_len_for_test(), 2);
+    assert_eq!(history.oldest_len_for_test(), 2);
+    assert!(!history.contains_key_for_test(&b));
     assert_eq!(
-        Destination::new("ORIGIN.INVALID.", 443, "direct").authority,
+        Destination::new("ORIGIN.INVALID.", 443, "direct").authority_for_test(),
         "origin.invalid:443"
     );
     assert_eq!(
-        Destination::new("2001:0db8::1", 443, "direct").authority,
+        Destination::new("2001:0db8::1", 443, "direct").authority_for_test(),
         "[2001:db8::1]:443"
     );
 }
@@ -991,10 +989,7 @@ fn client_hello(ja3: char) -> ClientHello {
 
 #[test]
 fn client_fingerprint_history_shares_fifo_and_skips_invalid_metadata() {
-    let mut history = History {
-        capacity: 2,
-        ..History::default()
-    };
+    let mut history = History::with_capacity(2);
     let a = client_hello('a');
     let b = client_hello('b');
     assert!(
@@ -1047,7 +1042,7 @@ fn client_fingerprint_history_shares_fifo_and_skips_invalid_metadata() {
             .is_none()
     );
     assert!(
-        !history.entries.contains_key(&Key::Client("alice".into())),
+        !history.contains_key_for_test(&Key::Client("alice".into())),
         "repetition does not refresh FIFO age"
     );
     assert!(
@@ -1057,8 +1052,8 @@ fn client_fingerprint_history_shares_fifo_and_skips_invalid_metadata() {
             .previous
             .is_none()
     );
-    assert_eq!(history.entries.len(), 2);
-    assert_eq!(history.oldest.len(), 2);
+    assert_eq!(history.entries_len_for_test(), 2);
+    assert_eq!(history.oldest_len_for_test(), 2);
 }
 
 // Rustls randomizes extension order, which intentionally changes JA3. Fix only
@@ -1411,18 +1406,15 @@ async fn native_incomplete_and_unsupported_client_hellos_do_not_establish_histor
         .connection_events
         .as_ref()
         .unwrap()
-        .novelty
+        .novelty_for_test()
         .lock()
         .unwrap();
-    assert!(!history.entries.contains_key(&Key::Client("alice".into())));
+    assert!(!history.contains_key_for_test(&Key::Client("alice".into())));
 }
 
 #[test]
 fn origin_spki_history_requires_measured_pairs_and_shares_finite_fifo() {
-    let mut history = History {
-        capacity: 3,
-        ..History::default()
-    };
+    let mut history = History::with_capacity(3);
     let destination = Destination::new("ORIGIN.INVALID.", 443, "direct");
     let a = "192.0.2.1".parse().unwrap();
     let b = "2001:db8::2".parse().unwrap();
@@ -1484,7 +1476,7 @@ fn origin_spki_history_requires_measured_pairs_and_shares_finite_fifo() {
                 .is_none()
         );
         assert_eq!(
-            history.entries.len(),
+            history.entries_len_for_test(),
             1,
             "{field} cannot establish an association"
         );
@@ -1501,7 +1493,7 @@ fn origin_spki_history_requires_measured_pairs_and_shares_finite_fifo() {
             )
             .is_none()
     );
-    assert_eq!(history.entries.len(), 1);
+    assert_eq!(history.entries_len_for_test(), 1);
     let changed = history
         .origin_spki(
             "alice",
@@ -1545,8 +1537,8 @@ fn origin_spki_history_requires_measured_pairs_and_shares_finite_fifo() {
         "choose the most recently inserted retained IP"
     );
     history.client_fingerprint("bob", &client_hello('a'), observation("bob-client"));
-    assert_eq!(history.entries.len(), 3);
-    assert!(!history.entries.contains_key(&Key::OriginSpki {
+    assert_eq!(history.entries_len_for_test(), 3);
+    assert!(!history.contains_key_for_test(&Key::OriginSpki {
         agent: "alice".into(),
         spki_sha256: "b".repeat(64),
         ip: a
@@ -1576,7 +1568,10 @@ fn origin_spki_history_requires_measured_pairs_and_shares_finite_fifo() {
             .is_none(),
         "no retained key is a fresh baseline"
     );
-    assert_eq!(history.entries.len(), history.oldest.len());
+    assert_eq!(
+        history.entries_len_for_test(),
+        history.oldest_len_for_test()
+    );
 }
 
 fn spki_ip_indicators(rows: &[Value]) -> Vec<&Value> {
@@ -1927,10 +1922,7 @@ fn assert_client_destination_links(rows: &[Value]) {
 
 #[test]
 fn client_destination_history_normalizes_and_keeps_interleaved_pairs_until_shared_eviction() {
-    let mut history = History {
-        capacity: 6,
-        ..History::default()
-    };
+    let mut history = History::with_capacity(6);
     let a = observation("client-a")
         .with_client_fingerprint(&client_hello('a'))
         .unwrap();
@@ -1962,7 +1954,7 @@ fn client_destination_history_normalizes_and_keeps_interleaved_pairs_until_share
             assert!(evidence.valid(Some("upstream")));
         }
     }
-    assert_eq!(history.entries.len(), 6);
+    assert_eq!(history.entries_len_for_test(), 6);
     assert!(
         history
             .client_destination(
@@ -1974,7 +1966,7 @@ fn client_destination_history_normalizes_and_keeps_interleaved_pairs_until_share
             .is_none()
     );
     assert_eq!(
-        history.entries.len(),
+        history.entries_len_for_test(),
         6,
         "missing fingerprints consume no history"
     );
@@ -2020,7 +2012,7 @@ fn client_destination_history_normalizes_and_keeps_interleaved_pairs_until_share
             )
             .is_none()
     );
-    assert_eq!(history.entries.len(), 6);
+    assert_eq!(history.entries_len_for_test(), 6);
 }
 
 #[tokio::test]
@@ -2180,10 +2172,10 @@ async fn native_client_destination_reused_tls_keeps_its_fingerprint_across_paren
             .connection_events
             .as_ref()
             .unwrap()
-            .novelty
+            .novelty_for_test()
             .lock()
             .unwrap();
-        history.capacity = 1;
+        history.set_capacity_for_test(1);
         history.destination(&key("alice", "evict.invalid:80"), observation("eviction"));
     }
     // Closing these already compared attempts must not recreate evicted pairs.

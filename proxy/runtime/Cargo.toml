@@ -9,9 +9,6 @@ license-file = "../../LICENSE"
 [features]
 runtime-tests = ["dep:toml"]
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("coord-runtime", "agent-api", "host-lifecycle", "jobs-signals"))'] }
-
 [lib]
 name = "safeyolo_proxy"
 path = "../src/lib.rs"
@@ -88,7 +85,7 @@ zstd.workspace = true
 safeyolo-http-proxy.workspace = true
 safeyolo-admin-api.workspace = true
 safeyolo-host-lifecycle.workspace = true
-safeyolo-jobs-signals.workspace = true
+safeyolo-jobs-signals = { workspace = true, features = ["runtime-tests"] }
 safeyolo-coord-runtime.workspace = true
 safeyolo-traffic-view = { workspace = true, features = ["runtime-tests"] }
 safeyolo-observations = { workspace = true, features = ["runtime-tests"] }
@@ -120,6 +117,10 @@ path = "../component-tests/runtime/runtime_http.rs"
 [[test]]
 name = "runtime_host"
 path = "../component-tests/runtime/runtime_host.rs"
+
+[[test]]
+name = "runtime_proxy"
+path = "../component-tests/runtime/runtime_proxy.rs"
 
 [[test]]
 name = "admin_transport"
