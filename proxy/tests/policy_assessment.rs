@@ -364,6 +364,10 @@ async fn later_policy_and_other_readers_do_not_become_an_assessment_oracle() {
         &format!("{source}\n[controls.network]\naction='warn'\n"),
     );
     let first = client(&f).call("assess_policy", &input).await.unwrap();
+    assert!(
+        first.get("decision_record").is_none(),
+        "private agent /policy/assess must not expose operator decision_record: {first}"
+    );
     let secret = "later-unapproved-private-service-and-password";
     f.apply(&format!("{}\n[private]\npassword='{secret}'\n[agents.peer.services.hidden]\ncapability='hidden-capability'\ntoken='private-reference'\n",f.source())).await;
     let second = client(&f).call("assess_policy", &input).await.unwrap();
@@ -602,14 +606,71 @@ async fn native_operator_view_escapes_source_and_leads_with_trusted_effects() {
         String::from_utf8_lossy(&output.stderr)
     );
     let text = String::from_utf8(output.stdout).unwrap();
-    assert!(text.starts_with("Trusted policy consequences:"));
-    assert!(text.contains("Enforcement is disabled"));
-    assert!(text.find("Enforcement is disabled").unwrap() < text.find("exact diff").unwrap());
     assert!(
-        text.find("run-scoped credential approvals").unwrap() < text.find("exact diff").unwrap()
+        text.starts_with("Policy candidate assessment"),
+        "expected DecisionRecord Tier-1 card, got:\n{text}"
     );
+    assert!(text.contains("Disable network enforcement"), "{text}");
+    assert!(text.contains("Enforcement is disabled"), "{text}");
+    assert!(text.contains("run-scoped credential approvals"), "{text}");
     assert!(!text.contains('\u{1b}') && !text.contains('\u{202e}'));
-    assert!(text.contains("untrusted") && text.contains("base matches active"));
+    assert!(
+        !text.contains("input identity:") && !text.contains("exact diff:"),
+        "default Tier-1 output must not dump raw evidence tree:\n{text}"
+    );
+
+    let with_diff = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        .arg("--instance-dir")
+        .arg(f.root.path())
+        .args(["policy", "assess", &id])
+        .arg(&path)
+        .arg("--diff")
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        with_diff.status.success(),
+        "{}",
+        String::from_utf8_lossy(&with_diff.stderr)
+    );
+    let diff_text = String::from_utf8(with_diff.stdout).unwrap();
+    assert!(
+        diff_text.contains("Details: Policy candidate assessment"),
+        "{diff_text}"
+    );
+    assert!(
+        diff_text.contains("Base matches active policy: yes"),
+        "{diff_text}"
+    );
+    assert!(
+        diff_text.contains("Redacted TOML diff (untrusted authored source"),
+        "{diff_text}"
+    );
+    assert!(diff_text.contains("+enabled=false"), "{diff_text}");
+    assert!(
+        diff_text.find("Enforcement is disabled").unwrap()
+            < diff_text.find("Redacted TOML diff").unwrap()
+    );
+    assert!(!diff_text.contains('\u{1b}') && !diff_text.contains('\u{202e}'));
+
+    let as_json = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        .arg("--instance-dir")
+        .arg(f.root.path())
+        .args(["policy", "assess", &id])
+        .arg(&path)
+        .arg("--json")
+        .output()
+        .await
+        .unwrap();
+    assert!(as_json.status.success());
+    let parsed: Value = serde_json::from_slice(&as_json.stdout).unwrap();
+    assert_eq!(parsed["valid"], true);
+    assert_eq!(
+        parsed["decision_record"]["title"],
+        "Policy candidate assessment"
+    );
+    assert!(parsed["input_identity"].is_object());
+    assert!(parsed["exact_diff"]["after"].is_string());
     f.stop().await;
 }
 

@@ -8373,10 +8373,33 @@
     },
     {
       "path": "policy assess",
-      "args": "SNAPSHOT_REQUEST_ID FILE [--json]",
+      "args": "SNAPSHOT_REQUEST_ID FILE [--details] [--diff] [--json]",
       "purpose": "Assess a candidate against a retained policy snapshot.",
       "aliases": [],
-      "options": [],
+      "options": [
+        [
+          [
+            "--details"
+          ],
+          null,
+          "Show Tier-2 assessment details.",
+          {
+            "required": false,
+            "repeatable": false
+          }
+        ],
+        [
+          [
+            "--diff"
+          ],
+          null,
+          "Show Tier-2 details and the exact redacted TOML diff.",
+          {
+            "required": false,
+            "repeatable": false
+          }
+        ]
+      ],
       "example": "policy assess SNAPSHOT_REQUEST_ID selection.json",
       "effects": "Compares FILE with the selected retained policy snapshot. Use the result to review the candidate before activation.",
       "json": true,
@@ -8388,7 +8411,7 @@
     },
     {
       "path": "policy restore",
-      "args": "APPROVAL_ID --operation-id req-ID [--json]",
+      "args": "APPROVAL_ID --operation-id req-ID [--details] [--diff] [--json]",
       "purpose": "Prepare a policy snapshot restore for review.",
       "aliases": [],
       "options": [
@@ -8400,6 +8423,28 @@
           "If you lose the reply, retry with this ID and the original inputs.",
           {
             "required": true,
+            "repeatable": false
+          }
+        ],
+        [
+          [
+            "--details"
+          ],
+          null,
+          "Show Tier-2 assessment details.",
+          {
+            "required": false,
+            "repeatable": false
+          }
+        ],
+        [
+          [
+            "--diff"
+          ],
+          null,
+          "Show Tier-2 details and the exact redacted TOML diff.",
+          {
+            "required": false,
             "repeatable": false
           }
         ]

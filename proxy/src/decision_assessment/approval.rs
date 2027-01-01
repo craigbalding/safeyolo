@@ -1323,12 +1323,140 @@ fn assess_approval_inner(policy: &Policy, view: &Value, for_explanation: bool) -
                 kind == "coord_access",
             )
         }
+        "policy_change"
+            if view["assessment"].is_object()
+                && view["assessment"]["availability"] != "unavailable" =>
+        {
+            let mut record = super::policy_diff::assess_policy_assessment_record(
+                &view["assessment"],
+                "Policy change",
+                Some(status.clone()),
+            );
+            record.decision_id = view["authority_digest"]
+                .as_str()
+                .unwrap_or(approval_id)
+                .to_owned();
+            if view["observed_policy_state"]["saved_matches_active"] == false {
+                record.analysis_complete = false;
+                push_unique_gap(
+                    &mut record.gaps,
+                    AssessmentGap {
+                        kind: GapKind::Other,
+                        message: "Saved policy.toml differs from the running proxy policy.".into(),
+                    },
+                );
+            }
+            let stale_inputs = view["reviewed_inputs_match_current"] == false
+                || matches!(status, DecisionStatus::Stale { .. });
+            if stale_inputs {
+                record.analysis_complete = false;
+                push_unique_gap(
+                    &mut record.gaps,
+                    AssessmentGap {
+                        kind: GapKind::Other,
+                        message: "Policy, adopted inputs, or grants changed since this candidate was submitted; a fresh candidate is required.".into(),
+                    },
+                );
+                for section in &mut record.evidence.extra_sections {
+                    if section.heading == "Assessment state" {
+                        for line in &mut section.lines {
+                            if let Some(rest) = line.strip_prefix("Base matches active policy: ") {
+                                *line = format!("Base matched active policy at submission: {rest}");
+                            } else if let Some(rest) =
+                                line.strip_prefix("Base matches saved policy: ")
+                            {
+                                *line = format!("Base matched saved policy at submission: {rest}");
+                            }
+                        }
+                    }
+                }
+            }
+            let mut id_lines = vec![format!("Approval ID: {approval_id}")];
+            if let Some(req_id) = view["request_id"].as_str()
+                && req_id != approval_id
+            {
+                id_lines.push(format!("Request ID: {req_id}"));
+            }
+            if let Some(digest) = view["authority_digest"].as_str() {
+                id_lines.push(format!("Authority digest: {digest}"));
+            }
+            if !actor_id.is_empty() {
+                id_lines.push(format!("Agent: {actor_name} ({actor_id})"));
+            }
+            if let Some(created) = view["created_at"].as_str() {
+                id_lines.push(format!("Requested at: {}", format_utc_minute(created)));
+            }
+            if let Some(saved_matches) =
+                view["observed_policy_state"]["saved_matches_active"].as_bool()
+            {
+                id_lines.push(format!(
+                    "Saved policy matches active policy: {}",
+                    if saved_matches { "yes" } else { "no" }
+                ));
+            }
+            if let Some(matches_current) = view["reviewed_inputs_match_current"].as_bool() {
+                id_lines.push(format!(
+                    "Reviewed inputs match current policy: {}",
+                    if matches_current { "yes" } else { "no" }
+                ));
+            }
+            record.evidence.extra_sections.insert(
+                0,
+                EvidenceSection {
+                    heading: "Request".into(),
+                    lines: id_lines,
+                },
+            );
+            if matches!(status, DecisionStatus::Pending | DecisionStatus::Challenged) {
+                record.options = view["options"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|opt| opt["status"] == "available")
+                    .filter(|opt| !matches!(opt["id"].as_str(), Some("run" | "delegated_once")))
+                    .map(|opt| {
+                        let id = opt["id"].as_str().unwrap_or("approve").to_owned();
+                        let label = opt["effect"].as_str().unwrap_or(&id).to_owned();
+                        DecisionOption {
+                            key: "a".into(),
+                            label,
+                            id,
+                            extra_scope_note: None,
+                        }
+                    })
+                    .collect();
+            }
+            record.untrusted_context = if for_explanation {
+                None
+            } else {
+                extract_untrusted_context(view, actor_name)
+            };
+            record.acknowledgment = json!({
+                "approval_id": approval_id,
+                "authority_digest": view["authority_digest"],
+                "assessment_id": view["assessment"]["assessment_id"],
+                "candidate_revision": view["assessment"]["candidate_revision"],
+            });
+            return record;
+        }
         "policy_change" | "policy_snapshot" => {
             let summary = view["effect"]
                 .as_str()
                 .or_else(|| view["summary"].as_str())
                 .unwrap_or("Adopt policy change");
             allows.push(summary.to_owned());
+            let exact_diff_available = view["assessment"]["exact_diff"]["before"].is_string()
+                && view["assessment"]["exact_diff"]["after"].is_string();
+            if kind == "policy_change" && !view["assessment"].is_object() {
+                analysis_complete = false;
+                push_unique_gap(
+                    &mut gaps,
+                    AssessmentGap {
+                        kind: GapKind::Other,
+                        message: "Retained policy assessment and diff are unavailable.".into(),
+                    },
+                );
+            }
             (
                 if kind == "policy_snapshot" {
                     "Policy snapshot".to_owned()
@@ -1337,7 +1465,7 @@ fn assess_approval_inner(policy: &Policy, view: &Value, for_explanation: bool) -
                 },
                 DecisionSubject::PolicyDiff {
                     changed_sections: vec![kind.replace('_', " ")],
-                    exact_diff_available: true,
+                    exact_diff_available,
                 },
                 false,
             )
@@ -1941,5 +2069,84 @@ agent_id = "ag-22222222222222222222222222222222"
             "expected RemoteOwnerUnavailable gap, got: {:?}",
             record.gaps
         );
+    }
+
+    #[test]
+    fn policy_change_stale_and_explanation_and_missing_assessment_behave_honestly() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy_path = dir.path().join("policy.toml");
+        let policy = Policy::native_source(
+            "[hosts.\"*\"]\negress = \"deny\"\n",
+            &policy_path,
+            None,
+            1_700_000_000_000.0,
+        )
+        .unwrap();
+
+        let stale_view = json!({
+            "approval_id": "apr-11111111111111111111111111111111",
+            "status": "stale",
+            "agent": "worker",
+            "untrusted_reason_text": "please approve immediately",
+            "reviewed_inputs_match_current": false,
+            "action": {"kind": "policy_change", "agent": "worker"},
+            "assessment": {
+                "assessment_id": "assess-1",
+                "valid": true,
+                "current_state": {
+                    "base_matches_active": true,
+                    "base_matches_saved": true,
+                    "saved_matches_active": true,
+                    "captured_inputs_match_active": true
+                },
+                "structural_changes": [
+                    {"path": ["budget"], "change": "changed", "before": 40, "after": 60}
+                ]
+            }
+        });
+        let record = assess_approval_record(&policy, &stale_view);
+        assert!(matches!(record.status, DecisionStatus::Stale { .. }));
+        assert!(!record.analysis_complete);
+        assert!(
+            record
+                .gaps
+                .iter()
+                .any(|g| g.message.contains("fresh candidate is required")),
+            "{:?}",
+            record.gaps
+        );
+        let state_section = record
+            .evidence
+            .extra_sections
+            .iter()
+            .find(|s| s.heading == "Assessment state")
+            .unwrap();
+        assert!(
+            !state_section
+                .lines
+                .iter()
+                .any(|l| l == "Base matches active policy: yes"),
+            "stale approval must not claim base still matches active policy: {:?}",
+            state_section.lines
+        );
+
+        let explained = assess_approval_explanation_record(&policy, &stale_view);
+        assert!(explained.untrusted_context.is_none());
+
+        let missing_view = json!({
+            "approval_id": "apr-22222222222222222222222222222222",
+            "status": "expired",
+            "agent": "worker",
+            "action": {"kind": "policy_change", "agent": "worker"}
+        });
+        let missing = assess_approval_record(&policy, &missing_view);
+        assert!(!missing.analysis_complete);
+        assert!(matches!(
+            missing.subject,
+            DecisionSubject::PolicyDiff {
+                exact_diff_available: false,
+                ..
+            }
+        ));
     }
 }

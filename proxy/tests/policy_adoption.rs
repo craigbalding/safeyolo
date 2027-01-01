@@ -438,15 +438,83 @@ async fn restore_explains_intervening_work_and_never_overwrites_a_newer_base() {
     assert_eq!(decide(&f, &restore_op, "approve").await["status"], "stale");
     assert_eq!(f.source(), newer);
     // A new explicit restore presents the intervening diff to a new decision.
+    fs::write(
+        f.root.path().join("config.toml"),
+        format!(
+            "admin_port={}\nadmin_api_token_file='admin_token'\npolicy_file='policy.toml'\n",
+            f.admin
+        ),
+    )
+    .unwrap();
     let next = operation();
-    let prepared = f
-        .admin(
-            "POST",
-            "/admin/policy/restore",
-            Some(json!({"operation_id":next,"approval_id":op})),
-        )
-        .await;
-    assert_eq!(prepared.status, 200, "{}", prepared.json());
+    let cli_restore = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        .arg("--instance-dir")
+        .arg(f.root.path())
+        .args(["policy", "restore", &op, "--operation-id", &next])
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        cli_restore.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cli_restore.stderr)
+    );
+    let cli_text = String::from_utf8(cli_restore.stdout).unwrap();
+    assert!(
+        cli_text.starts_with("Policy restore assessment"),
+        "expected DecisionRecord Tier-1 card:\n{cli_text}"
+    );
+    assert!(
+        cli_text.contains("Change request budget from 63 to 40"),
+        "{cli_text}"
+    );
+    assert!(cli_text.contains("Restore prepared: apr-"), "{cli_text}");
+    assert!(
+        !cli_text.contains("exact diff:") && !cli_text.contains("input identity:"),
+        "default restore output must not dump raw evidence tree:\n{cli_text}"
+    );
+
+    let cli_diff = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        .arg("--instance-dir")
+        .arg(f.root.path())
+        .args(["policy", "restore", &op, "--operation-id", &next, "--diff"])
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        cli_diff.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cli_diff.stderr)
+    );
+    let diff_text = String::from_utf8(cli_diff.stdout).unwrap();
+    assert!(
+        diff_text.contains("Details: Policy restore assessment"),
+        "{diff_text}"
+    );
+    assert!(
+        diff_text.contains("-budget=63") && diff_text.contains("+budget=40"),
+        "{diff_text}"
+    );
+
+    let cli_json = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        .arg("--instance-dir")
+        .arg(f.root.path())
+        .args(["policy", "restore", &op, "--operation-id", &next, "--json"])
+        .output()
+        .await
+        .unwrap();
+    assert!(cli_json.status.success());
+    let json_view: Value = serde_json::from_slice(&cli_json.stdout).unwrap();
+    assert_eq!(json_view["request_id"], next);
+    assert!(
+        json_view["approval_id"]
+            .as_str()
+            .unwrap()
+            .starts_with("apr-")
+    );
+    assert!(json_view["assessment"]["decision_record"].is_object());
+    assert!(json_view["assessment"]["input_identity"].is_object());
+
     assert_eq!(decide(&f, &next, "approve").await["status"], "approved");
     assert_eq!(f.source(), source);
     assert_eq!(live(&f).await["saved_matches_active"], true);
@@ -688,32 +756,52 @@ async fn normal_watch_renders_host_consequences_and_decides_exact_content() {
     )
     .replace("[agents.helper]", "[agents.helper]\nmemory_mb=768");
     let (op, _) = submit(&f, &id, &changed).await;
-    let mut terminal = operator_pty::Terminal::start(f.root.path(), &["watch", "--no-color"]);
-    terminal
-        .until(0, "PENDING APPROVALS: 1 (current state refreshed)")
-        .await;
-    terminal.send("1\n");
-    let rendered = terminal
-        .until(0, "Request #1 [choice / d / r / l / q]")
-        .await;
-    let changes = &rendered[rendered
-        .find("configured agents:")
-        .expect("worker effects precede the decision")..];
-    let changes = &changes[..changes
-        .find("authority:")
-        .expect("authority follows worker effects")];
-    assert!(changes.contains("helper") && changes.contains(HELPER_ID));
-    assert!(changes.contains("memory mb: 768"));
-    terminal.until(0, "Enforcement is disabled").await;
-    terminal
-        .until(0, "Exact policy changes (parsed values")
-        .await;
+    let mut terminal =
+        operator_pty::Terminal::start(f.root.path(), &["watch", "--no-follow", "--no-color"]);
+    let rendered = terminal.until(0, "Choice [l]: ").await;
+    assert!(
+        rendered.contains("Approval #1 — Policy change"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("Disable network enforcement"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("Change request budget from 40 to 60"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("agents.helper.memory_mb") && rendered.contains("768"),
+        "{rendered}"
+    );
+    assert!(
+        !rendered.contains("\u{1b}[2J"),
+        "raw ANSI escape must never reach terminal: {rendered}"
+    );
     let mark = terminal.mark();
-    terminal.send("approve apply\n");
-    terminal
-        .until(mark, "CANONICAL OUTCOME Request #1: approved")
-        .await;
-    terminal.finish().await;
+    terminal.send("d\n");
+    let details_out = terminal.until(mark, "Details [b]: ").await;
+    assert!(
+        details_out.contains("[t] Redacted TOML diff"),
+        "Details must offer redacted TOML diff: {details_out}"
+    );
+    let mark = terminal.mark();
+    terminal.send("t\n");
+    let diff_out = terminal.until(mark, "Details [b]: ").await;
+    assert!(
+        diff_out.contains("Redacted TOML diff"),
+        "Pressing t must show redacted TOML diff: {diff_out}"
+    );
+    assert!(
+        !diff_out.contains("\u{1b}[2J"),
+        "raw ANSI escape must be stripped from redacted TOML diff: {diff_out}"
+    );
+    let mark = terminal.mark();
+    terminal.send("b\n");
+    terminal.until(mark, "Choice [l]: ").await;
+    terminal.send("a\n");
+    terminal.wait_success().await;
     assert_eq!(f.source(), changed);
     assert_eq!(live(&f).await["saved_matches_active"], true);
     assert_eq!(
@@ -821,27 +909,52 @@ async fn host_scope_expansion_is_reviewed_inline_and_rejection_or_staleness_cann
             let (addition, _) = submit(&f, &base, &initial).await;
             let mut terminal =
                 operator_pty::Terminal::start(f.root.path(), &["watch", "--no-color"]);
-            terminal
-                .until(0, "PENDING APPROVALS: 1 (current state refreshed)")
-                .await;
-            terminal.send("1\n");
-            let rendered = terminal
-                .until(0, "Request #1 [choice / d / r / l / q]")
-                .await;
-            assert!(rendered.contains("Add host binding owned:"), "{rendered}");
-            assert!(rendered.contains("Authority recipient: agent worker"));
-            assert!(rendered.contains("Granted operation restart:"));
-            assert!(rendered.contains("principal: uid:1000"));
-            assert!(rendered.contains("Call limit: 2"));
-            assert!(rendered.contains("credential custody:"));
-            assert!(rendered.contains("fixed-demo-restart?UNTRUSTED PATH LABEL"));
-            assert!(!rendered.contains("/target/package/operations/"));
-            assert!(!rendered.contains("BEGIN CERTIFICATE"));
+            let rendered = terminal.until(0, "Choice [l]: ").await;
+            assert!(
+                rendered.contains("Host binding added — owned:"),
+                "{rendered}"
+            );
+            assert!(
+                rendered.contains("worker -> target owned-review-target"),
+                "{rendered}"
+            );
+            assert!(
+                rendered.contains("restart (call limit 2, principal uid:1000)"),
+                "{rendered}"
+            );
+            assert!(!rendered.contains("BEGIN CERTIFICATE"), "{rendered}");
+            assert!(
+                !rendered.contains("unrelated retained source detail"),
+                "{rendered}"
+            );
+            let mark = terminal.mark();
+            terminal.send("d\n");
+            let details_out = terminal.until(mark, "Details [b]: ").await;
+            assert!(
+                details_out.contains("Transport: HTTPS to 127.0.0.1:"),
+                "{details_out}"
+            );
+            assert!(
+                details_out.contains("pinned certificate; SHA256 of PEM:"),
+                "{details_out}"
+            );
+            assert!(details_out.contains("Credential custody:"), "{details_out}");
+            assert!(!details_out.contains("BEGIN CERTIFICATE"), "{details_out}");
+            assert!(
+                details_out.contains("Operation restart executable: ")
+                    && details_out.contains("fixed-demo-restart UNTRUSTED PATH LABEL"),
+                "sanitized executable must be visible in details: {details_out}"
+            );
+            assert!(
+                !details_out.contains("\rUNTRUSTED PATH LABEL"),
+                "embedded CR injection must not appear in details: {details_out:?}"
+            );
+            let mark = terminal.mark();
+            terminal.send("b\n");
+            terminal.until(mark, "Choice [l]: ").await;
             let mark = terminal.mark();
             terminal.send("r\n");
-            terminal
-                .until(mark, "CANONICAL OUTCOME Request #1: rejected")
-                .await;
+            terminal.until(mark, "Rejected.").await;
             terminal.finish().await;
             assert_eq!(
                 client(&f, "worker")
@@ -894,37 +1007,65 @@ async fn host_scope_expansion_is_reviewed_inline_and_rejection_or_staleness_cann
         if decision == "reject" {
             let mut terminal =
                 operator_pty::Terminal::start(f.root.path(), &["watch", "--no-color"]);
-            terminal
-                .until(0, "PENDING APPROVALS: 1 (current state refreshed)")
-                .await;
-            terminal.send("1\n");
-            let rendered = terminal
-                .until(0, "Request #1 [choice / d / r / l / q]")
-                .await;
+            let rendered = terminal.until(0, "Choice [l]: ").await;
             assert!(
-                rendered.contains("owned-review-target")
-                    && rendered.contains("principal: uid:1000")
+                rendered.contains(
+                    "Host binding owned: restart argument wait changed from [5] to [5,6]"
+                ),
+                "{rendered}"
             );
-            assert!(rendered.contains("Authority recipient: agent worker"));
-            assert!(rendered.contains("Target control channel: HTTPS to 127.0.0.1:"));
-            assert!(rendered.contains("pinned certificate; SHA256 of PEM:"));
-            assert!(!rendered.contains("BEGIN CERTIFICATE"));
-            assert!(!rendered.contains("Unix seconds"));
-            assert!(!rendered.contains("\"saved_source_revision\":"));
-            assert!(!rendered.contains("\"run_id\":"));
-            assert!(rendered.contains("Saved policy matches running policy: true"));
-            assert!(rendered.contains("(UTC)"));
-            assert!(rendered.contains("fixed-demo-restart?UNTRUSTED PATH LABEL"));
-            assert!(rendered.contains("/host_bindings/owned/target/issuers/"));
-            assert!(rendered.contains("/arguments/wait/1"));
-            assert!(rendered.contains("Before: absent") && rendered.contains("After: 6"));
-            assert!(rendered.contains("expires at:") && rendered.contains("credential custody:"));
-            assert!(!rendered.contains("unrelated retained source detail"));
-            assert!(!rendered.contains("authorized projection:"));
+            assert!(!rendered.contains("BEGIN CERTIFICATE"), "{rendered}");
+            assert!(
+                !rendered.contains("\"saved_source_revision\":"),
+                "{rendered}"
+            );
+            assert!(!rendered.contains("\"run_id\":"), "{rendered}");
+            assert!(
+                !rendered.contains("unrelated retained source detail"),
+                "{rendered}"
+            );
+            assert!(!rendered.contains("authorized projection:"), "{rendered}");
             assert!(
                 !rendered.contains("host_operations/"),
                 "duplicate model projections must stay in explicit evidence"
             );
+            let mark = terminal.mark();
+            terminal.send("d\n");
+            let details_out = terminal.until(mark, "Details [b]: ").await;
+            assert!(
+                details_out.contains("owned-review-target")
+                    && details_out.contains("principal uid:1000"),
+                "{details_out}"
+            );
+            assert!(
+                details_out.contains("worker -> target owned-review-target"),
+                "{details_out}"
+            );
+            assert!(
+                details_out.contains("Transport: HTTPS to 127.0.0.1:"),
+                "{details_out}"
+            );
+            assert!(
+                details_out.contains("pinned certificate; SHA256 of PEM:"),
+                "{details_out}"
+            );
+            assert!(
+                details_out.contains("Saved policy matches active policy: yes"),
+                "{details_out}"
+            );
+            assert!(
+                details_out.contains("Grant expires:")
+                    && details_out.contains("Credential custody:"),
+                "{details_out}"
+            );
+            assert!(!details_out.contains("BEGIN CERTIFICATE"), "{details_out}");
+            assert!(
+                !details_out.contains("unrelated retained source detail"),
+                "{details_out}"
+            );
+            let mark = terminal.mark();
+            terminal.send("b\n");
+            terminal.until(mark, "Choice [l]: ").await;
             let structured = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
                 .args([
                     "--instance-dir",
@@ -954,9 +1095,7 @@ async fn host_scope_expansion_is_reviewed_inline_and_rejection_or_staleness_cann
             let (other, _) = submit(&f, &id, &source.replace("budget=40", "budget=41")).await;
             let mark = terminal.mark();
             terminal.send("r\n");
-            terminal
-                .until(mark, "CANONICAL OUTCOME Request #1: rejected")
-                .await;
+            terminal.until(mark, "Rejected.").await;
             terminal.finish().await;
             assert_eq!(
                 client(&f, "worker")

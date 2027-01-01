@@ -2,7 +2,7 @@
 
 use std::{
     ffi::OsString,
-    io::Write,
+    io::{IsTerminal, Write},
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::Duration,
@@ -566,19 +566,110 @@ async fn builtin(
             .await
             .map(|_| ()),
         (Handler::PolicyCheck, [path]) => check(Path::new(path), &policy_directory(config)?),
-        (Handler::PolicyAssess, [snapshot, path]) => {
+        (Handler::PolicyAssess, args) => {
+            let mut positional = Vec::new();
+            let mut show_details = false;
+            let mut show_diff = false;
+            let mut after_double_dash = false;
+            for arg in args {
+                if !after_double_dash && arg == "--" {
+                    after_double_dash = true;
+                    continue;
+                }
+                if !after_double_dash {
+                    match arg.as_str() {
+                        "--details" => {
+                            show_details = true;
+                            continue;
+                        }
+                        "--diff" => {
+                            show_diff = true;
+                            continue;
+                        }
+                        other if other.starts_with('-') => {
+                            return Err(format!("unknown option for policy assess: {other}").into());
+                        }
+                        _ => {}
+                    }
+                }
+                positional.push(arg.as_str());
+            }
+            let [snapshot, path] = positional.as_slice() else {
+                return Err("policy assess requires SNAPSHOT_REQUEST_ID FILE".into());
+            };
             let source = zeroize::Zeroizing::new(std::fs::read_to_string(path)?);
             let definitions = safeyolo_proxy::policy::capabilities::discover();
-            let result = admin(config,"/admin/policy/assess",Method::POST,
-                json!({"snapshot_request_id":snapshot,"source":source.as_str(),"definition_version":definitions["definition_version"]}),Duration::from_secs(60)).await?;
+            let result = admin(
+                config,
+                "/admin/policy/assess",
+                Method::POST,
+                json!({"snapshot_request_id":snapshot,"source":source.as_str(),"definition_version":definitions["definition_version"]}),
+                Duration::from_secs(60),
+            )
+            .await?;
             if safeyolo_proxy::operator_output::json_requested() {
                 println!("{}", serde_json::to_string_pretty(&result)?);
             } else {
-                safeyolo_proxy::operator_views::show_policy_assessment(&result);
+                let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+                safeyolo_proxy::operator_views::present_policy_assessment(
+                    &result,
+                    "Policy candidate assessment",
+                    None,
+                    show_details,
+                    show_diff,
+                    interactive,
+                )?;
             }
             Ok(())
         }
-        (Handler::PolicyRestore, [approval, flag, operation]) if flag == "--operation-id" => {
+        (Handler::PolicyRestore, args) => {
+            let mut positional = Vec::new();
+            let mut operation: Option<&str> = None;
+            let mut show_details = false;
+            let mut show_diff = false;
+            let mut after_double_dash = false;
+            let mut i = 0;
+            while i < args.len() {
+                let arg = args[i].as_str();
+                if !after_double_dash && arg == "--" {
+                    after_double_dash = true;
+                    i += 1;
+                    continue;
+                }
+                if !after_double_dash {
+                    match arg {
+                        "--operation-id" => {
+                            let Some(val) = args.get(i + 1).map(String::as_str) else {
+                                return Err("--operation-id requires a req-ID value".into());
+                            };
+                            operation = Some(val);
+                            i += 2;
+                            continue;
+                        }
+                        "--details" => {
+                            show_details = true;
+                            i += 1;
+                            continue;
+                        }
+                        "--diff" => {
+                            show_diff = true;
+                            i += 1;
+                            continue;
+                        }
+                        other if other.starts_with('-') => {
+                            return Err(
+                                format!("unknown option for policy restore: {other}").into()
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+                positional.push(arg);
+                i += 1;
+            }
+            let ([approval], Some(operation)) = (positional.as_slice(), operation) else {
+                return Err("policy restore requires APPROVAL_ID --operation-id req-ID".into());
+            };
             let result = admin(
                 config,
                 "/admin/policy/restore",
@@ -590,11 +681,60 @@ async fn builtin(
             if safeyolo_proxy::operator_output::json_requested() {
                 println!("{}", serde_json::to_string_pretty(&result)?);
             } else {
-                safeyolo_proxy::operator_views::show_policy_assessment(&result["assessment"]);
-                println!(
-                    "Restore prepared: {}. Inspect and decide through safeyolo approvals.",
-                    result["approval_id"]
-                );
+                let id = result["approval_id"].as_str().unwrap_or("unavailable");
+                let status_str = result["status"].as_str().unwrap_or("unknown");
+                if result["assessment"].is_object() {
+                    let interactive =
+                        std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+                    let status_override = match status_str {
+                        "pending" => None,
+                        "approved" => {
+                            Some(safeyolo_proxy::decision_record::DecisionStatus::Approved)
+                        }
+                        "rejected" => {
+                            Some(safeyolo_proxy::decision_record::DecisionStatus::Rejected)
+                        }
+                        "superseded" => {
+                            Some(safeyolo_proxy::decision_record::DecisionStatus::Superseded)
+                        }
+                        "expired" => {
+                            Some(safeyolo_proxy::decision_record::DecisionStatus::Expired {
+                                ended_at: result["expires_at"]
+                                    .as_str()
+                                    .unwrap_or("expired")
+                                    .to_owned(),
+                            })
+                        }
+                        "stale" => Some(safeyolo_proxy::decision_record::DecisionStatus::Stale {
+                            reason: "Policy changed since snapshot".into(),
+                        }),
+                        other => Some(safeyolo_proxy::decision_record::DecisionStatus::Stale {
+                            reason: format!("Status: {other}"),
+                        }),
+                    };
+                    safeyolo_proxy::operator_views::present_policy_assessment(
+                        &result["assessment"],
+                        "Policy restore assessment",
+                        status_override,
+                        show_details,
+                        show_diff,
+                        interactive,
+                    )?;
+                } else {
+                    println!("Policy restore assessment ({status_str})");
+                    if let Some(note) = result["review_content"].as_str() {
+                        println!("  {}", safeyolo_proxy::operator_views::safe(note));
+                    }
+                }
+                if status_str == "pending" {
+                    println!(
+                        "\nRestore prepared: {id}. Review and decide through safeyolo approvals show {id}."
+                    );
+                } else {
+                    println!(
+                        "\nRestore {id} status: {status_str}. Inspect with safeyolo approvals show {id}."
+                    );
+                }
             }
             Ok(())
         }

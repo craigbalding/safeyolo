@@ -136,6 +136,7 @@ fn review(
         assessment["input_identity"]["deployment"] = json!(digest(&assessment["deployment"]));
         assessment["input_identity"]["project"] = json!(digest(&assessment["project"]));
         assessment["assessment_id"] = json!(digest(&assessment["input_identity"]));
+        policy_assessment::attach_decision_record(&mut assessment);
     }
     Ok(assessment)
 }
@@ -766,6 +767,7 @@ pub fn prepare_project(
         assessment["current_state"]["assessment_inputs"] = json!(
             "Current adopted lists, grants and before definitions; proposed after service definitions are candidate data and have not been adopted."
         );
+        policy_assessment::attach_decision_record(&mut assessment);
         return Ok(
             json!({"status":"dependency_adoption_required","operation_id":input.operation_id,"assessment":assessment,
             "approval_created":false,"policy_changed":false,"activated":false,
@@ -984,6 +986,11 @@ pub(crate) fn operator_view(
                 "Private candidate/prior source unavailable or expired. Canonical outcome metadata remains; no decision can apply missing content."
             )
         }
+    }
+    if let Ok(record_json) = serde_json::to_value(
+        crate::decision_assessment::assess_approval_record(&policy, &view),
+    ) {
+        view["decision_record"] = record_json;
     }
     Ok(view)
 }

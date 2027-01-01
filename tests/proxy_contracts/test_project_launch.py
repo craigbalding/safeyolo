@@ -246,8 +246,8 @@ def test_actual_terminal_choices_defer_and_resume_decline(instance, tmp_path):
         review = until(b"Project decision")
         assert b"fixed" in review and b"selected/repository" in review
         assert b"memory" in review and b"default" in review
-        assert b"inherited.test" in review and b"Trusted policy consequences" in review
-        assert b"source diff" in review or b"exact diff" in review
+        assert b"inherited.test" in review and b"Policy candidate assessment" in review
+        assert b"Changes:" in review
         operation = re.search(rb"Project review operation: (req-[a-f0-9]{32})", review).group(1).decode()
         os.write(fd, b"d\n")
         until(b"deferred")
