@@ -18,6 +18,7 @@ indexmap.workspace = true
 safeyolo-audit-log.workspace = true
 unicode-normalization.workspace = true
 safeyolo-admin-api.workspace = true
+safeyolo-jobs-signals.workspace = true
 safeyolo-host-lifecycle.workspace = true
 safeyolo-coord-runtime.workspace = true
 libc.workspace = true
@@ -46,6 +47,7 @@ zeroize.workspace = true
 rusqlite.workspace = true
 safeyolo-host-executor.workspace = true
 safeyolo-proxy-runtime = { workspace = true, features = ["runtime-tests"] }
+safeyolo-jobs-signals = { workspace = true, features = ["runtime-tests"] }
 safeyolo-traffic-view = { workspace = true, features = ["runtime-tests"] }
 safeyolo-observations = { workspace = true, features = ["runtime-tests"] }
 rcgen.workspace = true

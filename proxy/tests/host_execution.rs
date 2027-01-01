@@ -5,7 +5,8 @@ use hyper::{Request as HttpRequest, Response as HttpResponse, body::Bytes, servi
 use hyper_util::rt::TokioIo;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use safeyolo_http_proxy::start_proxy;
-use safeyolo_proxy::{host_execution::*, services::ServiceDefinition};
+use safeyolo_jobs_signals::host_execution::*;
+use safeyolo_proxy::services::ServiceDefinition;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,

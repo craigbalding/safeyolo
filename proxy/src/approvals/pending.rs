@@ -89,7 +89,8 @@ impl Authority {
         }
     }
 
-    pub(crate) fn material(&self) -> Value {
+    #[doc(hidden)]
+    pub fn material(&self) -> Value {
         let mut material = json!(self);
         if self.action["kind"] == "policy_change" {
             // This owner's retention deadline is frozen by the first exact
@@ -303,7 +304,8 @@ impl Store {
         self.submit_with(authority, request_id, policy, outcomes.as_ref())
     }
 
-    pub(crate) fn submit_with(
+    #[doc(hidden)]
+    pub fn submit_with(
         &self,
         authority: Authority,
         request_id: &str,
@@ -322,13 +324,31 @@ impl Store {
         initial_status: &str,
     ) -> Result<Record> {
         let outcomes = super::outcome_port::default_outcomes();
+        self.submit_status_with(
+            authority,
+            request_id,
+            policy,
+            initial_status,
+            outcomes.as_ref(),
+        )
+    }
+
+    #[doc(hidden)]
+    pub fn submit_status_with(
+        &self,
+        authority: Authority,
+        request_id: &str,
+        policy: &Policy,
+        initial_status: &str,
+        outcomes: &dyn super::outcome_port::ApprovalOutcomePort,
+    ) -> Result<Record> {
         self.submit_retained_with(
             authority,
             request_id,
             policy,
             initial_status,
             None,
-            outcomes.as_ref(),
+            outcomes,
         )
     }
 

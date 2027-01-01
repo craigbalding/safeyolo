@@ -5,6 +5,7 @@ pub(crate) use safeyolo_host_lifecycle::{
     coord_supervisor, desktop_present, host_agents, host_boot, host_client_auth, host_commands,
     host_launch, host_lifecycle, operator_actions, vm_incidents,
 };
+pub(crate) use safeyolo_jobs_signals::host_execution;
 pub(crate) use safeyolo_proxy::*;
 
 pub mod agent_api;
@@ -269,6 +270,14 @@ impl ProxyLifecycle for CoordProxyLifecycle {
         self.inner.reconcile_catalogues(state)
     }
 
+    fn poll_feeds(&mut self, root: PathBuf) -> LifecycleFuture<'_> {
+        self.inner.poll_feeds(root)
+    }
+
+    fn reset_feed_refresh(&mut self) {
+        self.inner.reset_feed_refresh();
+    }
+
     fn poll_signals(
         &mut self,
         root: PathBuf,
@@ -362,6 +371,7 @@ pub(crate) async fn start_proxy_with_local_coord(
         coord,
         crate::default_lifecycle(),
         safeyolo_host_lifecycle::default_outcomes(),
+        safeyolo_jobs_signals::default_jobs(),
     )
     .await?;
     Ok(test_proxy::Proxy::from_inner(inner))

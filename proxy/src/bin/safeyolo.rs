@@ -508,7 +508,7 @@ async fn run() -> Result<(), Error> {
         Owner::LinuxHost => safeyolo_host_lifecycle::linux_host::run(&root, &text_args()?[1..]),
         Owner::Tls => safeyolo_cli_commands::tls_commands::run(&config, &text_args()?[1..]).await,
         Owner::Jobs => {
-            exit_status(safeyolo_proxy::jobs::command(&config, &text_args()?[1..]).await?)
+            exit_status(safeyolo_jobs_signals::jobs::command(&config, &text_args()?[1..]).await?)
         }
         Owner::Demo => safeyolo_cli_commands::demo::run(&config, &text_args()?[1..]).await,
         Owner::Lab => {
@@ -521,7 +521,8 @@ async fn run() -> Result<(), Error> {
         Owner::Context => context_command(&text_args()?[1..]).await,
         Owner::Coord => safeyolo_cli_commands::run_coord(&config, &text_args()?[1..]).await,
         Owner::Signals => {
-            safeyolo_proxy::signals::command(&policy_directory(&config)?, &text_args()?[1..]).await
+            safeyolo_jobs_signals::signals::command(&policy_directory(&config)?, &text_args()?[1..])
+                .await
         }
         Owner::Feeds => {
             let directory = if matches!(
@@ -532,7 +533,7 @@ async fn run() -> Result<(), Error> {
             } else {
                 policy_directory(&config)?
             };
-            safeyolo_proxy::policy_feeds::command(&directory, &text_args()?[2..]).await
+            safeyolo_jobs_signals::policy_feeds::command(&directory, &text_args()?[2..]).await
         }
         Owner::Builtin => builtin(command, &root, &config, &text_args()?[path_len..]).await,
     }
@@ -562,7 +563,7 @@ async fn builtin(
         (Handler::PolicyCapabilities, []) => safeyolo_proxy::policy::capabilities::print(
             safeyolo_proxy::operator_output::json_requested(),
         ),
-        (Handler::PolicySetup, rest) => safeyolo_proxy::policy_setup::command(config, rest)
+        (Handler::PolicySetup, rest) => safeyolo_jobs_signals::policy_setup::command(config, rest)
             .await
             .map(|_| ()),
         (Handler::PolicyCheck, [path]) => check(Path::new(path), &policy_directory(config)?),

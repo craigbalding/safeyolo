@@ -822,7 +822,8 @@ impl Policy {
         ))
     }
 
-    pub(crate) fn source_path(&self) -> Option<&Path> {
+    #[doc(hidden)]
+    pub fn source_path(&self) -> Option<&Path> {
         self.baseline_path.as_deref()
     }
 
@@ -844,19 +845,22 @@ impl Policy {
         self.native.as_ref()?.authored.get("project_bindings")
     }
 
-    pub(crate) fn host_catalogues(
+    #[doc(hidden)]
+    pub fn host_catalogues(
         &self,
     ) -> Option<&std::collections::BTreeMap<String, crate::host_execution::CatalogueAdoption>> {
         self.native.as_ref().map(|native| &native.catalogues)
     }
 
-    pub(crate) fn native_source_text(&self) -> Option<&str> {
+    #[doc(hidden)]
+    pub fn native_source_text(&self) -> Option<&str> {
         self.native.as_ref().map(|native| native.source.as_str())
     }
 
     /// Authored selectors and effects of these feed snapshots. Membership itself
     /// is excluded: accepting evidence must not change an approval's authority.
-    pub(crate) fn signal_list_scope(&self, feeds: &[String]) -> Option<Value> {
+    #[doc(hidden)]
+    pub fn signal_list_scope(&self, feeds: &[String]) -> Option<Value> {
         let native = self.native.as_ref()?;
         let mut hosts = serde_json::Map::new();
         if let Some(lists) = native.authored["lists"].as_object() {
@@ -996,7 +1000,8 @@ impl Policy {
         }))
     }
 
-    pub(crate) fn native_list_file_status(&self) -> serde_json::Map<String, Value> {
+    #[doc(hidden)]
+    pub fn native_list_file_status(&self) -> serde_json::Map<String, Value> {
         self.list_files
             .iter()
             .map(|(name, list)| {

@@ -24,6 +24,12 @@ pub trait ProxyLifecycle: Send + Sync {
     /// Reconcile host-execution catalogues on each policy-watcher poll.
     fn reconcile_catalogues(&self, state: &RuntimeState) -> Result<bool, Error>;
 
+    /// Poll managed policy-feed refresh for the configured native policy root.
+    fn poll_feeds(&mut self, root: PathBuf) -> LifecycleFuture<'_>;
+
+    /// Reset managed policy-feed refresh state when the policy file changes or shutdown begins.
+    fn reset_feed_refresh(&mut self);
+
     /// Poll signal reconciliation for the configured native policy root.
     fn poll_signals(
         &mut self,
@@ -60,16 +66,14 @@ pub trait ProxyLifecycle: Send + Sync {
     }
 }
 
-/// Core runtime lifecycle wiring for non-Coord, non-host-lifecycle subsystems
-/// (`signals`, `jobs::scheduled`, and `host_execution`). `safeyolo-host-lifecycle`
-/// wraps this implementation to add scheduled worker lifecycle and desktop
-/// presentation cleanup, and `safeyolo-coord-runtime` wraps that to add Coord
-/// work recovery, federation, and outbox delivery.
+/// Core runtime lifecycle no-op base. `safeyolo-jobs-signals` supplies
+/// `JobsSignalsLifecycle` for host-execution catalogue reconciliation, managed
+/// feed refresh, signals reconciliation, scheduled job polling, and Hyperlight
+/// template cleanup; `safeyolo-host-lifecycle` wraps that for scheduled worker
+/// lifecycle and desktop presentations; `safeyolo-coord-runtime` wraps that for
+/// Coord work recovery, federation, and outbox delivery.
 #[derive(Default)]
-pub struct RuntimeLifecycle {
-    signal_follow: crate::signals::Follow,
-    job_schedule_follow: crate::jobs::scheduled::Follow,
-}
+pub struct RuntimeLifecycle;
 
 impl ProxyLifecycle for RuntimeLifecycle {
     fn recover_work(&self, _state: &RuntimeState) {}
@@ -78,55 +82,38 @@ impl ProxyLifecycle for RuntimeLifecycle {
         Ok(())
     }
 
-    fn reconcile_catalogues(&self, state: &RuntimeState) -> Result<bool, Error> {
-        crate::host_execution::reconcile_catalogues(state)
+    fn reconcile_catalogues(&self, _state: &RuntimeState) -> Result<bool, Error> {
+        Ok(false)
     }
+
+    fn poll_feeds(&mut self, _root: PathBuf) -> LifecycleFuture<'_> {
+        Box::pin(async {})
+    }
+
+    fn reset_feed_refresh(&mut self) {}
 
     fn poll_signals(
         &mut self,
-        root: PathBuf,
-        state: RuntimeState,
-        ingress_status: Value,
+        _root: PathBuf,
+        _state: RuntimeState,
+        _ingress_status: Value,
     ) -> LifecycleFuture<'_> {
-        Box::pin(async move {
-            if let Err(error) = self.signal_follow.poll(root, state, ingress_status).await {
-                eprintln!("Signal reconciliation: {error}");
-            }
-        })
+        Box::pin(async {})
     }
 
-    fn poll_scheduled(&mut self, state: RuntimeState) -> LifecycleFuture<'_> {
-        Box::pin(async move {
-            if let Err(error) = self.job_schedule_follow.poll(state).await {
-                eprintln!("Job schedules: {error}");
-            }
-        })
+    fn poll_scheduled(&mut self, _state: RuntimeState) -> LifecycleFuture<'_> {
+        Box::pin(async {})
     }
 
-    fn reset_signal_follow(&mut self) {
-        self.signal_follow = crate::signals::Follow::default();
-    }
+    fn reset_signal_follow(&mut self) {}
 
     fn stop_federation(&mut self) {}
 
     fn cleanup_job_templates(
         &mut self,
-        native_config_path: Option<PathBuf>,
+        _native_config_path: Option<PathBuf>,
     ) -> LifecycleFuture<'_> {
-        Box::pin(async move {
-            let Some(config) = native_config_path else {
-                return;
-            };
-            match tokio::task::spawn_blocking(move || {
-                crate::jobs::clear_hyperlight_templates(&config)
-            })
-            .await
-            {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => eprintln!("Hyperlight template cleanup failed: {error}"),
-                Err(error) => eprintln!("Hyperlight template cleanup task failed: {error}"),
-            }
-        })
+        Box::pin(async {})
     }
 
     fn stop_coord_delivery(&mut self) -> LifecycleFuture<'_> {
@@ -142,7 +129,7 @@ impl ProxyLifecycle for RuntimeLifecycle {
 
 /// Construct the core non-Coord [`ProxyLifecycle`] implementation.
 pub fn default_lifecycle() -> Box<dyn ProxyLifecycle> {
-    Box::new(RuntimeLifecycle::default())
+    Box::new(RuntimeLifecycle)
 }
 
 /// No-op [`ProxyLifecycle`] for isolated runtime tests that do not exercise
@@ -158,6 +145,10 @@ impl ProxyLifecycle for NoopProxyLifecycle {
     fn reconcile_catalogues(&self, _state: &RuntimeState) -> Result<bool, Error> {
         Ok(false)
     }
+    fn poll_feeds(&mut self, _root: PathBuf) -> LifecycleFuture<'_> {
+        Box::pin(async {})
+    }
+    fn reset_feed_refresh(&mut self) {}
     fn poll_signals(
         &mut self,
         _root: PathBuf,
@@ -214,6 +205,13 @@ mod tests {
                 return Err("catalogue reconcile failed".into());
             }
             Ok(false)
+        }
+        fn poll_feeds(&mut self, _root: PathBuf) -> LifecycleFuture<'_> {
+            self.events.lock().unwrap().push("poll_feeds");
+            Box::pin(async {})
+        }
+        fn reset_feed_refresh(&mut self) {
+            self.events.lock().unwrap().push("reset_feed_refresh");
         }
         fn poll_signals(
             &mut self,
@@ -289,6 +287,7 @@ mod tests {
                 fail_reconcile: false,
             }),
             crate::approvals::outcome_port::default_outcomes(),
+            crate::jobs::default_jobs(),
         )
         .await
         .unwrap();
@@ -305,6 +304,7 @@ mod tests {
                 "recover_work",
                 "start_background",
                 "reconcile_catalogues",
+                "poll_feeds",
                 "poll_signals",
                 "poll_scheduled",
             ]
@@ -321,8 +321,10 @@ mod tests {
                 "recover_work",
                 "start_background",
                 "reconcile_catalogues",
+                "poll_feeds",
                 "poll_signals",
                 "poll_scheduled",
+                "reset_feed_refresh",
                 "reset_signal_follow",
             ]
         );
@@ -334,9 +336,12 @@ mod tests {
                 "recover_work",
                 "start_background",
                 "reconcile_catalogues",
+                "poll_feeds",
                 "poll_signals",
                 "poll_scheduled",
+                "reset_feed_refresh",
                 "reset_signal_follow",
+                "reset_feed_refresh",
                 "reset_signal_follow",
                 "stop_federation",
                 "cleanup_job_templates",
@@ -366,6 +371,7 @@ mod tests {
                 fail_reconcile: false,
             }),
             crate::approvals::outcome_port::default_outcomes(),
+            crate::jobs::default_jobs(),
         )
         .await;
         let err = match start_result {
@@ -394,12 +400,14 @@ mod tests {
                 fail_reconcile: true,
             }),
             crate::approvals::outcome_port::default_outcomes(),
+            crate::jobs::default_jobs(),
         )
         .await
         .unwrap();
         let err = proxy.reload_policy_if_changed().await.unwrap_err();
         assert!(err.to_string().contains("catalogue reconcile failed"));
-        // Signals and scheduled polling still ran around the catalogue failure.
+        // Feeds, signals, and scheduled polling still ran around the catalogue failure.
+        assert!(reconcile_events.lock().unwrap().contains(&"poll_feeds"));
         assert!(reconcile_events.lock().unwrap().contains(&"poll_signals"));
         assert!(reconcile_events.lock().unwrap().contains(&"poll_scheduled"));
         proxy.shutdown().await;

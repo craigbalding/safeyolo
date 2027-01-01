@@ -20,6 +20,7 @@ pub async fn start_proxy(config: Config) -> Result<safeyolo_proxy::Proxy, Error>
         coord,
         safeyolo_coord_runtime::default_lifecycle(),
         safeyolo_host_lifecycle::default_outcomes(),
+        safeyolo_jobs_signals::default_jobs(),
     )
     .await
 }
@@ -124,7 +125,7 @@ mod delegated_agent_api_tests {
 
         // Negative control: a delegated job socket has an authorization_principal and must be refused.
         let job_socket = root.path().join("job.sock");
-        let delegation = safeyolo_proxy::jobs::network::TestDelegation::open(
+        let delegation = safeyolo_jobs_signals::jobs::network::TestDelegation::open(
             &config_path,
             "proof",
             &"0".repeat(32),

@@ -1,230 +1,25 @@
 //! Trusted issuer for the local Service Gateway host capability. The existing
 //! policy carries bindings; the vault holds signing keys; the target owns jobs.
 use super::*;
-use crate::{Runtime, RuntimeState, approvals::pending, host_runs::AgentRun, policy::Policy};
+use crate::{Runtime, RuntimeState, approvals::pending, host_runs::AgentRun};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ring::signature::{Ed25519KeyPair, KeyPair};
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 mod transport;
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Binding {
-    pub target: Target,
-    pub issuer_id: String,
-    pub grant_id: String,
-    pub key_id: String,
-    /// Reference in the existing encrypted credential store. Never key bytes.
-    pub credential: String,
-    pub service: String,
-    pub endpoint: Endpoint,
-    pub task_revision: String,
-    /// Permit activation of the exact task retained with the vault-held key.
-    /// Raw task documents never enter public preparation or encoded bindings.
-    #[serde(default)]
-    pub resume_task: bool,
-    #[serde(default)]
-    pub intent: Option<safeyolo_host_executor::enrolment::TaskIntent>,
-    /// Target-reported bootstrap observation, not current application reach.
-    #[serde(default)]
-    pub target_enrolled_at: Option<u64>,
-    #[serde(default)]
-    pub target_network_enforcement: BTreeMap<String, Vec<String>>,
-    #[serde(default)]
-    pub target_platform_capabilities: safeyolo_host_executor::enrolment::PlatformCapabilities,
-    pub timeout_ms: u64,
-    pub request_bytes: usize,
-    pub response_bytes: usize,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(tag = "transport", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Endpoint {
-    Unix {
-        socket: PathBuf,
-        executor_uid: u32,
-    },
-    Https {
-        host: String,
-        port: u16,
-        certificate_pem: String,
-    },
-}
-
-impl Endpoint {
-    fn validate(&self) -> Result<(), Error> {
-        match self {
-            Self::Unix { socket, .. } => {
-                if !socket.is_absolute()
-                    || socket
-                        .components()
-                        .any(|p| matches!(p, std::path::Component::ParentDir))
-                {
-                    return Err(
-                        "host socket must be an absolute path without parent traversal".into(),
-                    );
-                }
-            }
-            Self::Https {
-                host,
-                port,
-                certificate_pem,
-            } => {
-                rustls::pki_types::ServerName::try_from(host.clone())?;
-                if *port == 0 {
-                    return Err("host HTTPS needs a nonzero port".into());
-                }
-                transport::tls_configuration(certificate_pem)?;
-            }
-        }
-        Ok(())
-    }
-}
+pub use safeyolo_proxy::host_execution::gateway::{
+    Binding, Endpoint, approval_revision, assess, binding, bindings, literal, refused,
+    tls_configuration,
+};
 
 #[doc(hidden)]
-pub fn bindings(document: &Value) -> Result<BTreeMap<String, Binding>, Error> {
-    let Some(raw) = document.get("host_bindings") else {
-        return Ok(BTreeMap::new());
-    };
-    let values = raw
-        .as_object()
-        .ok_or("host_bindings must be a table of JSON binding documents")?;
-    values
-        .iter()
-        .map(|(name, raw)| {
-            let binding: Binding =
-                serde_json::from_str(raw.as_str().ok_or("host binding must be a JSON string")?)?;
-            binding.validate()?;
-            if !literal(name) {
-                return Err("host binding names must be literal selectors".into());
-            }
-            Ok((name.clone(), binding))
-        })
-        .collect()
+pub trait BindingRequest {
+    fn request(&self, principal: Principal, input: &Input) -> Result<Request, Refusal>;
 }
 
-fn literal(value: &str) -> bool {
-    !value.is_empty()
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
-}
-
-fn refused(code: RefusalCode, message: &str) -> Refusal {
-    Refusal {
-        code,
-        message: message.into(),
-    }
-}
-
-impl Binding {
-    fn issuer_current(&self, policy: &Policy) -> bool {
-        policy
-            .identity_root()
-            .and_then(|root| crate::peer_support::events::instance(root).ok())
-            .as_deref()
-            == Some(self.issuer_id.as_str())
-    }
-    #[doc(hidden)]
-    pub fn grant(&self) -> Result<&Grant, Refusal> {
-        self.target
-            .issuers
-            .get(&self.issuer_id)
-            .and_then(|issuer| issuer.authority.grants.get(&self.grant_id))
-            .ok_or_else(|| {
-                refused(
-                    RefusalCode::Authority,
-                    "host binding grant is absent or revoked",
-                )
-            })
-    }
-
-    pub(crate) fn validate(&self) -> Result<(), Error> {
-        self.target.validate()?;
-        self.endpoint.validate()?;
-        let grant = self.grant()?;
-        if !literal(&self.issuer_id)
-            || !literal(&self.grant_id)
-            || !literal(&self.key_id)
-            || self.credential.is_empty()
-            || self.service.is_empty()
-            || grant
-                .principal
-                .task_id
-                .as_deref()
-                .is_none_or(|id| !literal(id))
-            || self.task_revision.len() != 64
-            || self.timeout_ms == 0
-            || self.request_bytes == 0
-            || self.response_bytes == 0
-            || !self.target.issuers[&self.issuer_id]
-                .public_keys
-                .contains_key(&self.key_id)
-        {
-            return Err("host binding needs a target issuer/grant/key, vault reference, service, authenticated endpoint, approved task revision and positive transport limits".into());
-        }
-        Ok(())
-    }
-
-    pub fn principal(&self, runtime: &Runtime, run: &AgentRun) -> Result<Principal, Refusal> {
-        let principal = self.eligible_run(runtime, run)?;
-        let grant = self.grant()?;
-        let active = runtime
-            .tasks
-            .active()
-            .map_err(|_| refused(RefusalCode::Unavailable, "task registry unavailable"))?;
-        if active.as_ref().is_none_or(|(id, task)| {
-            Some(id) != grant.principal.task_id.as_ref()
-                || revision(task.document()) != self.task_revision
-        }) {
-            return Err(refused(
-                RefusalCode::Principal,
-                "host binding requires its activated operator task revision; resume this binding when its standing authority permits it",
-            ));
-        }
-        Ok(principal)
-    }
-
-    pub fn eligible_run(&self, runtime: &Runtime, run: &AgentRun) -> Result<Principal, Refusal> {
-        let policy = runtime
-            .policy
-            .as_ref()
-            .ok_or_else(|| refused(RefusalCode::Unavailable, "host policy unavailable"))?;
-        if !self.issuer_current(policy) {
-            return Err(refused(
-                RefusalCode::Issuer,
-                "host binding belongs to another issuing instance",
-            ));
-        }
-        let grant = self.grant()?;
-        let authority = &self.target.issuers[&self.issuer_id].authority;
-        if now() < grant.not_before
-            || now() >= grant.expires_at
-            || now() < authority.observed_at
-            || now() >= authority.valid_until
-            || now().saturating_sub(authority.observed_at) >= self.target.max_authority_age_seconds
-        {
-            return Err(refused(
-                RefusalCode::Expired,
-                "host grant or authority freshness expired",
-            ));
-        }
-        let principal = Principal {
-            run: run.clone(),
-            task_id: grant.principal.task_id.clone(),
-        };
-        if !run.current(policy) || !grant.allows_principal(&principal) {
-            return Err(refused(
-                RefusalCode::Principal,
-                "host binding requires its trusted current run and activated operator task revision",
-            ));
-        }
-        Ok(principal)
-    }
-
-    #[doc(hidden)]
-    pub fn request(&self, principal: Principal, input: &Input) -> Result<Request, Refusal> {
+impl BindingRequest for Binding {
+    fn request(&self, principal: Principal, input: &Input) -> Result<Request, Refusal> {
         let issuer = &self.target.issuers[&self.issuer_id];
         // A stable expiry is part of operation identity. Repeating identical
         // client input must not acquire a new signed request after a lost reply.
@@ -293,31 +88,6 @@ impl Binding {
                 .map(revision),
         })
     }
-
-    #[doc(hidden)]
-    pub fn permission(
-        &self,
-        policy: &Policy,
-        run: &AgentRun,
-        action: &Action,
-    ) -> Result<(), Refusal> {
-        // Current gateway/task hard denials remain effective. Native bounds are
-        // additional requirements, never a replacement policy evaluator.
-        let decision = policy.evaluate_gateway_request(crate::policy::GatewayRequest {
-            agent: &run.agent,
-            service: &self.service,
-            capability: "host_execution",
-            method: "POST",
-            path: action.verb().path(),
-        });
-        if decision.effect != crate::policy::Effect::Allow {
-            return Err(refused(
-                RefusalCode::Authority,
-                "current gateway/task policy does not allow this host protocol operation",
-            ));
-        }
-        Ok(())
-    }
 }
 
 pub async fn resume(state: &RuntimeState, run: &AgentRun, name: &str) -> Result<Value, Error> {
@@ -334,13 +104,12 @@ pub async fn resume(state: &RuntimeState, run: &AgentRun, name: &str) -> Result<
         return Err("this binding has no operator-adopted task continuation".into());
     }
     let loaded = runtime
-        .gateway_vault
-        .load_async()
+        .load_gateway_vault_async()
         .await?
         .ok_or("host task credential store unavailable")?;
-    loaded.vault.reload_if_changed()?;
+    loaded.vault().reload_if_changed()?;
     let snapshot = loaded
-        .vault
+        .vault()
         .snapshot(&before.credential)?
         .ok_or("retained host task unavailable")?;
     if snapshot
@@ -358,7 +127,7 @@ pub async fn resume(state: &RuntimeState, run: &AgentRun, name: &str) -> Result<
         // refresh may replace credential expiry under a later adopted grant.
         // Current grant and credential expiry were both checked above.
         super::setup::owner_identity(&saved.request, runtime, run)?;
-        if !loaded.vault.is_current(&snapshot)? {
+        if !loaded.vault().is_current(&snapshot)? {
             return Err("host task credential changed; inspect the selected setup".into());
         }
         if revision(&binding) != revision(&before)
@@ -468,19 +237,6 @@ impl WorkLink {
     }
 }
 
-pub fn binding(policy: &Policy, name: &str) -> Result<Binding, Refusal> {
-    policy
-        .host_bindings()
-        .map_err(|_| refused(RefusalCode::Unavailable, "host bindings unavailable"))?
-        .remove(name)
-        .ok_or_else(|| {
-            refused(
-                RefusalCode::Authority,
-                "host binding unavailable for this caller",
-            )
-        })
-}
-
 fn action(
     runtime: &Runtime,
     name: &str,
@@ -546,28 +302,6 @@ fn action(
         });
     }
     Ok(action)
-}
-
-/// Approval/current-state readers use the same binding and revision owners.
-/// The target still rechecks its independently adopted authority at admission.
-pub(crate) fn approval_revision(policy: &Policy, action: &Value) -> Option<String> {
-    let binding = binding(policy, action["host_binding"].as_str()?).ok()?;
-    let request: Request = serde_json::from_value(action["request"].clone()).ok()?;
-    let grant = binding.grant().ok()?;
-    if !binding.issuer_current(policy)
-        || !grant.allows_principal(&request.principal)
-        || !request.principal.run.current(policy)
-        || action["binding_revision"] != revision(&binding)
-        || action["policy_revision"] != policy.host_gateway_revision()
-        || !crate::policy::checks::challenges::current(policy, action)
-        || now() >= request.expires_at
-        || binding
-            .permission(policy, &request.principal.run, &request.action)
-            .is_err()
-    {
-        return None;
-    }
-    Some(revision(action))
 }
 
 pub struct Reply {
@@ -668,11 +402,10 @@ async fn dispatch(
         }
     };
     let loaded = runtime
-        .gateway_vault
-        .load_async()
+        .load_gateway_vault_async()
         .await?
         .ok_or("host signing credential unavailable")?;
-    let vault = &loaded.vault;
+    let vault = loaded.vault();
     vault.reload_if_changed()?;
     let credential = vault
         .snapshot(&binding.credential)?
@@ -689,7 +422,7 @@ async fn dispatch(
         .into());
     }
     let guard = runtime
-        .credential_guard
+        .credential_guard()
         .as_ref()
         .ok_or("credential guard unavailable")?;
     let credential_binding = guard.approval_binding(credential.credential());
@@ -767,9 +500,8 @@ async fn dispatch(
                 .credential()
                 .is_expired(time::OffsetDateTime::now_utc())?
             || current
-                .gateway_vault
-                .load()?
-                .is_none_or(|current| current.identity != loaded.identity)
+                .load_gateway_vault()?
+                .is_none_or(|current| !current.same_identity(&loaded))
         {
             return Err(refused(
                 RefusalCode::Stale,
@@ -1013,46 +745,6 @@ pub async fn unavailable_result(
     Reply { status: 503, value }
 }
 
-/// Full operator-adopted authority, rather than an example payload. The
-/// existing policy assessment owns its audience and never probes an endpoint.
-#[doc(hidden)]
-pub fn assess(policy: &Policy) -> Result<Value, Error> {
-    let entries=policy.host_bindings()?.into_iter().map(|(name,binding)| {
-        let grant=binding.grant()?;
-        let checkers = policy.named_checks().route_challenges.iter().flat_map(|(name,challenge)| {
-            challenge.steps.iter().filter_map(move |step| {
-                let crate::policy::checks::challenges::Step::TaskAction { check, max_attempts, disclose_rationale, .. } = step else { return None };
-                let definition = policy.named_checks().checks.get(check)?;
-                Some(json!({"challenge":name,"selectors":challenge,"check":check,
-                    "definition_revision":revision(definition),"source":definition.source,
-                    "implementation_version":definition.implementation_version,"configuration_version":definition.configuration_version,
-                    "model_inputs":definition.inputs,"max_attempts":max_attempts,"disclose_rationale":disclose_rationale}))
-            })
-        }).collect::<Vec<_>>();
-        let model=semantics::assess_target(&binding.target,&binding.issuer_id,&grant.principal,None,&[],now())
-            .unwrap_or_else(|error|json!({"status":"unavailable","reason":error.to_string()}));
-        Ok(json!({"binding":name,"target_id":binding.target.target_id,"issuer_id":binding.issuer_id,
-            "grant_id":binding.grant_id,"principal":grant.principal,"full_grant":grant,"target_ceiling":binding.target.ceiling,
-            "target_families":binding.target.families,"binding_revision":revision(&binding),"task_revision":binding.task_revision,
-            "credential_custody":"Signing material remains in the existing encrypted vault. The binding contains only its reference.",
-            "agent_interpretation_of_intent":binding.intent,
-            "recorded_target_network_enforcement":{"enrolled_at":binding.target_enrolled_at,
-                "operations":binding.target_network_enforcement,
-                "platform_capabilities":binding.target_platform_capabilities,
-                "source":"Target bootstrap's native qualification. This is a recorded target report, not current runtime, application readiness or audience reach."},
-            "target_transport":binding.endpoint,
-            "service_readiness_and_reach":{"binding":"unobserved","application":"unobserved","audience_reach":"unverified",
-                "authentication":"not inferred from control-channel TLS","limits":"Intent is caller-supplied context. The full grant and target ceiling above describe authority; only actual workload observations can establish application binding, readiness, publication or reach."},
-            "enforcement_and_effects":model,"limitations":["Issuer-adopted input, not a current target or running-job observation. Gateway policy and action checks still apply.",
-                "A grant ending does not undo persistent effects or stop an admitted job. Target execution deadlines and explicit cancellation govern running work."],
-            "independent_task_action_checks":{"adopted":checkers,
-                "configuration_owner":"The issuing instance's policy, task registry, pinned job and existing service grants. Agent rationale selects none of these.",
-                "composed_authority":"Compare the full grant, target ceiling and modeled combined effects with the checker paths and model dependencies shown here. Broad host authority can include authority to change the checker, policy or credentials; configuration separation alone cannot establish independence.",
-                "limitation":"Another model can share failure modes or be misled. Its finding is an additional signal, never a containment guarantee."}}))
-    }).collect::<Result<Vec<_>,Error>>()?;
-    Ok(json!(entries))
-}
-
 #[doc(hidden)]
 pub fn validate_response(
     binding: &Binding,
@@ -1274,14 +966,16 @@ pub async fn admission(
             })
     }) {
         let store = runtime.audit.approvals().clone();
+        let outcomes = runtime.approval_outcomes().clone();
         let (authority, policy) = (authority.clone(), policy.clone());
         Some(
             tokio::task::spawn_blocking(move || {
-                store.submit_status(
+                store.submit_status_with(
                     authority,
                     &uuid::Uuid::new_v4().to_string(),
                     &policy,
                     "challenged",
+                    outcomes.as_ref(),
                 )
             })
             .await??,
@@ -1332,6 +1026,7 @@ pub async fn admission(
         return Ok(None);
     }
     let store = runtime.audit.approvals().clone();
+    let outcomes = runtime.approval_outcomes().clone();
     let policy_owned = policy.clone();
     // The client operation ID belongs to the target ledger; the private
     // challenge uses a distinct host-owned request ID in the approval owner.
@@ -1340,13 +1035,19 @@ pub async fn admission(
         record
     } else {
         tokio::task::spawn_blocking(move || {
-            store.submit_status(authority, &request_id, &policy_owned, "challenged")
+            store.submit_status_with(
+                authority,
+                &request_id,
+                &policy_owned,
+                "challenged",
+                outcomes.as_ref(),
+            )
         })
         .await??
     };
     Ok(Some(Reply {
         status: 428,
-        value: json!({"error":"HOST_OPERATION_CHALLENGE","challenge_id":record.approval_id,"status":record.current_status(policy)?,
+        value: json!({"error":"HOST_OPERATION_CHALLENGE","challenge_id":record.approval_id,"status":record.current_status_with(policy, runtime.approval_outcomes().as_ref())?,
         "assessment":assessment.view,"scope":record.authority,"reconsideration":"Abandon or revise this operation privately. Explain the task, source and alternatives before explicit eligible escalation.",
         "escalate":format!("/gateway/challenges/{}/escalate",record.approval_id)}),
     }))

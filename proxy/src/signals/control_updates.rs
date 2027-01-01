@@ -318,7 +318,8 @@ async fn reconcile_one(
         let approval = request_update_approval(
             state, config, name_, &target, &proposed, &identity, &operation,
         )?;
-        if approval.current_status(policy)? != "approved" {
+        if approval.current_status_with(policy, runtime.approval_outcomes().as_ref())? != "approved"
+        {
             record_status(
                 root,
                 name_,
@@ -428,7 +429,10 @@ async fn reconcile_one(
                         .approvals()
                         .get(&operation)?
                         .ok_or_else(|| approvals::invalid("update approval unavailable"))?;
-                    if record.current_status(current.policy.as_ref().unwrap())? != "approved"
+                    if record.current_status_with(
+                        current.policy.as_ref().unwrap(),
+                        current.approval_outcomes().as_ref(),
+                    )? != "approved"
                         || approval_revision(
                             current.policy.as_ref().unwrap(),
                             &record.authority.action,
@@ -541,10 +545,12 @@ fn request_update_approval(
         expires_at: None,
         credential_bindings: Default::default(),
     };
-    let record = runtime
-        .audit
-        .approvals()
-        .submit(authority, operation, policy)?;
+    let record = runtime.audit.approvals().submit_with(
+        authority,
+        operation,
+        policy,
+        runtime.approval_outcomes().as_ref(),
+    )?;
     let mut event = crate::audit::Event::new(
         "ops.signal_response_requested",
         crate::audit::Kind::Ops,
@@ -639,7 +645,7 @@ pub(crate) fn resolve(
         .ok_or_else(|| approvals::invalid("policy unavailable"))?;
     let record=writer.approvals().decide(id,|record|{
         if record.status!="pending" {return Ok(());}
-        record.status=record.current_status(policy)?;
+        record.status=record.current_status_with(policy, runtime.approval_outcomes().as_ref())?;
         if record.status!="pending" {return Ok(());}
         record.status=if matches!(decision,approvals::network_action::Decision::Reject){"rejected"}else{"approved"}.into();
         record.option=(record.status=="approved").then(||"once".into());

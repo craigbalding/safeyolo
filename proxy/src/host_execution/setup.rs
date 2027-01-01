@@ -65,12 +65,11 @@ pub async fn read_preparation(
     }
     let issuer = issuer(&runtime)?;
     let loaded = runtime
-        .gateway_vault
-        .load_async()
+        .load_gateway_vault_async()
         .await?
         .ok_or("host signing preparation unavailable")?;
     let snapshot = loaded
-        .vault
+        .vault()
         .snapshot(&key_name(&issuer, run, operation))?
         .ok_or("original host preparation is absent; no new key was created")?;
     let saved = read_key(snapshot.credential())?;
@@ -130,13 +129,12 @@ pub async fn refresh_task_credential(state: &RuntimeState, name: &str) -> Result
         name,
     )?;
     let loaded = runtime
-        .gateway_vault
-        .load_async()
+        .load_gateway_vault_async()
         .await?
         .ok_or("host task credential store unavailable; unlock its existing store")?;
-    loaded.vault.reload_if_changed()?;
+    loaded.vault().reload_if_changed()?;
     let snapshot = loaded
-        .vault
+        .vault()
         .snapshot(&before.credential)?
         .ok_or("retained host task unavailable")?;
     let saved = read_key(snapshot.credential())?;
@@ -175,7 +173,7 @@ pub async fn refresh_task_credential(state: &RuntimeState, name: &str) -> Result
         .format(&time::format_description::well_known::Rfc3339)?;
     let previous = snapshot.credential().expires_at.clone();
     let changed = previous.as_deref() != Some(expiry.as_str());
-    if !changed && !loaded.vault.is_current(&snapshot)? {
+    if !changed && !loaded.vault().is_current(&snapshot)? {
         return Err("host task credential changed; inspect it before refreshing".into());
     }
     if changed {
@@ -184,7 +182,7 @@ pub async fn refresh_task_credential(state: &RuntimeState, name: &str) -> Result
         // The current policy read guard prevents a concurrent grant change
         // while the vault conditionally publishes this metadata-only update.
         if !loaded
-            .vault
+            .vault()
             .replace_if_current(&snapshot, replacement, |_| Ok(()))?
         {
             return Err("host task credential changed; inspect it before refreshing".into());
@@ -214,8 +212,8 @@ pub async fn prepare(
     }
     let issuer_id = issuer(&runtime)?;
     let name = key_name(&issuer_id, run, operation);
-    let loaded = runtime.gateway_vault.load_async().await?.ok_or("host credential storage is not selected; on the issuing host run safeyolo credentials init for this instance, then resume this original preparation")?;
-    let vault = &loaded.vault;
+    let loaded = runtime.load_gateway_vault_async().await?.ok_or("host credential storage is not selected; on the issuing host run safeyolo credentials init for this instance, then resume this original preparation")?;
+    let vault = loaded.vault();
     vault.reload_if_changed()?;
     if vault.snapshot(&name)?.is_none() {
         let key = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new())
@@ -298,12 +296,11 @@ pub async fn submit(
     let issuer_id = issuer(&runtime)?;
     let name = key_name(&issuer_id, run, &enrolment.request.operation_id);
     let loaded = runtime
-        .gateway_vault
-        .load_async()
+        .load_gateway_vault_async()
         .await?
         .ok_or("host signing preparation unavailable")?;
     let snapshot = loaded
-        .vault
+        .vault()
         .snapshot(&name)?
         .ok_or("original host signing preparation unavailable")?;
     let saved = read_key(snapshot.credential())?;

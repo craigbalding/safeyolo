@@ -1,5 +1,6 @@
 //! Supervisor fixtures exercise the real job entry point. These are not VM proof.
 use super::*;
+use crate::jobs::Privilege;
 use base64::Engine;
 
 // One-shot faults are local to each current-thread Tokio test. The real stop

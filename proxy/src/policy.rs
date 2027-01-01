@@ -285,7 +285,8 @@ impl Policy {
         }
     }
 
-    pub(crate) fn host_gateway_revision(&self) -> String {
+    #[doc(hidden)]
+    pub fn host_gateway_revision(&self) -> String {
         crate::host_execution::revision(&(
             self.work_authority_digest(),
             self.task
@@ -1678,7 +1679,8 @@ pub use safeyolo_python_json::temporal::{expiry_has_offset, parse_expiry};
 
 /// Resolve typed TOML datetimes before converting to JSON. An authored table
 /// resembling serde's private datetime marker must remain an invalid expiry.
-pub(crate) use safeyolo_python_json::document::LargeIntegerContext;
+#[doc(hidden)]
+pub use safeyolo_python_json::document::LargeIntegerContext;
 pub fn parse_toml_document(source: &str) -> Result<Value> {
     Ok(safeyolo_python_json::document::parse_toml_document(source)?)
 }
@@ -2556,7 +2558,12 @@ enabled=false
     #[test]
     fn host_rule_expiry_stops_only_the_expired_managed_list_guard() {
         let root = tempfile::tempdir().unwrap();
-        crate::policy_feeds::tests::write_check_feed(root.path(), "version", "member.invalid", 10);
+        crate::policy_feeds::test_support::write_check_feed(
+            root.path(),
+            "version",
+            "member.invalid",
+            10,
+        );
         std::fs::remove_file(crate::policy_feeds::snapshot_path(root.path(), "test").unwrap())
             .unwrap();
         let path = root.path().join("policy.toml");

@@ -227,7 +227,8 @@ impl Checks {
         )
     }
 
-    pub(crate) fn invoke_automatic<'a>(
+    #[doc(hidden)]
+    pub fn invoke_automatic<'a>(
         &'a self,
         name: &'a str,
         subject: Subject,
@@ -895,14 +896,16 @@ async fn run(
             } else {
                 None
             };
-            let result = crate::jobs::run_check(
-                config,
-                &job,
-                input_directory.path(),
-                cancelled.clone(),
-                &stack,
-            )
-            .await?;
+            let result = runtime
+                .job_runtime()
+                .run_check(
+                    config,
+                    &job,
+                    input_directory.path(),
+                    cancelled.clone(),
+                    &stack,
+                )
+                .await?;
             let execution = json!({"kind":"job","engine":result.engine,"outcome_source":result.outcome_source,
                 "staged_inputs":staged,
                 "runtime_report":result.runtime_report,"helper_process_status":result.helper_process_status,

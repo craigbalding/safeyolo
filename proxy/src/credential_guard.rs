@@ -369,7 +369,8 @@ impl CredentialGuard {
     }
     /// Bind a vaulted reference to its current contents without serializing a
     /// secret-bearing record or retaining plaintext in approval state.
-    pub(crate) fn approval_binding(&self, credential: &crate::credentials::Credential) -> String {
+    #[doc(hidden)]
+    pub fn approval_binding(&self, credential: &crate::credentials::Credential) -> String {
         let reference = zeroize::Zeroizing::new(
             serde_json::to_string(&credential.reference).expect("credential reference"),
         );

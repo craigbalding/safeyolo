@@ -55,7 +55,8 @@ pub struct AuthConfig {
 
 /// Wrap a synthetic gateway token using the adopted service's authentication.
 /// Upstream credential resolution remains inside the proxy.
-pub(crate) fn gateway_token_header(auth: Option<&AuthConfig>, token: &str) -> (String, Secret) {
+#[doc(hidden)]
+pub fn gateway_token_header(auth: Option<&AuthConfig>, token: &str) -> (String, Secret) {
     use base64::{Engine, engine::general_purpose::STANDARD};
 
     let value = match auth {

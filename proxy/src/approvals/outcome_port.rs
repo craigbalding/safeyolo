@@ -147,9 +147,10 @@ pub trait ApprovalOutcomePort: Send + Sync {
     ) -> Result<bool>;
 }
 
-/// Default production approval-outcome implementation delegating to the
-/// concrete Coord, Peer Support, Signals, Host Execution, Operator Actions,
-/// and Desktop Presentation modules.
+/// Base runtime approval-outcome implementation handling core Coord, Peer
+/// Support, and Host Execution revision hooks, with fail-closed defaults for
+/// Signals, Operator Actions, and Desktop Presentation hooks layered by
+/// higher crates (`safeyolo-jobs-signals`, `safeyolo-host-lifecycle`).
 pub struct RuntimeApprovalOutcomes;
 
 impl ApprovalOutcomePort for RuntimeApprovalOutcomes {
@@ -157,8 +158,8 @@ impl ApprovalOutcomePort for RuntimeApprovalOutcomes {
         crate::host_execution::gateway::approval_revision(policy, action)
     }
 
-    fn signal_response_revision(&self, policy: &Policy, action: &Value) -> Option<String> {
-        crate::signals::approval_revision(policy, action)
+    fn signal_response_revision(&self, _policy: &Policy, _action: &Value) -> Option<String> {
+        None
     }
 
     fn coord_collaboration_revision(&self, policy: &Policy, action: &Value) -> Option<String> {
@@ -309,13 +310,15 @@ impl ApprovalOutcomePort for RuntimeApprovalOutcomes {
 
     fn resolve_signal_response(
         &self,
-        state: &RuntimeState,
-        writer: &Writer,
-        id: &str,
-        decision: Decision,
-        delegated: bool,
+        _state: &RuntimeState,
+        _writer: &Writer,
+        _id: &str,
+        _decision: Decision,
+        _delegated: bool,
     ) -> Result<(u16, Value)> {
-        crate::signals::resolve(state, writer, id, decision, delegated)
+        Err(invalid(
+            "signal response resolution requires jobs-signals runtime",
+        ))
     }
 
     fn resolve_operator_action(
@@ -674,6 +677,7 @@ mod tests {
             crate::coord_support::noop_coord(),
             Box::new(crate::proxy_lifecycle::NoopProxyLifecycle),
             port.clone(),
+            crate::jobs::default_jobs(),
         )
         .await
         .unwrap();

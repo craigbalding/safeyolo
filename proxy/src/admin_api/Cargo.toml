@@ -10,12 +10,14 @@ license-file = "../../../LICENSE"
 path = "lib.rs"
 
 [features]
-default = ["coord-runtime", "host-lifecycle"]
+default = ["coord-runtime", "host-lifecycle", "jobs-signals"]
 coord-runtime = ["dep:safeyolo-coord-runtime"]
 host-lifecycle = ["dep:safeyolo-host-lifecycle"]
+jobs-signals = ["dep:safeyolo-jobs-signals"]
 
 [dependencies]
 safeyolo-proxy-runtime.workspace = true
+safeyolo-jobs-signals = { workspace = true, optional = true }
 safeyolo-host-lifecycle = { workspace = true, optional = true }
 safeyolo-coord-runtime = { workspace = true, optional = true }
 safeyolo-coord-timeline.workspace = true
