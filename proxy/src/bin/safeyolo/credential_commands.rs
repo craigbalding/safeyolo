@@ -27,7 +27,7 @@ fn options(arguments: &[String]) -> Result<BTreeMap<&str, &str>, Error> {
         if !key.starts_with("--") {
             return Err("expected a named option".into());
         }
-        let value = if matches!(key.as_str(), "--stdin" | "--allow-agent-egress") {
+        let value = if matches!(key.as_str(), "--stdin" | "--allow-agent-egress" | "--add") {
             "true"
         } else {
             arguments
@@ -993,6 +993,7 @@ pub async fn services(config: &Path, arguments: &[String]) -> Result<(), Error> 
                     "--account",
                     "--host",
                     "--allow-agent-egress",
+                    "--add",
                 ],
             )?;
             let mut body = json!({"service": service, "capability":fields.get("--capability").ok_or("--capability is required")?});
@@ -1006,6 +1007,9 @@ pub async fn services(config: &Path, arguments: &[String]) -> Result<(), Error> 
                 }
             }
             body["allow_agent_egress"] = json!(fields.contains_key("--allow-agent-egress"));
+            if fields.contains_key("--add") {
+                body["add_capability"] = json!(true);
+            }
             (
                 format!("/admin/agents/{}/services", segment(agent)),
                 Method::POST,
@@ -1175,6 +1179,28 @@ fn show_services(value: &Value, arguments: &[String]) -> Result<(), Error> {
                 }
             }
         }
+        if let Some(caps) = value["capabilities"]
+            .as_array()
+            .filter(|caps| caps.len() > 1)
+        {
+            let joined = caps
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            println!("Active capabilities: {joined}");
+        }
+        if let Some(replaced) = value["replaced_capabilities"]
+            .as_array()
+            .filter(|replaced| !replaced.is_empty())
+        {
+            let joined = replaced
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            println!("Replaced active capability: {joined} (use --add to keep both).");
+        }
         if fields.contains_key("--allow-agent-egress") {
             println!("{}", cli_spec::template("services", "host_network", &[]));
         }
@@ -1216,9 +1242,23 @@ fn show_services(value: &Value, arguments: &[String]) -> Result<(), Error> {
                 cli_spec::template("services", "no_access", &[("agent", agent)])
             );
         } else {
-            let entries = services.iter().map(|(name, grant)| json!({"service":name,"capability":grant["capability"],
+            let entries = services.iter().map(|(name, grant)| {
+                let capability = grant["capabilities"]
+                    .as_array()
+                    .filter(|caps| caps.len() > 1)
+                    .map(|caps| {
+                        Value::String(
+                            caps.iter()
+                                .filter_map(Value::as_str)
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                        )
+                    })
+                    .unwrap_or_else(|| grant["capability"].clone());
+                json!({"service":name,"capability":capability,
                 "credential":grant["credential"].as_str().filter(|value| !value.is_empty()).unwrap_or("none"), "account":grant["account"].as_str().unwrap_or("default"),
-                "destination":grant["host"]})).collect::<Vec<_>>();
+                "destination":grant["host"]})
+            }).collect::<Vec<_>>();
             let credential_free = entries.iter().all(|entry| entry["credential"] == "none");
             rows(
                 &entries,

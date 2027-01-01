@@ -4262,6 +4262,7 @@ Selection: [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (co
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli approvals_decision_record_and_until_lifetimes_end_to_end -- --exact`](../proxy/tests/native_operator_cli.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli timed_service_authorize_and_contract_binding_end_to_end -- --exact`](../proxy/tests/native_operator_cli.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli configure_connection_dry_run_is_read_only_and_json_is_clean -- --exact`](../proxy/tests/native_operator_cli.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli contract_binding_bind_and_authorize_multi_capability_and_diagnostics_end_to_end -- --exact`](../proxy/tests/native_operator_cli.rs)
 
 <a id="witness-tests-proxy-contracts-test-native-project-cli-py"></a>
 ### [`tests/proxy_contracts/test_native_project_cli.py`](../tests/proxy_contracts/test_native_project_cli.py)

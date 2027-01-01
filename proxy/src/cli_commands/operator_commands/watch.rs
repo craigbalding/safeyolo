@@ -117,7 +117,7 @@ fn approval_mode(view: &Value, now_local: OffsetDateTime) -> ApprovalMode {
         let credentials: Vec<String> = available
             .iter()
             .filter_map(|opt| opt["id"].as_str())
-            .filter(|id| id.starts_with("credential:"))
+            .filter(|id| id.starts_with("credential:") || id.starts_with("bind_credential:"))
             .map(str::to_owned)
             .collect();
         let base_option = if !credentials.is_empty() {
@@ -462,8 +462,13 @@ fn pick_credential(
     editor: &mut DefaultEditor,
 ) -> Result<Option<String>, Error> {
     println!("Select credential to bind:");
+    fn strip_cred(opt: &str) -> &str {
+        opt.strip_prefix("credential:")
+            .or_else(|| opt.strip_prefix("bind_credential:"))
+            .unwrap_or(opt)
+    }
     for (idx, opt) in credentials.iter().enumerate() {
-        let name = opt.strip_prefix("credential:").unwrap_or(opt);
+        let name = strip_cred(opt);
         println!("  {}  {}", idx + 1, safe(name));
     }
     loop {
@@ -478,11 +483,10 @@ fn pick_credential(
         {
             return Ok(Some(selected.clone()));
         }
-        if let Some(selected) = credentials.iter().find(|c| {
-            c.strip_prefix("credential:")
-                .unwrap_or(c)
-                .eq_ignore_ascii_case(&answer)
-        }) {
+        if let Some(selected) = credentials
+            .iter()
+            .find(|c| strip_cred(c).eq_ignore_ascii_case(&answer))
+        {
             return Ok(Some(selected.clone()));
         }
         println!("Enter a displayed credential number or name, or press Enter to cancel.");

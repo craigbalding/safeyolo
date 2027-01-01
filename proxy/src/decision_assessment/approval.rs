@@ -1177,21 +1177,69 @@ fn assess_approval_inner(policy: &Policy, view: &Value, for_explanation: bool) -
                         .join(", ")
                 })
                 .unwrap_or_default();
+            let bind_creds: Vec<&str> = view["options"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|opt| opt["status"] == "available")
+                .filter_map(|opt| opt["id"].as_str()?.strip_prefix("bind_credential:"))
+                .collect();
+            let persistent_authorizes =
+                view["options"].as_array().into_iter().flatten().any(|opt| {
+                    opt["id"] == "persistent"
+                        && opt["status"] == "available"
+                        && opt["parameters"]["authorize_capability"] == true
+                });
+            let persistent_cred = view["options"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|opt| opt["id"] == "persistent" && opt["status"] == "available")
+                .and_then(|opt| opt["parameters"]["credential"].as_str())
+                .filter(|c| !c.is_empty());
+            let authorizes = persistent_authorizes || !bind_creds.is_empty();
+            let verb = if authorizes {
+                "Bind and authorize"
+            } else {
+                "Bind"
+            };
             allows.push(format!(
-                "Bind {service_title}/{capability} scope ({bindings}){}",
+                "{verb} {service_title}/{capability} scope ({bindings}){}",
                 if ops.is_empty() {
                     String::new()
                 } else {
                     format!(" for {ops}")
                 }
             ));
+            let existing_caps = policy
+                .gateway()
+                .map(|gateway| gateway.agent_authorized_capabilities(actor_name, service))
+                .unwrap_or_default();
+            if persistent_authorizes && !existing_caps.is_empty() {
+                allows.push(format!(
+                    "Keeps existing {service_title} access: {}",
+                    existing_caps.join(", ")
+                ));
+            }
+            let credential = if !bind_creds.is_empty() {
+                match bind_creds.as_slice() {
+                    [single] => Some(format!("{single} (kept on host)")),
+                    many => Some(format!("choose from: {}", many.join(", "))),
+                }
+            } else {
+                persistent_cred.map(|c| format!("{c} (kept on host)"))
+            };
             (
-                format!("{service_title} scope"),
+                if authorizes {
+                    format!("{service_title} access and scope")
+                } else {
+                    format!("{service_title} scope")
+                },
                 DecisionSubject::SingleGrant {
                     actor: actor_ref.clone(),
                     target_label: format!("{service}/{capability}"),
                     target_principal: None,
-                    credential: None,
+                    credential,
                     duration: String::new(),
                 },
                 true,

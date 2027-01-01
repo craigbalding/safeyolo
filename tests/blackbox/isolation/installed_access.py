@@ -167,16 +167,17 @@ def request_binding() -> dict:
 
 
 def contract_access() -> dict:
-    # A contract capability always challenges request-access. The operator
-    # approves the binding and then authorizes the service through Admin API.
+    # A saved contract binding for an unauthorized capability advances
+    # request-access to a service_authorize approval instead of looping on
+    # needs_contract_binding (#2259).
     result = api(
         "POST",
         "/gateway/request-access",
         payload={"service": "p3_contract", "capability": "writer", "reason": "approved binding"},
     )
-    assert result[0] == 200 and result[2].get("decision") == "needs_contract_binding", result
-    assert result[2]["template"] == "p3.write.v1"
-    return {"contract_challenge": result[2]["decision"]}
+    assert result[0] == 202 and result[2].get("status") == "pending", result
+    assert result[1].get("x-safeyolo-request-id", "").startswith("req-"), result
+    return {"contract_challenge": result[2]["status"]}
 
 
 def basic_read(marker: str) -> dict:

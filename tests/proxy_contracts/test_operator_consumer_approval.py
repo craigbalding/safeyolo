@@ -618,7 +618,7 @@ def authorized_access(native_access_guest, monkeypatch):
     event = selected["contract_binding"]
     assert event["request_id"] == access["binding_request_id"]
     assert selected["service"]["request_id"] == access["service_request_id"]
-    assert access["challenge_after_binding"] == "needs_contract_binding"
+    assert access["challenge_after_binding"] == "pending"
     assert event["approval"]["target"] == "localhost"
     assert event["action"]["bindings"] == {"project": "alpha", "ticket": "T-1"}
     assert event["action"]["template"] == "p3.write.v1" and event["action"]["grantable_operations"] == ["write"]

@@ -179,7 +179,21 @@ pub(super) fn request_access(
     } else {
         None
     };
-    if !scoped && let Some(contract) = &capability.contract {
+    let already_authorized = snapshot
+        .agent_authorized_capabilities(agent_name, service_name)
+        .iter()
+        .any(|existing| existing == capability_name);
+    if !scoped
+        && let Some(contract) = &capability.contract
+        && (!contract.is_grantable()
+            || already_authorized
+            || !snapshot.has_active_contract_binding(
+                agent_name,
+                service_name,
+                capability_name,
+                &contract.template,
+            ))
+    {
         return contract_challenge(service_name, capability_name, contract);
     }
     let description = service
@@ -419,6 +433,15 @@ pub(super) fn submit_binding(
         .get("purpose_code")
         .and_then(Value::as_str)
         .unwrap_or("");
+    let already_authorized = snapshot
+        .agent_authorized_capabilities(agent_name, service_name)
+        .iter()
+        .any(|existing| existing == capability_name);
+    let message = if already_authorized {
+        "Contract binding submitted. An eligible delegated reviewer or the operator can decide; retry explicitly after approval."
+    } else {
+        "Contract binding submitted. Operator approval can bind and authorize this capability; retry explicitly after approval."
+    };
     let mut outcome = response(
         202,
         json!({
@@ -427,7 +450,7 @@ pub(super) fn submit_binding(
             "service":service_name,
             "capability":capability_name,
             "bindings":bindings,
-            "message":"Contract binding submitted. An eligible delegated reviewer or the operator can decide; retry explicitly after approval.",
+            "message":message,
         }),
     );
     outcome.audit = Some(AuditIntent {

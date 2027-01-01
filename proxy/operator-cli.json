@@ -2137,7 +2137,7 @@
     {
       "path": "services authorize",
       "purpose": "Grant an agent one service capability through the running gateway.",
-      "args": "AGENT SERVICE --capability NAME [--credential NAME] [--account NAME] [--host HOST] [--allow-agent-egress] [--json]",
+      "args": "AGENT SERVICE --capability NAME [--credential NAME] [--account NAME] [--host HOST] [--allow-agent-egress] [--add] [--json]",
       "options": [
         [
           [
@@ -2177,6 +2177,13 @@
           ],
           null,
           "Also allow this agent network access to the selected destinations."
+        ],
+        [
+          [
+            "--add"
+          ],
+          null,
+          "Keep existing active capabilities on this service and add the selected capability alongside them."
         ]
       ],
       "aliases": [],

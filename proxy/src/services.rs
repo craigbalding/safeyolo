@@ -140,6 +140,104 @@ pub fn bind_service_origin(
     Ok(())
 }
 
+/// Return the ordered, deduplicated capabilities configured on
+/// `[agents.<agent>.services.<service>]` in a mutable `policy.toml` document.
+pub fn existing_service_capabilities(
+    document: &toml_edit::DocumentMut,
+    agent: &str,
+    service: &str,
+) -> Vec<String> {
+    let Some(entry) = document
+        .get("agents")
+        .and_then(toml_edit::Item::as_table_like)
+        .and_then(|agents| agents.get(agent))
+        .and_then(toml_edit::Item::as_table_like)
+        .and_then(|agent_tbl| agent_tbl.get("services"))
+        .and_then(toml_edit::Item::as_table_like)
+        .and_then(|services| services.get(service))
+        .and_then(toml_edit::Item::as_table_like)
+    else {
+        return Vec::new();
+    };
+    let mut caps = Vec::new();
+    if let Some(primary) = entry.get("capability").and_then(toml_edit::Item::as_str)
+        && !primary.is_empty()
+    {
+        caps.push(primary.to_owned());
+    }
+    if let Some(list) = entry
+        .get("capabilities")
+        .and_then(toml_edit::Item::as_array)
+    {
+        for item in list.iter().filter_map(toml_edit::Value::as_str) {
+            if !item.is_empty() && !caps.iter().any(|existing| existing == item) {
+                caps.push(item.to_owned());
+            }
+        }
+    }
+    caps
+}
+
+/// Add `capability` to `[agents.<agent>.services.<service>]`, preserving any
+/// existing capabilities on that service entry and binding endpoints/host.
+#[allow(clippy::too_many_arguments)]
+pub fn add_service_capability_to_document(
+    document: &mut toml_edit::DocumentMut,
+    agent: &str,
+    service: &str,
+    capability: &str,
+    credential: &str,
+    account: &str,
+    host: &str,
+    endpoints: Option<&Map<String, Value>>,
+) -> Result<Vec<String>, Error> {
+    let mut caps = existing_service_capabilities(document, agent, service);
+    if !caps.iter().any(|existing| existing == capability) {
+        caps.push(capability.to_owned());
+    }
+    let primary = caps
+        .first()
+        .map(String::as_str)
+        .unwrap_or(capability)
+        .to_owned();
+    document["agents"][agent]["services"][service]["capability"] = toml_edit::value(&primary);
+    if caps.len() > 1 {
+        let mut array = toml_edit::Array::new();
+        for cap in &caps {
+            array.push(cap.as_str());
+        }
+        document["agents"][agent]["services"][service]["capabilities"] = toml_edit::value(array);
+    } else if let Some(fields) = document["agents"][agent]["services"][service].as_table_like_mut()
+    {
+        fields.remove("capabilities");
+    }
+    let has_account = document["agents"][agent]["services"][service]
+        .as_table_like()
+        .and_then(|t| t.get("account"))
+        .and_then(toml_edit::Item::as_str)
+        .is_some_and(|a| !a.is_empty());
+    if !has_account || !account.is_empty() {
+        document["agents"][agent]["services"][service]["account"] =
+            toml_edit::value(if account.is_empty() { "agent" } else { account });
+    }
+    if !credential.is_empty() {
+        document["agents"][agent]["services"][service]["token"] = toml_edit::value(credential);
+    }
+    if let Some(endpoints) = endpoints
+        && !endpoints.is_empty()
+    {
+        for endpoint in endpoints.values() {
+            let origin = endpoint["origin"]
+                .as_str()
+                .ok_or("service origin unavailable")?;
+            bind_service_origin(document, origin, service)?;
+        }
+    } else if !host.is_empty() {
+        document["hosts"][host]["service"] = toml_edit::value(service);
+    }
+    Ok(caps)
+}
+
 #[derive(Clone, Debug)]
 pub struct CapabilityRoute {
     pub endpoint: Option<String>,
@@ -624,10 +722,31 @@ pub struct TokenBinding {
     pub service: Value,
     #[serde(deserialize_with = "deserialize_field")]
     pub capability: Value,
+    #[serde(default)]
+    pub extra_capabilities: Vec<String>,
     #[serde(deserialize_with = "deserialize_field")]
     pub vault_token: Value,
     #[serde(default, deserialize_with = "deserialize_field")]
     pub account: Value,
+}
+impl TokenBinding {
+    /// All active capability names granted by this token binding (primary first, deduplicated).
+    pub fn capabilities(&self) -> Vec<&str> {
+        let mut caps = Vec::new();
+        if let Some(primary) = self.capability.as_str().filter(|s| !s.is_empty()) {
+            caps.push(primary);
+        }
+        for extra in &self.extra_capabilities {
+            if !extra.is_empty() && !caps.contains(&extra.as_str()) {
+                caps.push(extra.as_str());
+            }
+        }
+        caps
+    }
+
+    pub fn authorizes_capability(&self, name: &str) -> bool {
+        self.capabilities().contains(&name)
+    }
 }
 impl Drop for TokenBinding {
     fn drop(&mut self) {
@@ -696,6 +815,14 @@ impl Drop for GatewaySnapshot {
         wipe_json(&mut self.canonical);
     }
 }
+fn token_entry_authorizes_capability(entry: &Value, capability: &str) -> bool {
+    entry["capability"] == capability
+        || entry
+            .get("capabilities")
+            .and_then(Value::as_array)
+            .is_some_and(|caps| caps.iter().any(|cap| cap == capability))
+}
+
 impl GatewaySnapshot {
     pub(crate) fn tokens(&self) -> &[TokenBinding] {
         &self.tokens
@@ -709,6 +836,48 @@ impl GatewaySnapshot {
         &self,
     ) -> &[(ContractBinding, crate::policy::delegation::IssuedAccess)] {
         &self.delegated_contracts
+    }
+
+    /// True if `agent` already has a saved active contract binding for `(service, capability, template)`.
+    pub fn has_active_contract_binding(
+        &self,
+        agent: &str,
+        service: &str,
+        capability: &str,
+        template: &str,
+    ) -> bool {
+        self.contracts.iter().any(|binding| {
+            binding.agent == agent
+                && binding.service == service
+                && binding.capability == capability
+                && binding.template == template
+                && !binding.grantable_operations.is_empty()
+        })
+    }
+
+    /// All currently active non-expired capabilities authorized for `(agent, service)`.
+    pub fn agent_authorized_capabilities(&self, agent: &str, service: &str) -> Vec<String> {
+        let mut caps = Vec::new();
+        for binding in self
+            .tokens
+            .iter()
+            .filter(|b| b.agent == agent && b.service == service)
+        {
+            let key = binding.token.expose_secret();
+            if self.canonical["token_map"][key]["expires_at"]
+                .as_str()
+                .is_some_and(|exp| crate::policy::delegation::expired(Some(exp)))
+                || !self.token_work_binding_active(key)
+            {
+                continue;
+            }
+            for cap in binding.capabilities() {
+                if !caps.iter().any(|existing| existing == cap) {
+                    caps.push(cap.to_owned());
+                }
+            }
+        }
+        caps
     }
 
     pub(crate) fn token_is_active(
@@ -725,7 +894,7 @@ impl GatewaySnapshot {
             .any(|entry| {
                 entry["agent"] == agent
                     && entry["service"] == service
-                    && entry["capability"] == capability
+                    && token_entry_authorizes_capability(entry, capability)
                     && entry
                         .get("expires_at")
                         .and_then(Value::as_str)
@@ -858,15 +1027,29 @@ impl GatewaySnapshot {
                         snapshot.token_issue = Some(GatewayCompatibility::Binding);
                         continue;
                     };
+                    let primary_cap = raw
+                        .get("capability")
+                        .or_else(|| raw.get("role"))
+                        .cloned()
+                        .unwrap_or_else(|| "".into());
+                    let primary_str = primary_cap.as_str().unwrap_or("");
+                    let mut extra_capabilities = Vec::new();
+                    if let Some(items) = raw.get("capabilities").and_then(Value::as_array) {
+                        for item in items {
+                            if let Some(name) = item.as_str().filter(|s| !s.is_empty())
+                                && name != primary_str
+                                && !extra_capabilities.iter().any(|existing| existing == name)
+                            {
+                                extra_capabilities.push(name.to_owned());
+                            }
+                        }
+                    }
                     snapshot.tokens.push(TokenBinding {
                         token: Secret::new(token.clone()),
                         agent: raw["agent"].clone(),
                         service: raw["service"].clone(),
-                        capability: raw
-                            .get("capability")
-                            .or_else(|| raw.get("role"))
-                            .cloned()
-                            .unwrap_or_else(|| "".into()),
+                        capability: primary_cap,
+                        extra_capabilities,
                         vault_token: raw["token"].clone(),
                         account: raw
                             .get("account")
@@ -1242,15 +1425,29 @@ impl GatewaySnapshot {
                 wipe_json(&mut services);
                 return Err(ServiceViewError::Type);
             }
-            let endpoints: BTreeMap<_, _> = self
+            let mut all_caps: Vec<&str> = binding.capabilities();
+            for (cb, issued) in &self.delegated_contracts {
+                if cb.agent == agent
+                    && cb.service == name
+                    && issued.action["authorize_capability"] == true
+                    && !crate::policy::delegation::expired(issued.expires_at.as_deref())
+                    && !all_caps.contains(&cb.capability.as_str())
+                {
+                    all_caps.push(cb.capability.as_str());
+                }
+            }
+            let mut endpoints: BTreeMap<_, _> = BTreeMap::new();
+            if let Some(definition) = self
                 .registry
                 .as_deref()
                 .and_then(|registry| registry.services.get(name))
-                .and_then(|definition| {
-                    let capability = definition.capabilities.get(binding.capability.as_str()?)?;
-                    Some(definition.endpoints_for(capability))
-                })
-                .unwrap_or_default();
+            {
+                for cap_name in &all_caps {
+                    if let Some(capability) = definition.capabilities.get(*cap_name) {
+                        endpoints.extend(definition.endpoints_for(capability));
+                    }
+                }
+            }
             if !endpoints.is_empty() {
                 service.insert("endpoints".into(), json!(endpoints));
             }
@@ -1269,6 +1466,9 @@ impl GatewaySnapshot {
                 service.insert("token".into(), binding.token.expose_secret().into());
             }
             service.insert("capability".into(), binding.capability.clone());
+            if all_caps.len() > 1 {
+                service.insert("capabilities".into(), json!(all_caps));
+            }
             service.insert("account".into(), binding.account.clone());
             let authorizations: Vec<_> = self.tokens.iter().filter(|binding| binding.agent == agent && binding.service == name)
                 .filter_map(|binding| {
@@ -1522,14 +1722,29 @@ impl GatewaySnapshot {
                 if independent.matched_resource.is_some() && independent.effect != Effect::Allow {
                     continue;
                 }
-                let routes: Vec<_> = self
+                let authorizes_extra = authority.action["authorize_capability"] == true;
+                let effective_tokens: Vec<TokenBinding> = self
                     .tokens
                     .iter()
                     .filter(|token| {
                         token.agent == binding.agent
                             && token.service == binding.service
-                            && token.capability == binding.capability
+                            && (token.authorizes_capability(&binding.capability)
+                                || authorizes_extra)
                     })
+                    .map(|token| {
+                        if token.authorizes_capability(&binding.capability) {
+                            token.clone()
+                        } else {
+                            let mut cloned = token.clone();
+                            cloned.capability = Value::String(binding.capability.clone());
+                            cloned.extra_capabilities.clear();
+                            cloned
+                        }
+                    })
+                    .collect();
+                let routes: Vec<_> = effective_tokens
+                    .iter()
                     .flat_map(|token| compile_routes(service, token, std::slice::from_ref(binding)))
                     .collect();
                 // Use the existing generated-route replacement owner. Routes
@@ -1539,7 +1754,7 @@ impl GatewaySnapshot {
                 let candidate = select_route_inner(
                     registry,
                     &hosts,
-                    &self.tokens,
+                    &effective_tokens,
                     std::slice::from_ref(binding),
                     &ContractIssues::default(),
                     &self.token_timestamps,
@@ -1573,7 +1788,7 @@ impl GatewaySnapshot {
                     for entry in tokens.values() {
                         if entry["agent"] == credential.agent
                             && entry["service"] == credential.service
-                            && entry["capability"] == credential.capability
+                            && token_entry_authorizes_capability(entry, &credential.capability)
                             && entry.get("delegated").is_none()
                         {
                             saw_matching = true;
@@ -1909,24 +2124,47 @@ fn compile_gateway_document(
                     if timestamps.value_at(&source_path).is_some() {
                         continue;
                     }
-                    let (capability, vault_token, account) = match config {
+                    let (capability, extra_capabilities, vault_token, account) = match config {
                         Value::String(capability) => (
                             Value::String(capability.clone()),
+                            Vec::new(),
                             Value::String(String::new()),
                             Value::String("agent".into()),
                         ),
-                        Value::Object(config) => (
-                            config
+                        Value::Object(config) => {
+                            let mut cap_list = Vec::new();
+                            if let Some(items) =
+                                config.get("capabilities").and_then(Value::as_array)
+                            {
+                                for item in items {
+                                    if let Some(name) = item.as_str().filter(|s| !s.is_empty())
+                                        && !cap_list.iter().any(|existing| existing == name)
+                                    {
+                                        cap_list.push(name.to_owned());
+                                    }
+                                }
+                            }
+                            let primary = config
                                 .get("capability")
                                 .or_else(|| config.get("role"))
                                 .cloned()
-                                .unwrap_or_else(|| "".into()),
-                            config.get("token").cloned().unwrap_or_else(|| "".into()),
-                            config
-                                .get("account")
-                                .cloned()
-                                .unwrap_or_else(|| "agent".into()),
-                        ),
+                                .unwrap_or_else(|| {
+                                    cap_list
+                                        .first()
+                                        .cloned()
+                                        .map(Value::String)
+                                        .unwrap_or_else(|| "".into())
+                                });
+                            (
+                                primary,
+                                cap_list,
+                                config.get("token").cloned().unwrap_or_else(|| "".into()),
+                                config
+                                    .get("account")
+                                    .cloned()
+                                    .unwrap_or_else(|| "agent".into()),
+                            )
+                        }
                         _ => continue,
                     };
                     if !python_truthy(&capability) {
@@ -1961,7 +2199,22 @@ fn compile_gateway_document(
                     let mut binding = Map::new();
                     binding.insert("agent".into(), agent.clone().into());
                     binding.insert("service".into(), service.clone().into());
+                    let primary_str = capability.as_str().map(str::to_owned);
                     binding.insert("capability".into(), capability);
+                    if !extra_capabilities.is_empty() {
+                        let mut merged = Vec::new();
+                        if let Some(p) = primary_str.filter(|s| !s.is_empty()) {
+                            merged.push(p);
+                        }
+                        for c in extra_capabilities {
+                            if !merged.contains(&c) {
+                                merged.push(c);
+                            }
+                        }
+                        if merged.len() > 1 {
+                            binding.insert("capabilities".into(), json!(merged));
+                        }
+                    }
                     binding.insert("token".into(), vault_token);
                     binding.insert("account".into(), account);
                     if let Some(raw_exp) = config
@@ -2068,65 +2321,63 @@ fn compile_routes_with_annotations(
     let Some(agent) = binding.agent.as_str() else {
         return Vec::new();
     };
-    let Some(capability) = binding
-        .capability
-        .as_str()
-        .and_then(|name| service.capabilities.get(name))
-    else {
-        return Vec::new();
-    };
-    let make = |methods, path| CompiledRoute {
-        agent: agent.into(),
-        service: service.name.clone(),
-        capability: capability.name.clone(),
-        methods,
-        path,
-    };
-    let Some(contract) = &capability.contract else {
-        return capability
-            .routes
-            .iter()
-            .map(|route| make(route.methods.clone(), route.path.clone()))
-            .collect();
-    };
-    let state = contracts.iter().enumerate().find(|(index, state)| {
-        annotations
-            .get(*index)
-            .is_none_or(|annotation| annotation.template_matches)
-            && state.agent == binding.agent
-            && state.service == service.name
-            && state.capability == capability.name
-            && state.template == contract.template
-    });
-    let empty = Map::new();
-    let empty_types = TimestampPaths::default();
-    let value_types = state
-        .and_then(|(index, _)| annotations.get(index))
-        .map_or(&empty_types, |annotation| &annotation.values);
-    let state = state.map(|(_, state)| state);
-    let values = state.map_or(&empty, |state| &state.bound_values);
-    let mut seen = BTreeSet::new();
-    let operations: Vec<_> = if let Some(state) = state {
-        state
-            .grantable_operations
-            .iter()
-            .filter(|name| seen.insert(*name))
-            .filter_map(|name| {
-                contract
-                    .grantable_operations()
-                    .rev()
-                    .find(|operation| &operation.name == name)
-            })
-            .collect()
-    } else {
-        contract
-            .grantable_operations()
-            .filter(|operation| operation.is_prebinding_grantable())
-            .collect()
-    };
-    operations
-        .into_iter()
-        .filter_map(|operation| {
+    let mut compiled = Vec::new();
+    for cap_name in binding.capabilities() {
+        let Some(capability) = service.capabilities.get(cap_name) else {
+            continue;
+        };
+        let make = |methods, path| CompiledRoute {
+            agent: agent.into(),
+            service: service.name.clone(),
+            capability: capability.name.clone(),
+            methods,
+            path,
+        };
+        let Some(contract) = &capability.contract else {
+            compiled.extend(
+                capability
+                    .routes
+                    .iter()
+                    .map(|route| make(route.methods.clone(), route.path.clone())),
+            );
+            continue;
+        };
+        let state = contracts.iter().enumerate().find(|(index, state)| {
+            annotations
+                .get(*index)
+                .is_none_or(|annotation| annotation.template_matches)
+                && state.agent == binding.agent
+                && state.service == service.name
+                && state.capability == capability.name
+                && state.template == contract.template
+        });
+        let empty = Map::new();
+        let empty_types = TimestampPaths::default();
+        let value_types = state
+            .and_then(|(index, _)| annotations.get(index))
+            .map_or(&empty_types, |annotation| &annotation.values);
+        let state = state.map(|(_, state)| state);
+        let values = state.map_or(&empty, |state| &state.bound_values);
+        let mut seen = BTreeSet::new();
+        let operations: Vec<_> = if let Some(state) = state {
+            state
+                .grantable_operations
+                .iter()
+                .filter(|name| seen.insert(*name))
+                .filter_map(|name| {
+                    contract
+                        .grantable_operations()
+                        .rev()
+                        .find(|operation| &operation.name == name)
+                })
+                .collect()
+        } else {
+            contract
+                .grantable_operations()
+                .filter(|operation| operation.is_prebinding_grantable())
+                .collect()
+        };
+        compiled.extend(operations.into_iter().filter_map(|operation| {
             if operation.bound_value_references().iter().any(|name| {
                 !contract.bindings.contains_key(*name)
                     || values.get(*name).is_none_or(Value::is_null)
@@ -2143,8 +2394,9 @@ fn compile_routes_with_annotations(
             operation
                 .resolved_path(values)
                 .map(|path| make(vec![operation.request.method.to_uppercase()], path))
-        })
-        .collect()
+        }));
+    }
+    compiled
 }
 
 pub fn method_matches(method: &str, methods: &[String]) -> bool {
@@ -2214,6 +2466,8 @@ pub enum GatewayDecision {
         status: u16,
         code: String,
         field: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
         strip_headers: Vec<String>,
     },
     Selected {
@@ -2258,6 +2512,7 @@ fn denied(status: u16, code: &str) -> GatewayDecision {
         status,
         code: code.into(),
         field: None,
+        detail: None,
         strip_headers: Vec::new(),
     }
 }
@@ -2348,6 +2603,7 @@ fn unresolved_token(headers: &[(String, String)]) -> GatewayDecision {
             status: 503,
             code: "GATEWAY_CONFIGURATION_ERROR".into(),
             field: None,
+            detail: None,
             strip_headers,
         };
     }
@@ -2513,13 +2769,23 @@ fn select_binding(
     if unhashable(&binding.capability) {
         return incompatible(GatewayCompatibility::CapabilityLookup);
     }
-    let Some(capability) = binding
+    let Some(primary_capability) = binding
         .capability
         .as_str()
         .and_then(|name| service.capabilities.get(name))
     else {
         return denied(403, "CAPABILITY_NOT_FOUND");
     };
+    let mut capabilities = vec![primary_capability];
+    for extra in &binding.extra_capabilities {
+        if let Some(cap) = service.capabilities.get(extra.as_str())
+            && !capabilities
+                .iter()
+                .any(|existing| existing.name == cap.name)
+        {
+            capabilities.push(cap);
+        }
+    }
     if hosts.get(&request.host.to_lowercase()).map(String::as_str) != binding.service.as_str() {
         return denied(403, "HOST_MISMATCH");
     }
@@ -2568,6 +2834,119 @@ fn select_binding(
     };
     let method = git.as_ref().map_or(request.request.method, |_| "POST");
     let path = git.as_ref().map_or(path, |git| git.path.as_str());
+
+    let mut fallback_selected: Option<GatewayDecision> = None;
+    let mut first_denial: Option<GatewayDecision> = None;
+    let mut contract_denial: Option<GatewayDecision> = None;
+    for capability in &capabilities {
+        match select_capability_for_binding(
+            service,
+            capability,
+            agent,
+            binding,
+            bindings,
+            issues,
+            typed,
+            endpoint,
+            auth,
+            canonical_path,
+            method,
+            path,
+            git.clone(),
+            request,
+        ) {
+            GatewayDecision::Selected { credential } if !credential.missing_route_allow => {
+                return GatewayDecision::Selected { credential };
+            }
+            selected @ GatewayDecision::Selected { .. } => {
+                if fallback_selected.is_none() {
+                    fallback_selected = Some(selected);
+                }
+            }
+            decision @ GatewayDecision::Compatibility { .. } => {
+                if first_denial.is_none() {
+                    first_denial = Some(decision);
+                }
+            }
+            decision @ GatewayDecision::Deny { .. } => {
+                if matches!(&decision, GatewayDecision::Deny { code, .. } if code != "ROUTE_DENIED")
+                    && contract_denial.is_none()
+                {
+                    contract_denial = Some(decision.clone());
+                }
+                if first_denial.is_none() {
+                    first_denial = Some(decision);
+                }
+            }
+            GatewayDecision::PassThrough => {}
+        }
+    }
+    if let Some(selected) = fallback_selected {
+        return selected;
+    }
+    let mut decision = contract_denial
+        .or(first_denial)
+        .unwrap_or_else(|| denied(403, "ROUTE_DENIED"));
+    if let GatewayDecision::Deny {
+        ref code,
+        ref mut detail,
+        ..
+    } = decision
+        && detail.is_none()
+        && matches!(code.as_str(), "OPERATION_NOT_GRANTABLE" | "ROUTE_DENIED")
+    {
+        let active_names: Vec<&str> = capabilities.iter().map(|cap| cap.name.as_str()).collect();
+        *detail = inactive_bound_capability_hint(service, agent, &active_names, bindings);
+    }
+    decision
+}
+
+fn inactive_bound_capability_hint(
+    service: &ServiceDefinition,
+    agent: &str,
+    active_capabilities: &[&str],
+    bindings: &[ContractBinding],
+) -> Option<String> {
+    let mut inactive: Vec<&str> = bindings
+        .iter()
+        .filter(|state| {
+            state.agent == agent
+                && state.service == service.name
+                && !active_capabilities.contains(&state.capability.as_str())
+                && service.capabilities.contains_key(&state.capability)
+        })
+        .map(|state| state.capability.as_str())
+        .collect();
+    inactive.sort_unstable();
+    inactive.dedup();
+    if inactive.is_empty() {
+        return None;
+    }
+    let active_label = active_capabilities.join(", ");
+    let inactive_label = inactive.join(", ");
+    Some(format!(
+        "Active capability for {} is {}; saved contract binding exists for unauthorized capability {}.",
+        service.name, active_label, inactive_label
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn select_capability_for_binding(
+    service: &ServiceDefinition,
+    capability: &Capability,
+    agent: &str,
+    binding: &TokenBinding,
+    bindings: &[ContractBinding],
+    issues: &ContractIssues,
+    typed: TokenTimestamps,
+    endpoint: Option<(&String, &ServiceEndpoint)>,
+    auth: Option<&AuthConfig>,
+    canonical_path: bool,
+    method: &str,
+    path: &str,
+    git: Option<crate::github_git::GitHubRequest>,
+    request: GatewayRequest<'_>,
+) -> GatewayDecision {
     if let Some((name, _)) = endpoint
         && (capability.contract.is_none() || service.endpoints.len() > 1)
         && !capability.routes.iter().any(|route| {
@@ -2647,6 +3026,7 @@ fn select_binding(
                     status: 403,
                     code: serde_json::to_value(code).unwrap().as_str().unwrap().into(),
                     field,
+                    detail: None,
                     strip_headers: Vec::new(),
                 };
             }

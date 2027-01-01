@@ -1354,8 +1354,10 @@ pub fn current_view(
         .as_deref()
         .and_then(|runtime| runtime.gateway_grants.clone());
     let service_credentials_current = if view["status"] == "approved"
-        && (record.authority.action["kind"] == "service_authorize"
-            || route_challenge::is_exception(record))
+        && (matches!(
+            record.authority.action["kind"].as_str(),
+            Some("service_authorize" | "contract_binding")
+        ) || route_challenge::is_exception(record))
     {
         runtime
             .as_deref()
@@ -2185,14 +2187,24 @@ fn resolve_as_with_lifetime(
             _ => None,
         };
         if action["kind"] == "contract_binding" {
+            let authorize_capability = parameters["authorize_capability"]
+                .as_bool()
+                .unwrap_or(false);
+            let credential = parameters["credential"].as_str().unwrap_or("");
             if let Some(binding) = resolved_work_binding {
-                let issued = issue_standing_work_access(&policy, record, binding.clone())?;
+                let mut issued = issue_standing_work_access(&policy, record, binding.clone())?;
+                if authorize_capability {
+                    issued.action["authorize_capability"] = json!(true);
+                }
                 record.result = json!({
                     "permission_changed": true,
                     "lifetime": "work",
                     "work_binding": binding,
                     "issued_access": issued,
                 });
+                if authorize_capability {
+                    record.result["authorized_capability"] = action["capability"].clone();
+                }
                 crate::edit_native_policy(state, true, |source| {
                     if !check_saved(state, source, record)? {
                         record.status = "superseded".into();
@@ -2203,6 +2215,26 @@ fn resolve_as_with_lifetime(
                     let agent = action["agent"].as_str().ok_or_else(|| invalid("agent unavailable"))?;
                     document["agents"][agent]["binding_grants"][&record.approval_id] =
                         toml_edit::value(serde_json::to_string(&issued).map_err(unavailable)?);
+                    if authorize_capability {
+                        let service = action["service"].as_str().ok_or_else(|| invalid("service unavailable"))?;
+                        let capability = action["capability"].as_str().ok_or_else(|| invalid("capability unavailable"))?;
+                        let host = action["host"].as_str().unwrap_or("");
+                        if crate::services::existing_service_capabilities(&document, agent, service).is_empty() {
+                            crate::services::add_service_capability_to_document(
+                                &mut document,
+                                agent,
+                                service,
+                                capability,
+                                credential,
+                                "agent",
+                                host,
+                                action["endpoints"].as_object(),
+                            )
+                            .map_err(|error| invalid(error.to_string()))?;
+                            document["agents"][agent]["services"][service]["work_binding"] =
+                                toml_edit::Item::Value(work_binding_toml_value(&binding));
+                        }
+                    }
                     save_receipt(&mut document, record)?;
                     Ok(((), crate::policy::restore_large_toml_integers(&document.to_string(), &context)))
                 }).map_err(|_| invalid("work-scoped binding could not be confirmed; inspect the canonical decision before retrying"))?;
@@ -2214,13 +2246,19 @@ fn resolve_as_with_lifetime(
             }
             if let RequestedLifetime::Until(until) = requested_lifetime {
                 let expires_str = format_utc_expiry(until)?;
-                let issued = issue_standing_timed_access(&policy, record, expires_str.clone())?;
+                let mut issued = issue_standing_timed_access(&policy, record, expires_str.clone())?;
+                if authorize_capability {
+                    issued.action["authorize_capability"] = json!(true);
+                }
                 record.result = json!({
                     "permission_changed": true,
                     "lifetime": "timed",
                     "expires_at": expires_str,
                     "issued_access": issued,
                 });
+                if authorize_capability {
+                    record.result["authorized_capability"] = action["capability"].clone();
+                }
                 crate::edit_native_policy(state, true, |source| {
                     if !check_saved(state, source, record)? {
                         record.status = "superseded".into();
@@ -2231,6 +2269,26 @@ fn resolve_as_with_lifetime(
                     let agent = action["agent"].as_str().ok_or_else(|| invalid("agent unavailable"))?;
                     document["agents"][agent]["binding_grants"][&record.approval_id] =
                         toml_edit::value(serde_json::to_string(&issued).map_err(unavailable)?);
+                    if authorize_capability {
+                        let service = action["service"].as_str().ok_or_else(|| invalid("service unavailable"))?;
+                        let capability = action["capability"].as_str().ok_or_else(|| invalid("capability unavailable"))?;
+                        let host = action["host"].as_str().unwrap_or("");
+                        if crate::services::existing_service_capabilities(&document, agent, service).is_empty() {
+                            crate::services::add_service_capability_to_document(
+                                &mut document,
+                                agent,
+                                service,
+                                capability,
+                                credential,
+                                "agent",
+                                host,
+                                action["endpoints"].as_object(),
+                            )
+                            .map_err(|error| invalid(error.to_string()))?;
+                            document["agents"][agent]["services"][service]["expires_at"] =
+                                toml_edit::value(expires_str.as_str());
+                        }
+                    }
                     save_receipt(&mut document, record)?;
                     Ok(((), crate::policy::restore_large_toml_integers(&document.to_string(), &context)))
                 }).map_err(|_| invalid("timed binding could not be confirmed; inspect the canonical decision before retrying"))?;
@@ -2253,11 +2311,16 @@ fn resolve_as_with_lifetime(
                 service:service.into(),capability:capability.into(),template:action["template"].as_str().unwrap_or("").into(),
                 bound_values:serde_json::from_value(action["bindings"].clone()).map_err(unavailable)?,
                 grantable_operations:serde_json::from_value(action["grantable_operations"].clone()).map_err(unavailable)? };
+            let authorize = authorize_capability.then(|| crate::grants::BindingServiceAuthorization {
+                credential: credential.to_owned(),
+                host: action["host"].as_str().unwrap_or("").to_owned(),
+                endpoints: action["endpoints"].as_object().cloned(),
+            });
             let path = runtime.config.policy_file.clone().ok_or_else(|| invalid("policy unavailable"))?;
             drop(runtime);
             let mut activate = crate::native_policy_activation(state, path);
             let result = store.approve_pending_binding(binding, &contract, state, record,
-                &mut activate);
+                authorize, &mut activate);
             if record.status == "superseded" { return Ok(()); }
             result?;
             record.status = "approved".into(); changed = true;
@@ -2412,35 +2475,79 @@ fn resolve_as_with_lifetime(
                 let capability = action["capability"].as_str().ok_or_else(|| invalid("capability unavailable"))?;
                 let host = action["host"].as_str().ok_or_else(|| invalid("service host unavailable"))?;
                 let credential = parameters["credential"].as_str().ok_or_else(|| invalid("credential option unavailable"))?;
-                document["agents"][agent]["services"][service]["capability"] = toml_edit::value(capability);
-                document["agents"][agent]["services"][service]["account"] = toml_edit::value("agent");
-                if !credential.is_empty() {
-                    document["agents"][agent]["services"][service]["token"] = toml_edit::value(credential);
-                } else if let Some(fields) = document["agents"][agent]["services"][service].as_table_like_mut() { fields.remove("token"); }
-                if let Some(binding) = &resolved_work_binding {
-                    document["agents"][agent]["services"][service]["work_binding"] =
-                        toml_edit::Item::Value(work_binding_toml_value(binding));
-                    if let Some(fields) = document["agents"][agent]["services"][service].as_table_like_mut() {
-                        fields.remove("expires_at");
+                let existing_table = document
+                    .get("agents")
+                    .and_then(toml_edit::Item::as_table_like)
+                    .and_then(|agents| agents.get(agent))
+                    .and_then(toml_edit::Item::as_table_like)
+                    .and_then(|agent_tbl| agent_tbl.get("services"))
+                    .and_then(toml_edit::Item::as_table_like)
+                    .and_then(|services| services.get(service))
+                    .and_then(toml_edit::Item::as_table_like);
+                let existing_token = existing_table
+                    .and_then(|t| t.get("token"))
+                    .and_then(toml_edit::Item::as_str)
+                    .unwrap_or("");
+                let existing_ephemeral = existing_table.is_some_and(|t| {
+                    t.get("expires_at").is_some() || t.get("work_binding").is_some()
+                });
+                let preserve_existing = resolved_work_binding.is_none()
+                    && timed_expiry_str.is_none()
+                    && !existing_ephemeral
+                    && !crate::services::existing_service_capabilities(&document, agent, service).is_empty()
+                    && existing_token == credential;
+                if preserve_existing {
+                    let capabilities = crate::services::add_service_capability_to_document(
+                        &mut document,
+                        agent,
+                        service,
+                        capability,
+                        credential,
+                        "agent",
+                        host,
+                        action["endpoints"].as_object(),
+                    )
+                    .map_err(|error| invalid(error.to_string()))?;
+                    if action["endpoints"].is_object() {
+                        record.result["endpoints"] = action["endpoints"].clone();
                     }
-                } else if let Some(expires_str) = &timed_expiry_str {
-                    document["agents"][agent]["services"][service]["expires_at"] = toml_edit::value(expires_str.as_str());
+                    if capabilities.len() > 1 {
+                        record.result["capabilities"] = json!(capabilities);
+                    }
+                } else {
+                    document["agents"][agent]["services"][service]["capability"] = toml_edit::value(capability);
                     if let Some(fields) = document["agents"][agent]["services"][service].as_table_like_mut() {
+                        fields.remove("capabilities");
+                    }
+                    document["agents"][agent]["services"][service]["account"] = toml_edit::value("agent");
+                    if !credential.is_empty() {
+                        document["agents"][agent]["services"][service]["token"] = toml_edit::value(credential);
+                    } else if let Some(fields) = document["agents"][agent]["services"][service].as_table_like_mut() { fields.remove("token"); }
+                    if let Some(binding) = &resolved_work_binding {
+                        document["agents"][agent]["services"][service]["work_binding"] =
+                            toml_edit::Item::Value(work_binding_toml_value(binding));
+                        if let Some(fields) = document["agents"][agent]["services"][service].as_table_like_mut() {
+                            fields.remove("expires_at");
+                        }
+                    } else if let Some(expires_str) = &timed_expiry_str {
+                        document["agents"][agent]["services"][service]["expires_at"] = toml_edit::value(expires_str.as_str());
+                        if let Some(fields) = document["agents"][agent]["services"][service].as_table_like_mut() {
+                            fields.remove("work_binding");
+                        }
+                    } else if let Some(fields) = document["agents"][agent]["services"][service].as_table_like_mut() {
+                        fields.remove("expires_at");
                         fields.remove("work_binding");
                     }
-                } else if let Some(fields) = document["agents"][agent]["services"][service].as_table_like_mut() {
-                    fields.remove("expires_at");
-                    fields.remove("work_binding");
-                }
-                if let Some(endpoints) = action["endpoints"].as_object() {
-                    for endpoint in endpoints.values() {
-                        let origin = endpoint["origin"].as_str().ok_or_else(|| invalid("service origin unavailable"))?;
-                        crate::services::bind_service_origin(&mut document, origin, service)
-                            .map_err(unavailable)?;
+                    if let Some(endpoints) = action["endpoints"].as_object() {
+                        for endpoint in endpoints.values() {
+                            let origin = endpoint["origin"].as_str().ok_or_else(|| invalid("service origin unavailable"))?;
+                            crate::services::bind_service_origin(&mut document, origin, service)
+                                .map_err(unavailable)?;
+                        }
+                        record.result["endpoints"] = action["endpoints"].clone();
+                    } else {
+                        document["hosts"][host]["service"] = toml_edit::value(service);
                     }
-                    record.result["endpoints"] = action["endpoints"].clone();
-                } else {
-                    document["hosts"][host]["service"] = toml_edit::value(service);
                 }
                 record.result["service"] = json!(service);
                 record.result["capability"] = json!(capability);

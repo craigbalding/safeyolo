@@ -268,6 +268,11 @@ pub(super) async fn authorize<B: Body<Data = Bytes>>(
             Some(Value::Bool(value)) => *value,
             _ => return Err(Error::ServiceRepresentation),
         };
+        let add_capability = match fields.get("add_capability") {
+            None => false,
+            Some(Value::Bool(value)) => *value,
+            _ => return Err(Error::ServiceRepresentation),
+        };
         // Service routing uses the hostname. Egress can separately retain an
         // operator's explicit port constraint.
         let service_host = if host.is_empty() {
@@ -279,11 +284,51 @@ pub(super) async fn authorize<B: Body<Data = Bytes>>(
         };
         let state = state.clone();
         return mutation_owner.spawn_blocking(move || {
+            let mut active_capabilities = Vec::new();
+            let mut replaced_capabilities = Vec::new();
             safeyolo_proxy::edit_native_policy_document(&state, |document| {
-                document["agents"][authorization.agent.as_str()]["services"][authorization.service.as_str()]["capability"] = toml_edit::value(authorization.capability.as_str());
+                let previous = safeyolo_proxy::services::existing_service_capabilities(
+                    document,
+                    authorization.agent.as_str(),
+                    authorization.service.as_str(),
+                );
+                if add_capability {
+                    let mut caps = previous;
+                    if !caps.iter().any(|existing| existing == authorization.capability.as_str()) {
+                        caps.push(authorization.capability.as_str().to_owned());
+                    }
+                    let primary = caps
+                        .first()
+                        .map(String::as_str)
+                        .unwrap_or(authorization.capability.as_str())
+                        .to_owned();
+                    document["agents"][authorization.agent.as_str()]["services"][authorization.service.as_str()]["capability"] = toml_edit::value(&primary);
+                    if caps.len() > 1 {
+                        let mut array = toml_edit::Array::new();
+                        for cap in &caps {
+                            array.push(cap.as_str());
+                        }
+                        document["agents"][authorization.agent.as_str()]["services"][authorization.service.as_str()]["capabilities"] = toml_edit::value(array);
+                    } else if let Some(binding) = document["agents"][authorization.agent.as_str()]["services"].get_mut(authorization.service.as_str()).and_then(Item::as_table_like_mut) {
+                        binding.remove("capabilities");
+                    }
+                    active_capabilities = caps;
+                } else {
+                    replaced_capabilities = previous
+                        .into_iter()
+                        .filter(|existing| existing != authorization.capability.as_str())
+                        .collect();
+                    document["agents"][authorization.agent.as_str()]["services"][authorization.service.as_str()]["capability"] = toml_edit::value(authorization.capability.as_str());
+                    if let Some(binding) = document["agents"][authorization.agent.as_str()]["services"].get_mut(authorization.service.as_str()).and_then(Item::as_table_like_mut) {
+                        binding.remove("capabilities");
+                    }
+                    active_capabilities = vec![authorization.capability.as_str().to_owned()];
+                }
                 if !authorization.credential.is_empty() {
                     document["agents"][authorization.agent.as_str()]["services"][authorization.service.as_str()]["token"] = toml_edit::value(authorization.credential.as_str());
-                } else if let Some(binding) = document["agents"][authorization.agent.as_str()]["services"].get_mut(authorization.service.as_str()).and_then(Item::as_table_like_mut) {
+                } else if !add_capability
+                    && let Some(binding) = document["agents"][authorization.agent.as_str()]["services"].get_mut(authorization.service.as_str()).and_then(Item::as_table_like_mut)
+                {
                     binding.remove("token");
                 }
                 document["agents"][authorization.agent.as_str()]["services"][authorization.service.as_str()]["account"] = toml_edit::value(&account);
@@ -305,7 +350,14 @@ pub(super) async fn authorize<B: Body<Data = Bytes>>(
                 } else if endpoints.is_empty() && allow_agent_egress { return Err(mutation_error()); }
                 Ok(())
             }).map_err(|_| Error::ServiceMutation)?;
-            let mut outcome = response(StatusCode::OK, json!({"status":"authorized","agent":authorization.agent.as_str(),"service":authorization.service.as_str(),"capability":authorization.capability.as_str(),"credential":authorization.credential.as_str(),"account":account,"host":host,"endpoints":endpoints,"next":"Use services authorized for the minted credential. Contract binding and risky-route approval are separate steps."}));
+            let mut body = json!({"status":"authorized","agent":authorization.agent.as_str(),"service":authorization.service.as_str(),"capability":authorization.capability.as_str(),"credential":authorization.credential.as_str(),"account":account,"host":host,"endpoints":endpoints,"next":"Use services authorized for the minted credential. Contract binding and risky-route approval are separate steps."});
+            if active_capabilities.len() > 1 {
+                body["capabilities"] = json!(active_capabilities);
+            }
+            if !replaced_capabilities.is_empty() {
+                body["replaced_capabilities"] = json!(replaced_capabilities);
+            }
+            let mut outcome = response(StatusCode::OK, body);
             outcome.audit = Some(Audit::ServiceAuthorized(authorization));
             let mut outcome = outcome.submit_audit(&writer, &client_ip, &target)?;
             outcome.audit = None;

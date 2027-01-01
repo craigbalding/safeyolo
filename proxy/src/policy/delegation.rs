@@ -1140,6 +1140,8 @@ impl IssuedAccess {
                 "service",
                 "capability",
                 "host",
+                "endpoints",
+                "authorize_capability",
                 "template",
                 "bindings",
                 "grantable_operations",
