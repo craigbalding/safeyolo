@@ -180,3 +180,281 @@ capabilities:
         path: "/v1/entries"
       - methods: [GET]
         path: "/v1/categories"
+
+effect_model:
+  sources:
+    minifuse_service:
+      location: cli/src/safeyolo/services/minifuse.yaml
+      version: "1"
+    miniflux_rest_api:
+      location: https://miniflux.app/docs/api.html
+      version: "v1"
+  resources:
+    category:
+      description: MiniFuse feed category identified by numeric category ID
+      identity: [category_id]
+    feed:
+      description: MiniFuse RSS/Atom feed subscription identified by numeric feed ID
+      identity: [feed_id]
+  effects:
+    categories_read:
+      description: List feed categories configured in the MiniFuse instance
+      persists_after_access: false
+      evidence: [minifuse_service, miniflux_rest_api]
+    feeds_read:
+      description: List or read RSS/Atom feed subscriptions and their crawl configuration
+      persists_after_access: false
+      evidence: [minifuse_service, miniflux_rest_api]
+    entries_read:
+      description: Read feed entry titles, URLs, and article contents
+      persists_after_access: false
+      evidence: [minifuse_service, miniflux_rest_api]
+    feed_created:
+      description: Subscribe the MiniFuse server to a new feed URL (triggers outbound crawling by the server)
+      persists_after_access: true
+      evidence: [minifuse_service, miniflux_rest_api]
+    feed_updated:
+      description: Change a feed's URL, category assignment, credentials, or crawl settings
+      persists_after_access: true
+      evidence: [minifuse_service, miniflux_rest_api]
+    feed_deleted:
+      description: Permanently delete a feed subscription and all of its stored entries
+      persists_after_access: true
+      evidence: [minifuse_service, miniflux_rest_api]
+  operations:
+    list_categories:
+      method: GET
+      path: /v1/categories
+      coverage: modeled
+      arguments: {}
+      resources:
+        category:
+          category_id: {kind: unrestricted, reason: Endpoint lists all categories visible to the API key}
+      effects:
+        - {effect: categories_read, resource: category, when: {kind: always}, evidence: [minifuse_service, miniflux_rest_api]}
+      execution_authority: Upstream MiniFuse API key read access across categories
+      evidence: [minifuse_service, miniflux_rest_api]
+      gaps: []
+    list_feeds:
+      method: GET
+      path: /v1/feeds
+      coverage: modeled
+      arguments: {}
+      resources:
+        feed:
+          feed_id: {kind: unrestricted, reason: Endpoint lists all feeds visible to the API key}
+      effects:
+        - {effect: feeds_read, resource: feed, when: {kind: always}, evidence: [minifuse_service, miniflux_rest_api]}
+      execution_authority: Upstream MiniFuse API key read access across all feeds
+      evidence: [minifuse_service, miniflux_rest_api]
+      gaps: []
+    read_feed:
+      method: GET
+      path: /v1/feeds/{id}
+      coverage: modeled
+      arguments:
+        path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [minifuse_service, miniflux_rest_api]}
+      resources:
+        feed:
+          feed_id: {kind: argument, argument: path.id}
+      effects:
+        - {effect: feeds_read, resource: feed, when: {kind: always}, evidence: [minifuse_service, miniflux_rest_api]}
+      execution_authority: Upstream MiniFuse API key read access on the target feed
+      evidence: [minifuse_service, miniflux_rest_api]
+      gaps: []
+    list_entries:
+      method: GET
+      path: /v1/entries
+      coverage: modeled
+      arguments: {}
+      resources:
+        category:
+          category_id: {kind: unrestricted, reason: Endpoint lists entries across all categories visible to the API key}
+      effects:
+        - {effect: entries_read, resource: category, when: {kind: always}, evidence: [minifuse_service, miniflux_rest_api]}
+      execution_authority: Upstream MiniFuse API key entry read access across all feeds
+      evidence: [minifuse_service, miniflux_rest_api]
+      gaps: []
+    list_category_feeds:
+      method: GET
+      path: /v1/categories/{id}/feeds
+      coverage: modeled
+      arguments:
+        path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [minifuse_service, miniflux_rest_api]}
+      resources:
+        category:
+          category_id: {kind: argument, argument: path.id}
+      effects:
+        - {effect: feeds_read, resource: category, when: {kind: always}, evidence: [minifuse_service, miniflux_rest_api]}
+      execution_authority: Upstream MiniFuse API key read access on feeds in the target category
+      evidence: [minifuse_service, miniflux_rest_api]
+      gaps: []
+    list_category_entries:
+      method: GET
+      path: /v1/categories/{id}/entries
+      coverage: modeled
+      arguments:
+        path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [minifuse_service, miniflux_rest_api]}
+      resources:
+        category:
+          category_id: {kind: argument, argument: path.id}
+      effects:
+        - {effect: entries_read, resource: category, when: {kind: always}, evidence: [minifuse_service, miniflux_rest_api]}
+      execution_authority: Upstream MiniFuse API key read access on entries in the target category
+      evidence: [minifuse_service, miniflux_rest_api]
+      gaps: []
+    create_feed:
+      method: POST
+      path: /v1/feeds
+      coverage: modeled
+      arguments: {}
+      resources:
+        feed:
+          feed_id: {kind: unrestricted, reason: New feed IDs are assigned by MiniFuse upon creation}
+      effects:
+        - {effect: feed_created, resource: feed, when: {kind: always}, evidence: [minifuse_service, miniflux_rest_api]}
+      execution_authority: Upstream MiniFuse API key feed creation access
+      evidence: [minifuse_service, miniflux_rest_api]
+      gaps: []
+    update_feed:
+      method: PUT
+      path: /v1/feeds/{id}
+      coverage: modeled
+      arguments:
+        path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [minifuse_service, miniflux_rest_api]}
+      resources:
+        feed:
+          feed_id: {kind: argument, argument: path.id}
+      effects:
+        - {effect: feed_updated, resource: feed, when: {kind: always}, evidence: [minifuse_service, miniflux_rest_api]}
+      execution_authority: Upstream MiniFuse API key feed modification access on the target feed
+      evidence: [minifuse_service, miniflux_rest_api]
+      gaps: []
+    delete_feed:
+      method: DELETE
+      path: /v1/feeds/{id}
+      coverage: modeled
+      arguments:
+        path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [minifuse_service, miniflux_rest_api]}
+      resources:
+        feed:
+          feed_id: {kind: argument, argument: path.id}
+      effects:
+        - {effect: feed_deleted, resource: feed, when: {kind: always}, evidence: [minifuse_service, miniflux_rest_api]}
+      execution_authority: Upstream MiniFuse API key feed deletion access on the target feed
+      evidence: [minifuse_service, miniflux_rest_api]
+      gaps: []
+  enforcement:
+    category_manager_list_feeds: {capability: category_manager, operation: list_category_feeds, contract_operation: list_feeds}
+    category_manager_list_entries: {capability: category_manager, operation: list_category_entries, contract_operation: list_entries}
+    category_manager_create_feed: {capability: category_manager, operation: create_feed}
+  rules:
+    feed_replace_or_delete:
+      when:
+        kind: all_effects_same_scope
+        resource: feed
+        effects: [feed_created, feed_deleted]
+      prerequisites:
+        - Upstream MiniFuse API key can create and permanently delete feeds
+      consequence: Same agent can create new feed subscriptions and permanently delete existing feeds and their entries
+      explanation: Combining feed creation with irreversible deletion lets one agent wipe existing feed history and replace subscriptions with attacker-controlled URLs crawled by the MiniFuse server.
+      evidence: [minifuse_service, miniflux_rest_api]
+      gaps: []
+    feed_modify_and_delete:
+      when:
+        kind: all_effects_same_scope
+        resource: feed
+        effects: [feed_updated, feed_deleted]
+      prerequisites:
+        - Upstream MiniFuse API key can update and permanently delete feeds
+      consequence: Same agent can modify feed URLs or crawl settings and permanently delete feeds
+      explanation: Updating feed configuration and deleting feeds on the same scope lets one agent retarget server-side crawling or irreversibly destroy feed archives.
+      evidence: [minifuse_service, miniflux_rest_api]
+      gaps: []
+  alternatives: {}
+  regressions:
+    - name: contract_bound_category_manager_pins_category_reads_and_leaves_create_unrestricted
+      grants:
+        - operation: list_category_feeds
+          enforcement: category_manager_list_feeds
+          bindings: {approved_category_id: 137}
+          observed_arguments: {}
+        - operation: list_category_entries
+          enforcement: category_manager_list_entries
+          bindings: {approved_category_id: 137}
+          observed_arguments: {}
+        - operation: create_feed
+          enforcement: category_manager_create_feed
+          bindings: {approved_category_id: 137}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [feeds_read]
+          observed_effects: [feeds_read]
+          excluded_effects: []
+          scopes:
+            category:
+              category_id: {kind: known, value: "137"}
+          evidence: [minifuse_service, miniflux_rest_api]
+        - possible_effects: [entries_read]
+          observed_effects: [entries_read]
+          excluded_effects: []
+          scopes:
+            category:
+              category_id: {kind: known, value: "137"}
+          evidence: [minifuse_service, miniflux_rest_api]
+        - possible_effects: [feed_created]
+          observed_effects: [feed_created]
+          excluded_effects: []
+          scopes:
+            feed:
+              feed_id: {kind: unrestricted}
+          evidence: [minifuse_service, miniflux_rest_api]
+      rules:
+        feed_replace_or_delete: excluded
+        feed_modify_and_delete: excluded
+      evidence: [minifuse_service]
+    - name: writer_triggers_feed_lifecycle_rules
+      grants:
+        - operation: create_feed
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+        - operation: update_feed
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+        - operation: delete_feed
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [feed_created]
+          observed_effects: [feed_created]
+          excluded_effects: []
+          scopes:
+            feed:
+              feed_id: {kind: unrestricted}
+          evidence: [minifuse_service, miniflux_rest_api]
+        - possible_effects: [feed_updated]
+          observed_effects: [feed_updated]
+          excluded_effects: []
+          scopes:
+            feed:
+              feed_id: {kind: unrestricted}
+          evidence: [minifuse_service, miniflux_rest_api]
+        - possible_effects: [feed_deleted]
+          observed_effects: [feed_deleted]
+          excluded_effects: []
+          scopes:
+            feed:
+              feed_id: {kind: unrestricted}
+          evidence: [minifuse_service, miniflux_rest_api]
+      rules:
+        feed_replace_or_delete: same
+        feed_modify_and_delete: same
+      evidence: [minifuse_service]
+  gaps:
+    - The category_manager contract declares get_feed, update_feed, and delete_feed with state_enforcement as declared (not runtime-enforced), so only list_feeds, list_entries, and create_feed are grantable under the contract.
+    - The create_feed body constraint category_id.equals_var checks supplied fields only and does not require category_id to be present; feed_url destinations are not inspected for SSRF targets.
+    - The writer capability also allows PUT /v1/feeds and DELETE /v1/feeds on the collection path, which are not modeled operations.
+    - Upstream MiniFuse API key permissions and server-side feed crawler network reachability are not verified.
