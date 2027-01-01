@@ -53,14 +53,27 @@ impl Policy {
             .flatten()
     }
 
-    pub(crate) fn credential_approval(&self, host: &str, fingerprint: &str) -> Option<&str> {
-        let entry = &self.native.as_ref()?.authored["hosts"][host];
-        entry["allow"]
-            .as_array()?
-            .iter()
-            .any(|value| value == fingerprint)
-            .then(|| entry["credential_approval_ids"][fingerprint].as_str())
-            .flatten()
+    pub(crate) fn credential_approval(
+        &self,
+        agent: Option<&str>,
+        host: &str,
+        fingerprint: &str,
+    ) -> Option<&str> {
+        fn lookup<'a>(entry: &'a Value, fingerprint: &str) -> Option<&'a str> {
+            entry["allow"]
+                .as_array()?
+                .iter()
+                .any(|value| value == fingerprint)
+                .then(|| entry["credential_approval_ids"][fingerprint].as_str())
+                .flatten()
+        }
+        let authored = &self.native.as_ref()?.authored;
+        if let Some(agent) = agent
+            && let Some(id) = lookup(&authored["agents"][agent]["hosts"][host], fingerprint)
+        {
+            return Some(id);
+        }
+        lookup(&authored["hosts"][host], fingerprint)
     }
     pub(crate) fn service_credential(&self, agent: &str, service: &str) -> Option<String> {
         self.native.as_ref()?.authored["agents"][agent]["services"][service]["token"]
@@ -129,11 +142,10 @@ impl Policy {
                     })
                 })
                 .filter(|permission| {
-                    credential
-                        || permission
-                            .pointer("/condition/agent")
-                            .and_then(Value::as_str)
-                            .is_none_or(|pattern| super::glob(agent, pattern))
+                    permission
+                        .pointer("/condition/agent")
+                        .and_then(Value::as_str)
+                        .is_none_or(|pattern| super::glob(agent, pattern))
                 })
                 .collect();
             Some(

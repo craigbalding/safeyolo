@@ -10679,7 +10679,7 @@
       "inactive": "Decision saved; permission not active.",
       "disclosure": "Diagnostic disclosure\n  Subjects: {subjects}\n  Evidence sources: {sources}\n  Historical range: {range}\n  Access lifetime: {lifetime}\n  Snapshot: {snapshot}",
       "allow_credential_run": "Allow for {agent}'s current run",
-      "allow_credential_persistent": "Allow for all current and future agents until removed",
+      "allow_credential_persistent": "Allow for {agent} until removed",
       "allow_run": "Allow for the current run",
       "allow_persistent": "Allow for {agent} until removed",
       "allow_once": "Allow once",

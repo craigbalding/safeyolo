@@ -142,7 +142,7 @@ pub fn explain_view(
             "The credential guard required approval to send the recorded credential fingerprints to this destination.",
             vec![
                 "No network permission or service capability.",
-                "No permission for other credential fingerprints or destinations. The selected lifetime determines whether this covers one worker run or all agents in the instance.",
+                "No permission for other agents, credential fingerprints or destinations. The selected lifetime determines whether this covers one worker run or persists for this agent until removed.",
             ],
             "cls.approval_credguard",
         ),
@@ -211,7 +211,7 @@ pub fn explain_view(
         record.authority.selected_option(option)
     };
     if kind == "credential_allow" && selected.is_some_and(|option| option.id == "run") {
-        non_grants[1] = "No permission for other workers, reviewers, credential fingerprints or destinations. This leaves shared baseline credential approval unchanged.";
+        non_grants[1] = "No permission for other workers, reviewers, credential fingerprints or destinations. This leaves persistent per-agent credential policy unchanged.";
     }
     let mut unknowns = vec![if matches!(kind, "coord_access" | "coord_collaboration") {
         "Room content and participants' intent are not established by an approval. Retained history can contain untrusted peer text."

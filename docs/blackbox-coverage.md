@@ -2432,6 +2432,7 @@ Selection: [policy-control](../.github/workflows/proxy-rust.yml) (conditional CI
 - [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib tests::required_addons_resist_task_domain_and_client_bypasses -- --exact`](../proxy/src/policy/tests.rs)
 - [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib tests::concurrent_clones_charge_once_under_the_same_lock -- --exact`](../proxy/src/policy/tests.rs)
 - [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib tests::poisoned_tracker_is_an_explicit_reporting_error -- --exact`](../proxy/src/policy/tests.rs)
+- [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib tests::per_agent_credential_allow_isolates_peers_while_global_rules_remain_compatible -- --exact`](../proxy/src/policy/tests.rs)
 - [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib tests::exhausted_limit_identifies_the_first_refusal_without_exposing_a_key -- --exact`](../proxy/src/policy/tests.rs)
 - [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib tests::host_rule_expiry_filters_simple_wildcard_and_agent_rules_before_precedence -- --exact`](../proxy/src/policy/tests.rs)
 - [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib tests::host_rule_expiry_does_not_hide_the_baseline_or_change_delegation -- --exact`](../proxy/src/policy/tests.rs)

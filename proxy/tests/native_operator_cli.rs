@@ -1526,7 +1526,7 @@ async fn pending_credential_approval_binds_the_whole_request_and_preserves_share
     let explanation = explained_unchanged(&fixture, id, None).await;
     answered_context_unchanged(&fixture, id).await;
     assert!(explanation["selected_option"].is_null());
-    for (id, effect) in [("persistent", "all agents"), ("run", "run")] {
+    for (id, effect) in [("persistent", "worker"), ("run", "run")] {
         let option = explanation["options"]
             .as_array()
             .unwrap()
@@ -1559,7 +1559,7 @@ async fn pending_credential_approval_binds_the_whole_request_and_preserves_share
     assert!(
         human.contains("Credential use")
             && human.to_ascii_lowercase().contains("authorization")
-            && human.contains("Applies to all agents on this instance")
+            && !human.contains("Applies to all agents")
             && human.contains("[r] Reject"),
         "{human}"
     );
@@ -1687,6 +1687,30 @@ async fn pending_credential_approval_binds_the_whole_request_and_preserves_share
         .await["status"],
         "approved"
     );
+    // Persistent credential_allow must write under [agents.worker.hosts], not top-level [hosts].
+    let host = fresh["action"]["host"].as_str().unwrap();
+    let saved_doc: toml::Value = toml::from_str(&fixture.source()).unwrap();
+    assert!(
+        saved_doc["agents"]["worker"]["hosts"][host]["allow"]
+            .as_array()
+            .is_some_and(|arr| !arr.is_empty()),
+        "expected per-agent allow under [agents.worker.hosts.{host}]: {}",
+        fixture.source()
+    );
+    assert!(
+        saved_doc["hosts"].get(host).is_none(),
+        "persistent credential_allow must not write instance-wide [hosts.\"{host}\"]: {}",
+        fixture.source()
+    );
+    // Another agent (peer) must remain blocked when worker receives a persistent credential_allow.
+    let peer_blocked = fixture
+        .request("peer", fixture.address, "GET", "/marker", &header)
+        .await;
+    assert_eq!(
+        peer_blocked.status, 428,
+        "peer must stay blocked after worker receives persistent credential_allow: {}",
+        peer_blocked.head
+    );
     let origin = fixture.origin.clone();
     let witness = tokio::spawn(async move {
         let (mut stream, _) = timeout(LIMIT, origin.accept()).await.unwrap().unwrap();
@@ -1697,7 +1721,30 @@ async fn pending_credential_approval_binds_the_whole_request_and_preserves_share
             .await
             .unwrap();
     });
-    // The existing credential permission is shared by all agents at this host.
+    assert_eq!(
+        fixture
+            .request("worker", fixture.address, "GET", "/marker", &header)
+            .await
+            .status,
+        200
+    );
+    witness.await.unwrap();
+    assert!(!fixture.source().contains(token));
+    // Manually authored instance-wide [hosts.<host>] entries remain valid and backward-compatible.
+    let fp = fresh["action"]["credentials"][0].as_str().unwrap();
+    let mut manual = fixture.source().parse::<toml_edit::DocumentMut>().unwrap();
+    safeyolo_proxy::approvals::insert_credentials(&mut manual, host, &[fp.to_owned()]).unwrap();
+    fixture.apply(&manual.to_string()).await;
+    let origin = fixture.origin.clone();
+    let peer_witness = tokio::spawn(async move {
+        let (mut stream, _) = timeout(LIMIT, origin.accept()).await.unwrap().unwrap();
+        let bytes = read_http_head(&mut stream).await;
+        assert!(String::from_utf8(bytes).unwrap().contains(token));
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nmarker")
+            .await
+            .unwrap();
+    });
     assert_eq!(
         fixture
             .request("peer", fixture.address, "GET", "/marker", &header)
@@ -1705,8 +1752,7 @@ async fn pending_credential_approval_binds_the_whole_request_and_preserves_share
             .status,
         200
     );
-    witness.await.unwrap();
-    assert!(!fixture.source().contains(token));
+    peer_witness.await.unwrap();
     let database =
         rusqlite::Connection::open(fixture.root.path().join("data/approvals.sqlite3")).unwrap();
     let mut statement = database.prepare("SELECT record FROM approvals").unwrap();
@@ -1721,6 +1767,7 @@ async fn pending_credential_approval_binds_the_whole_request_and_preserves_share
         events
             .iter()
             .any(|event| event["event"] == "security.credential_guard"
+                && event["agent"] == "worker"
                 && event["decision"] == "allow"
                 && event["details"]["approval_id"] == fresh_id)
     );

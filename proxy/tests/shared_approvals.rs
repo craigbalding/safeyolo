@@ -1099,6 +1099,28 @@ async fn credential_action_binding_uses_current_canonical_request() {
         409
     );
     assert_eq!(fixture.source(), source);
+    let mut wrong_agent = decision.clone();
+    wrong_agent["agent"] = json!("helper");
+    assert_eq!(
+        fixture
+            .admin("POST", "/admin/policy/baseline/approve", Some(wrong_agent))
+            .await
+            .status,
+        409
+    );
+    assert_eq!(fixture.source(), source);
+    for invalid_agent in [json!(""), json!(123)] {
+        let mut bad = decision.clone();
+        bad["agent"] = invalid_agent;
+        assert_eq!(
+            fixture
+                .admin("POST", "/admin/policy/baseline/approve", Some(bad))
+                .await
+                .status,
+            400
+        );
+        assert_eq!(fixture.source(), source);
+    }
     // Replacing the owner invalidates the original action even though its
     // request ID and credential fingerprints have not changed.
     let replaced = source.replace(WORKER_ID, "ag-44444444444444444444444444444444");
@@ -1120,10 +1142,146 @@ async fn credential_action_binding_uses_current_canonical_request() {
         .admin("POST", "/admin/policy/baseline/approve", Some(decision))
         .await;
     assert_eq!(approved.status, 200, "{}", approved.json());
+    assert_eq!(approved.json()["agent"], "worker");
     assert_eq!(
         fixture.admin("GET", "/admin/approvals", None).await.json()["approvals"],
         json!([])
     );
+    let host = view["action"]["host"].as_str().unwrap();
+    let saved: toml::Value = toml::from_str(&fixture.source()).unwrap();
+    assert!(
+        saved["agents"]["worker"]["hosts"].get(host).is_some(),
+        "baseline/approve must write under [agents.worker.hosts], got:\n{}",
+        fixture.source()
+    );
+    assert!(
+        saved["hosts"].get(host).is_none(),
+        "baseline/approve must not write to top-level [hosts], got:\n{}",
+        fixture.source()
+    );
+    let helper_blocked = fixture
+        .request(
+            "helper",
+            fixture.address,
+            "GET",
+            "/credential",
+            &format!("Authorization: Bearer {SECRET}\r\n"),
+        )
+        .await;
+    assert_eq!(
+        helper_blocked.status,
+        428,
+        "peer helper must remain blocked after worker's baseline/approve: {}",
+        helper_blocked.json()
+    );
+    fixture.stop().await;
+}
+
+#[tokio::test]
+async fn per_agent_credential_allow_keeps_peer_pending_while_global_hosts_supersede_both() {
+    let fixture = Fixture::new().await;
+    let source = fixture
+        .source()
+        .replace("egress='prompt'", "egress='allow'")
+        .replace("enabled=false", "enabled=true");
+    fixture.apply(&source).await;
+    let worker_blocked = fixture
+        .request(
+            "worker",
+            fixture.address,
+            "GET",
+            "/credential",
+            &format!("Authorization: Bearer {SECRET}\r\n"),
+        )
+        .await;
+    assert_eq!(worker_blocked.status, 428, "{}", worker_blocked.json());
+    let helper_blocked = fixture
+        .request(
+            "helper",
+            fixture.address,
+            "GET",
+            "/credential",
+            &format!("Authorization: Bearer {SECRET}\r\n"),
+        )
+        .await;
+    assert_eq!(helper_blocked.status, 428, "{}", helper_blocked.json());
+    let worker_id = worker_blocked.id();
+    let helper_id = helper_blocked.id();
+    assert_ne!(worker_id, helper_id);
+
+    let approved = fixture.resolve(&worker_id, "approve").await;
+    assert_eq!(approved.status, 200, "{}", approved.json());
+
+    let worker_view = fixture
+        .admin("GET", &format!("/admin/approvals/{worker_id}"), None)
+        .await
+        .json();
+    assert_eq!(worker_view["status"], "approved");
+    let helper_view = fixture
+        .admin("GET", &format!("/admin/approvals/{helper_id}"), None)
+        .await
+        .json();
+    assert_eq!(
+        helper_view["status"], "pending",
+        "approving worker's per-agent credential_allow must not supersede helper's pending request"
+    );
+
+    let helper_retry = fixture
+        .request(
+            "helper",
+            fixture.address,
+            "GET",
+            "/credential",
+            &format!("Authorization: Bearer {SECRET}\r\n"),
+        )
+        .await;
+    assert_eq!(helper_retry.status, 428, "{}", helper_retry.json());
+
+    // Manually authoring a top-level [hosts.<host>] entry supersedes helper's
+    // pending request and authorizes helper for backward compatibility.
+    let host = helper_view["action"]["host"].as_str().unwrap();
+    let fp = helper_view["action"]["credentials"][0].as_str().unwrap();
+    let with_global = fixture.source().replace(
+        "[hosts]\n",
+        &format!("[hosts]\n\"{host}\" = {{ allow = [\"{fp}\"] }}\n"),
+    );
+    fixture.apply(&with_global).await;
+
+    let helper_after_global = fixture
+        .admin("GET", &format!("/admin/approvals/{helper_id}"), None)
+        .await
+        .json();
+    assert_ne!(
+        helper_after_global["status"], "pending",
+        "manual global [hosts] allow must supersede helper's pending credential request: {helper_after_global}"
+    );
+    let origin = fixture.origin.clone();
+    let served = tokio::spawn(async move {
+        let (mut stream, _) = origin.accept().await.unwrap();
+        let mut request = [0; 8192];
+        assert!(stream.read(&mut request).await.unwrap() > 0);
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .await
+            .unwrap();
+    });
+    let helper_allowed = fixture
+        .request(
+            "helper",
+            fixture.address,
+            "GET",
+            "/credential",
+            &format!("Authorization: Bearer {SECRET}\r\n"),
+        )
+        .await;
+    assert_eq!(
+        helper_allowed.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&helper_allowed.body)
+    );
+    assert_eq!(helper_allowed.body, b"ok");
+    served.await.unwrap();
     fixture.stop().await;
 }
 

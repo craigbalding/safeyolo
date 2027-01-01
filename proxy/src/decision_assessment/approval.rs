@@ -1579,11 +1579,7 @@ fn assess_approval_inner(policy: &Policy, view: &Value, for_explanation: bool) -
                 .filter(|opt| !matches!(opt["id"].as_str(), Some("run" | "delegated_once")))
                 .map(|opt| {
                     let id = opt["id"].as_str().unwrap_or("approve").to_owned();
-                    let extra_scope_note = if kind == "credential_allow" && id == "persistent" {
-                        Some("Applies to all agents on this instance".into())
-                    } else {
-                        None
-                    };
+                    let extra_scope_note = None;
                     let label = if for_explanation && kind == "gateway_route" {
                         match id.as_str() {
                             "once" => "Allow this exact request path once".to_owned(),
