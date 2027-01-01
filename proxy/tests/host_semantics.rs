@@ -87,6 +87,7 @@ fn task_package() -> Package {
         }],
         listener_handoff: None,
         ipc: vec![],
+        enforce_tcp_bind_ports: false,
     };
     operation.execution.broader = [BroaderBound::NetworkIpc].into();
     operation.execution.delegated_services.clear();
@@ -224,6 +225,7 @@ fn native_broader_channels_are_assessed_with_empty_selectors() {
         listeners: vec![],
         listener_handoff: None,
         ipc: vec![],
+        enforce_tcp_bind_ports: false,
     };
     operation.execution.broader = [BroaderBound::NetworkIpc].into();
     let result = assess(
