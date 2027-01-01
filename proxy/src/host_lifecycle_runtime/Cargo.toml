@@ -54,7 +54,7 @@ safeyolo-host-executor.workspace = true
 
 [dev-dependencies]
 safeyolo-proxy-runtime = { workspace = true, features = ["runtime-tests"] }
-safeyolo-admin-api = { workspace = true, default-features = false }
+safeyolo-admin-api = { path = "../admin_api", default-features = false }
 safeyolo-traffic-view = { workspace = true, features = ["runtime-tests"] }
 safeyolo-observations = { workspace = true, features = ["runtime-tests"] }
 tokio = { workspace = true, features = ["test-util"] }
