@@ -187,7 +187,7 @@ impl ApprovalOutcomePort for HostApprovalOutcomes {
     }
 
     fn operator_action_agent_result(&self, result: &Value) -> Value {
-        operator_actions::agent_result(result)
+        RuntimeApprovalOutcomes.operator_action_agent_result(result)
     }
 
     fn operator_action_preview(
@@ -315,7 +315,7 @@ impl ApprovalOutcomePort for HostApprovalOutcomes {
     }
 
     fn mark_operator_action_interrupted(&self, result: &mut Value) {
-        operator_actions::mark_execution_interrupted(result);
+        RuntimeApprovalOutcomes.mark_operator_action_interrupted(result);
     }
 
     fn project_retains_review(&self, policy: &Policy, record: &Record) -> bool {

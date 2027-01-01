@@ -992,9 +992,9 @@ def test_private_runtime_step_refuses_missing_test_witnesses(tmp_path, missing):
     cargo = tmp_path / "scripts/cargo_with_space.sh"
     cargo.write_text(
         "#!/bin/sh\n"
-        f'case "$*" in *safeyolo-http-proxy*) cat {shlex.quote(str(http_report))} ;; '
-        f'*safeyolo-coord-runtime*) cat {shlex.quote(str(coord_report))} ;; '
-        f'*safeyolo-host-lifecycle*) cat {shlex.quote(str(host_lifecycle_report))} ;; '
+        f'case "$*" in *"-p safeyolo-http-proxy"*) cat {shlex.quote(str(http_report))} ;; '
+        f'*"-p safeyolo-coord-runtime"*) cat {shlex.quote(str(coord_report))} ;; '
+        f'*"-p safeyolo-host-lifecycle"*) cat {shlex.quote(str(host_lifecycle_report))} ;; '
         f'*) cat {shlex.quote(str(runtime_report))} ;; esac\n'
     )
     cargo.chmod(0o755)

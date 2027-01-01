@@ -215,7 +215,7 @@ impl ApprovalOutcomePort for RuntimeApprovalOutcomes {
     }
 
     fn operator_action_agent_result(&self, result: &Value) -> Value {
-        result.clone()
+        crate::operator_actions::agent_result(result)
     }
 
     fn operator_action_preview(
@@ -382,7 +382,9 @@ impl ApprovalOutcomePort for RuntimeApprovalOutcomes {
         crate::coord_rooms::collaboration::revoke_identity(data_dir, agent_id)
     }
 
-    fn mark_operator_action_interrupted(&self, _result: &mut Value) {}
+    fn mark_operator_action_interrupted(&self, result: &mut Value) {
+        crate::operator_actions::mark_execution_interrupted(result);
+    }
 
     fn project_retains_review(&self, policy: &Policy, record: &Record) -> bool {
         crate::project::retains_review(policy, record)

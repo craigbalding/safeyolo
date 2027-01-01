@@ -48,7 +48,7 @@ pub fn macos_process_token(pid: i64) -> Option<String> {
 }
 #[cfg(target_os = "macos")]
 fn macos_process_token_detail(pid: i64) -> Result<String, String> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "runtime-tests"))]
     if let Ok((fault_pid, Ok(fault))) =
         VZ_TEST_IDENTITY_FAULT.try_with(|(pid, path)| (*pid, std::fs::read_to_string(path)))
         && i64::from(fault_pid) == pid
@@ -173,8 +173,18 @@ use tokio::process::{Child, ChildStdin, ChildStdout};
 
 use crate::tunnels::BoxStream;
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(any(test, feature = "runtime-tests"), target_os = "macos"))]
 tokio::task_local! { static VZ_TEST_IDENTITY_FAULT: (i32, PathBuf); }
+
+#[cfg(all(any(test, feature = "runtime-tests"), target_os = "macos"))]
+#[doc(hidden)]
+pub async fn with_vz_test_identity_fault<F: std::future::Future>(
+    pid: i32,
+    path: PathBuf,
+    work: F,
+) -> F::Output {
+    VZ_TEST_IDENTITY_FAULT.scope((pid, path), work).await
+}
 
 pub fn agent_proxy_listener(name: &str, ip: &str) -> crate::AgentListener {
     crate::AgentListener {

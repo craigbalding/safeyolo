@@ -1780,10 +1780,10 @@ def focused_runtime_steps() -> list[dict]:
         "if": "needs.native-changes.outputs.runtime_private_tests == 'true'",
         "timeout-minutes": 10,
         "run": "set -o pipefail\n"
-               "scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \\\n"
+               "scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-host-lifecycle.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \\\n"
                "  -p safeyolo-proxy-runtime --lib -- tls::tests \\\n"
                '  native_configuration_tests host_lifecycle::service_process::tests network_guard::trace_tests | tee "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
-               "scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-host-lifecycle.opt-level=0 --manifest-path proxy/Cargo.toml \\\n"
+               "scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-host-lifecycle.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \\\n"
                '  -p safeyolo-host-lifecycle --lib -- host_commands::boot_tests active_policy_tests:: | tee -a "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
                "scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-host-lifecycle.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \\\n"
                '  -p safeyolo-coord-runtime --lib -- agent_api:: | tee -a "$RUNNER_TEMP/runtime-unit-tests.txt"\n'

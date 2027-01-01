@@ -63,6 +63,10 @@ mod external_ingress;
 #[path = "host_execution_tests.rs"]
 mod host_execution;
 
+#[cfg(all(test, target_os = "macos"))]
+#[path = "vz_stop_tests.rs"]
+mod vz_stop_tests;
+
 #[cfg(all(test, feature = "agent-api"))]
 mod delegated_agent_api_tests {
     use super::*;

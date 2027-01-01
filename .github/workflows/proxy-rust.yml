@@ -2314,13 +2314,13 @@ jobs:
             if [ "$RUST_SOURCE" = true ] || [ "$RUNTIME_INTEGRATION_TESTS" = true ]; then
               test -x "$SAFEYOLO_COORD_NATS_BINARY"
             fi
-            scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \
+            scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-host-lifecycle.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \
               -p safeyolo-proxy-runtime --lib -- tls::tests \
               native_configuration_tests host_lifecycle::service_process::tests network_guard::trace_tests \
               active_policy_tests:: policy_runtime::tests:: policy::watch:: policy_adoption_tests:: \
               signals::responses::tests::startup_ \
               --nocapture | tee "$RUNNER_TEMP/runtime-unit-tests.txt"
-            scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-host-lifecycle.opt-level=0 --manifest-path proxy/Cargo.toml \
+            scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-host-lifecycle.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \
               -p safeyolo-host-lifecycle --lib -- host_commands::boot_tests active_policy_tests:: \
               host_lifecycle::scheduled:: \
               --nocapture | tee -a "$RUNNER_TEMP/runtime-unit-tests.txt"

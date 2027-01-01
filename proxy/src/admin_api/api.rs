@@ -1526,7 +1526,7 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
                 "command_centre_events":{"enabled":host.events_port().is_some(),"port":host.events_port()},
                 "capabilities":{
                     "agent_inventory":true,
-                    "agent_lifecycle":true,
+                    "agent_lifecycle":cfg!(feature = "host-lifecycle"),
                     "approvals":true,
                     "audit_events":host.events_port().is_some(),
                     "desktop_present":desktop_present_available

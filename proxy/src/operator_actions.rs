@@ -120,28 +120,6 @@ pub fn agent_view(record: &pending::Record) -> Value {
         "result":agent_result(&record.result)})
 }
 
-/// Project only nonsecret execution facts from the reconciled canonical result.
-pub fn agent_result(result: &Value) -> Value {
-    let expires_at = result
-        .get("expires_at")
-        .unwrap_or(&result["issued_access"]["expires_at"]);
-    let mut view = json!({"status":result["status"],"presentation":result["presentation"],
-        "preview_active":result["preview_active"],"reused":result["reused"],
-        "expires_at":expires_at,"diagnostic":result["diagnostic"]});
-    if let Some(diagnostic) = view["diagnostic"].as_object_mut() {
-        diagnostic.remove("operator_details");
-    }
-    if result["status"] == "started"
-        && expires_at
-            .as_str()
-            .and_then(crate::policy::parse_expiry)
-            .is_some_and(|expiry| time::OffsetDateTime::now_utc() >= expiry)
-    {
-        view["status"] = json!("expired");
-    }
-    view
-}
-
 pub async fn request(
     state: &RuntimeState,
     writer: &Arc<Writer>,
@@ -358,11 +336,6 @@ fn event(record: &pending::Record, name: &'static str, summary: &str) -> Event {
         "action_id":record.authority.action["action_id"],"status":record.status,"result":result})
         .into();
     event
-}
-
-pub(crate) fn mark_execution_interrupted(result: &mut Value) {
-    result["status"] = json!("outcome_unknown");
-    result["diagnostic"] = json!({"code":"preview_execution_interrupted","message":"Inspect the preview and guest before a new request. SafeYolo did not replay the recovered decision.","graph":"triage-desktop-preview"});
 }
 
 /// Called by the existing process-owned approval mutation path. Commit the
