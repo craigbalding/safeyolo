@@ -5,7 +5,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper_util::rt::TokioIo;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -17,7 +17,7 @@ use tokio::{
     net::{UnixListener, UnixStream},
 };
 
-const MESSAGE_BYTES: usize = 48 * 1024;
+pub use safeyolo_proxy::jobs::mediated::{MESSAGE_BYTES, ServiceEvidence, ServiceLimits};
 const CHUNK_BYTES: usize = 16 * 1024;
 
 /// Service metadata may select an API version, never a credential, identity,
@@ -56,61 +56,6 @@ fn request_headers(
             Ok((name, value.parse()?))
         })
         .collect()
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct ServiceLimits {
-    pub services: Vec<String>,
-    pub max_calls: usize,
-    pub max_request_bytes: usize,
-    pub max_response_bytes: usize,
-}
-impl ServiceLimits {
-    pub(super) fn validate(&self) -> Result<(), Error> {
-        if self.services.is_empty()
-            || self.services.iter().any(String::is_empty)
-            || self.max_calls == 0
-            || self.max_request_bytes == 0
-            || self.max_request_bytes > MESSAGE_BYTES
-            || self.max_response_bytes == 0
-            || self
-                .max_calls
-                .checked_mul(self.max_response_bytes)
-                .is_none()
-        {
-            return Err("mediated_services needs named services, positive call/byte limits and max_request_bytes <= 49152".into());
-        }
-        Ok(())
-    }
-}
-
-/// All identity, timing and transport fields are written by the host adapter.
-#[derive(Clone, Debug, Serialize)]
-pub struct ServiceEvidence {
-    pub id: String,
-    pub service: String,
-    pub method: String,
-    pub url: String,
-    pub policy_hash: String,
-    pub configuration_sha256: String,
-    pub request_sha256: String,
-    pub request_bytes: usize,
-    pub request_body_base64: String,
-    pub request_headers: BTreeMap<String, String>,
-    pub started_at_ms: u128,
-    pub ended_at_ms: Option<u128>,
-    pub request_started: bool,
-    pub status: Option<u16>,
-    pub blocked_by: Option<String>,
-    pub response_bytes: Option<usize>,
-    pub response_sha256: Option<String>,
-    pub source_revision: Option<String>,
-    pub response_date: Option<String>,
-    pub last_modified: Option<String>,
-    pub retained_base64: Option<String>,
-    pub error: Option<String>,
-    pub effect_outcome: String,
 }
 
 struct Capture {

@@ -10,7 +10,7 @@ license-file = "../../LICENSE"
 runtime-tests = ["dep:toml"]
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("coord-runtime", "agent-api", "host-lifecycle"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("coord-runtime", "agent-api", "host-lifecycle", "jobs-signals"))'] }
 
 [lib]
 name = "safeyolo_proxy"
@@ -84,14 +84,11 @@ x509-parser.workspace = true
 zeroize.workspace = true
 zstd.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
-# Observe exit-status, exit-signal and missing status independently over SSH.
-russh.workspace = true
-
 [dev-dependencies]
 safeyolo-http-proxy.workspace = true
 safeyolo-admin-api.workspace = true
 safeyolo-host-lifecycle.workspace = true
+safeyolo-jobs-signals.workspace = true
 safeyolo-coord-runtime.workspace = true
 safeyolo-traffic-view = { workspace = true, features = ["runtime-tests"] }
 safeyolo-observations = { workspace = true, features = ["runtime-tests"] }

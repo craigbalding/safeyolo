@@ -16,7 +16,8 @@ use tokio::io::AsyncReadExt;
 pub mod challenges;
 pub(crate) mod execution;
 pub mod task_action;
-pub(crate) mod work;
+#[doc(hidden)]
+pub mod work;
 
 pub fn content_digest(bytes: &[u8]) -> String {
     digest(&SHA256, bytes)
@@ -193,7 +194,8 @@ pub enum Finding {
 
 // Tagged enums buffer JSON numbers as maps with arbitrary_precision enabled.
 // Read through Number to preserve that representation before converting to f64.
-pub(crate) fn deserialize_score_value<'de, D>(deserializer: D) -> std::result::Result<f64, D::Error>
+#[doc(hidden)]
+pub fn deserialize_score_value<'de, D>(deserializer: D) -> std::result::Result<f64, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -1149,7 +1151,8 @@ fn severity(action: Action) -> u8 {
     }
 }
 
-pub(crate) fn validate_evidence(check: &Check, entry: &mut Evidence, now: u64) {
+#[doc(hidden)]
+pub fn validate_evidence(check: &Check, entry: &mut Evidence, now: u64) {
     let Some(record) = entry.result.as_ref() else {
         return;
     };

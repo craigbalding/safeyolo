@@ -615,11 +615,12 @@ pub(super) async fn reconcile(
     services: Value,
 ) -> Result<u64, Error> {
     let config = configuration(&root)?;
-    let (policy, writer) = {
+    let (policy, writer, outcomes) = {
         let current = runtime.read().map_err(|_| "signal runtime unavailable")?;
         (
             current.policy.clone().ok_or("signal policy unavailable")?,
             current.audit.clone(),
+            current.approval_outcomes().clone(),
         )
     };
     let mut next_due = u64::MAX;
@@ -817,10 +818,10 @@ pub(super) async fn reconcile(
                             .unwrap_or_else(|| now().saturating_add(source.max_age_seconds));
                         let expiry = time::OffsetDateTime::from_unix_timestamp(expiry as i64)?
                             .format(&time::format_description::well_known::Rfc3339)?;
-                        let record=writer.approvals().submit(pending::Authority{revision:approval_revision(&policy,&action).ok_or("signal approval authority unavailable")?,
+                        let record=writer.approvals().submit_with(pending::Authority{revision:approval_revision(&policy,&action).ok_or("signal approval authority unavailable")?,
                             resource_digest:digest(&action),action:action.clone(),method:"POST".into(),scheme:"http".into(),port:None,
                             options:vec![pending::OptionScope{id:"once".into(),effect:format!("Apply this adopted signal response once for {agent}: {}. Recheck current evidence and local applicability before dispatch.",serde_json::to_string(&rule.response)?),session_id:None,parameters:json!({"effect_scope":scope})}],
-                            expires_at:Some(expiry),credential_bindings:Default::default()},&operation,&policy)?;
+                            expires_at:Some(expiry),credential_bindings:Default::default()},&operation,&policy,outcomes.as_ref())?;
                         let mut event = crate::audit::Event::new(
                             "ops.signal_response_requested",
                             crate::audit::Kind::Ops,
@@ -846,7 +847,7 @@ pub(super) async fn reconcile(
                 let original = serde_json::from_value::<Vec<Update>>(
                     record.authority.action["findings"].clone(),
                 )?;
-                let status = record.current_status(&policy)?;
+                let status = record.current_status_with(&policy, outcomes.as_ref())?;
                 let expired = time::OffsetDateTime::parse(
                     record
                         .authority
@@ -1236,15 +1237,21 @@ pub(crate) fn resolve(
             "signal response requires its operator's decision",
         ));
     }
-    let policy = state
-        .read()
-        .map_err(|_| approvals::invalid("runtime unavailable"))?
-        .policy
-        .clone()
-        .ok_or_else(|| approvals::invalid("policy unavailable"))?;
+    let (policy, outcomes) = {
+        let current = state
+            .read()
+            .map_err(|_| approvals::invalid("runtime unavailable"))?;
+        (
+            current
+                .policy
+                .clone()
+                .ok_or_else(|| approvals::invalid("policy unavailable"))?,
+            current.approval_outcomes().clone(),
+        )
+    };
     let record=writer.approvals().decide(id,|record|{
         if record.status!="pending"{return Ok(());}
-        record.status=record.current_status(&policy)?;
+        record.status=record.current_status_with(&policy, outcomes.as_ref())?;
         if record.status!="pending"{return Ok(());}
         let action=&record.authority.action;
         let root=policy.source_path().and_then(Path::parent).ok_or_else(||approvals::invalid("response root missing"))?;
@@ -1467,11 +1474,9 @@ mod tests {
             fs::create_dir(root.path().join("builtin-services")).unwrap();
             fs::write(root.path().join("config.toml"), "").unwrap();
             let state = std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(
-                crate::Runtime::new(
+                crate::test_runtime(
                     crate::native_config::read(&root.path().join("config.toml")).unwrap(),
                     "startup-test",
-                    None,
-                    None,
                 )
                 .unwrap(),
             )));

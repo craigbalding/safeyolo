@@ -39,7 +39,8 @@ pub enum Identity<'a> {
     Conflict,
 }
 impl<'a> Identity<'a> {
-    pub(crate) fn agent(self) -> Option<&'a str> {
+    #[doc(hidden)]
+    pub fn agent(self) -> Option<&'a str> {
         match self {
             Self::Resolved(agent) => Some(agent),
             Self::Current(run) => Some(&run.agent),

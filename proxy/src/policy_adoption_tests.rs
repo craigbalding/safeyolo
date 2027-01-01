@@ -1,8 +1,9 @@
 //! Exercise the shared durable transaction with real saved/runtime state.
 use super::*;
-use std::os::unix::fs::PermissionsExt;
+use serde_json::{Value, json};
+use std::{os::unix::fs::PermissionsExt, path::PathBuf, sync::Arc, time::Duration};
 
-async fn fixture() -> (tempfile::TempDir, Proxy, PathBuf) {
+async fn fixture() -> (tempfile::TempDir, safeyolo_proxy::Proxy, PathBuf) {
     let root = tempfile::tempdir().unwrap();
     let directory = root.path().join("policy");
     std::fs::create_dir(&directory).unwrap();
@@ -15,7 +16,7 @@ async fn fixture() -> (tempfile::TempDir, Proxy, PathBuf) {
         "audit_log_path":root.path().join("audit.jsonl"),"flow_store_enabled":false,
         "circuit_breaker_enabled":false}))
     .unwrap();
-    let proxy = Proxy::start(config).await.unwrap();
+    let proxy = crate::start_proxy(config).await.unwrap();
     (root, proxy, path)
 }
 
@@ -147,10 +148,10 @@ async fn catalogue_discovery_uses_actual_bytes_and_activates_coherent_gateway_de
         "{original}\n[host_catalogues]\n'{}'={encoded}\n[host_bindings]\nlocal={local}\nother={remote}\n",
         package.name
     );
-    apply_native_policy(&proxy.runtime, &adopted, None, None).unwrap();
+    apply_native_policy(&proxy.runtime_for_test(), &adopted, None, None).unwrap();
     let registry = || {
         proxy
-            .runtime
+            .runtime_for_test()
             .read()
             .unwrap()
             .policy
@@ -184,7 +185,7 @@ async fn catalogue_discovery_uses_actual_bytes_and_activates_coherent_gateway_de
     // A persistent transaction failure must keep its retry timer paced while
     // the existing periodic feed worker still acquires and accepts updates.
     let policy_root = path.parent().unwrap();
-    crate::policy_feeds::tests::write_check_feed(policy_root, "seed", "seed.invalid", 7200);
+    crate::policy_feeds::test_support::write_check_feed(policy_root, "seed", "seed.invalid", 7200);
     let feeds = policy_root.join("policy-feeds.toml");
     let mut feed_config = std::fs::read_to_string(&feeds)
         .unwrap()
@@ -198,14 +199,14 @@ async fn catalogue_discovery_uses_actual_bytes_and_activates_coherent_gateway_de
     // Fail saved-policy reads in both reload paths while keeping the regular
     // lock and writable feed directory usable by periodic updates.
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
-    let retained = proxy.runtime.read().unwrap().clone();
+    let retained = proxy.runtime_for_test().read().unwrap().clone();
     let snapshot = policy_root.join("data/policy-feeds/test/accepted.json");
     for attempt in 0..2 {
         if attempt != 0 {
             proxy.wait_for_policy_check().await;
         }
         assert!(proxy.reload_policy_if_changed().await.is_err());
-        assert!(Arc::ptr_eq(&retained, &proxy.runtime.read().unwrap()));
+        assert!(Arc::ptr_eq(&retained, &proxy.runtime_for_test().read().unwrap()));
         let deadline = proxy.policy_check_at.unwrap();
         assert!(deadline > tokio::time::Instant::now());
         let expected = format!("tick-{attempt}.invalid");
@@ -244,7 +245,7 @@ async fn catalogue_discovery_uses_actual_bytes_and_activates_coherent_gateway_de
     assert!(proxy.reload_policy_if_changed().await.unwrap());
     assert!(proxy.reload_policy_if_changed().await.unwrap());
     assert!(!proxy.reload_policy_if_changed().await.unwrap());
-    let runtime = proxy.runtime.read().unwrap().clone();
+    let runtime = proxy.runtime_for_test().read().unwrap().clone();
     let registry = runtime
         .policy
         .as_ref()
@@ -307,7 +308,7 @@ async fn catalogue_discovery_uses_actual_bytes_and_activates_coherent_gateway_de
         .principal = "root".into();
     std::fs::write(&source, serde_json::to_vec(&signed(&broadened)).unwrap()).unwrap();
     assert!(proxy.reload_policy_if_changed().await.unwrap());
-    let runtime = proxy.runtime.read().unwrap().clone();
+    let runtime = proxy.runtime_for_test().read().unwrap().clone();
     let registry = runtime
         .policy
         .as_ref()
@@ -332,7 +333,7 @@ async fn catalogue_discovery_uses_actual_bytes_and_activates_coherent_gateway_de
         revision(&package)
     );
     let saved = std::fs::read_to_string(&path).unwrap();
-    let state = proxy.runtime.clone();
+    let state = proxy.runtime_for_test().clone();
     let target = path.clone();
     let result = tokio::task::spawn_blocking(move || {
         adopt_native_policy(
@@ -363,7 +364,7 @@ async fn catalogue_discovery_uses_actual_bytes_and_activates_coherent_gateway_de
     assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
     assert_eq!(
         proxy
-            .runtime
+            .runtime_for_test()
             .read()
             .unwrap()
             .policy
@@ -384,8 +385,8 @@ async fn catalogue_discovery_uses_actual_bytes_and_activates_coherent_gateway_de
 async fn adoption_save_failure_preserves_saved_and_active_policy() {
     let (_root, proxy, path) = fixture().await;
     let saved = std::fs::read_to_string(&path).unwrap();
-    let before = proxy.runtime.read().unwrap().clone();
-    let state = proxy.runtime.clone();
+    let before = proxy.runtime_for_test().read().unwrap().clone();
+    let state = proxy.runtime_for_test().clone();
     let target = path.clone();
     let result = tokio::task::spawn_blocking(move || {
         adopt_native_policy(
@@ -419,7 +420,7 @@ async fn adoption_save_failure_preserves_saved_and_active_policy() {
     .unwrap();
     assert_eq!(result.unwrap_err().kind, approvals::ErrorKind::Io);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
-    let after = proxy.runtime.read().unwrap().clone();
+    let after = proxy.runtime_for_test().read().unwrap().clone();
     assert!(Arc::ptr_eq(&before, &after));
     assert_eq!(
         after.policy.as_ref().unwrap().native_source_text(),
@@ -435,7 +436,7 @@ async fn adoption_receipt_failure_rolls_back_actual_saved_and_active_policy() {
     let active = saved.clone();
     let saved = active.replace("budget=40", "budget=41");
     std::fs::write(&path, &saved).unwrap();
-    let state = proxy.runtime.clone();
+    let state = proxy.runtime_for_test().clone();
     let target = path.clone();
     let original = saved.clone();
     let result = tokio::task::spawn_blocking(move || {
@@ -469,7 +470,7 @@ async fn adoption_receipt_failure_rolls_back_actual_saved_and_active_policy() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
     assert_eq!(
         proxy
-            .runtime
+            .runtime_for_test()
             .read()
             .unwrap()
             .policy

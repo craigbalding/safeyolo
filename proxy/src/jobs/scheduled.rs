@@ -6,7 +6,6 @@ use async_nats::jetstream::{AckKind, consumer, stream};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::StreamExt;
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -16,73 +15,7 @@ use std::{
 };
 use tokio::task::{JoinHandle, JoinSet};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-#[doc(hidden)]
-pub struct Configuration {
-    spec: PathBuf,
-    schedule: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    timezone: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    window_seconds: Option<u64>,
-    #[serde(default)]
-    pub paused: bool,
-    #[serde(default)]
-    results: Vec<Destination>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Destination {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    room: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    file: Option<PathBuf>,
-    #[serde(default)]
-    when: When,
-}
-
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "snake_case")]
-enum When {
-    #[default]
-    Always,
-    Failure,
-}
-
-#[doc(hidden)]
-pub fn configuration(value: &Value) -> Result<Configuration, Error> {
-    let config: Configuration = serde_json::from_value(value.clone())?;
-    crate::host_lifecycle::scheduled::validate_schedule(
-        &config.schedule,
-        config.timezone.as_deref(),
-    )?;
-    if config.spec.as_os_str().is_empty()
-        || config.window_seconds == Some(0)
-        || config
-            .window_seconds
-            .is_some_and(|s| s > i64::MAX as u64 / 1000)
-    {
-        return Err(
-            "job schedule needs a spec path and a positive window within the host clock".into(),
-        );
-    }
-    for destination in &config.results {
-        if destination.room.is_some() == destination.file.is_some()
-            || destination.room.as_ref().is_some_and(|s| s.is_empty())
-            || destination
-                .file
-                .as_ref()
-                .is_some_and(|p| p.as_os_str().is_empty())
-        {
-            return Err(
-                "each job result destination needs exactly one nonempty room or file".into(),
-            );
-        }
-    }
-    Ok(config)
-}
+pub use safeyolo_proxy::jobs::scheduled::{Configuration, Destination, When, configuration};
 
 #[doc(hidden)]
 pub fn configurations(policy: &Path) -> Result<BTreeMap<String, Configuration>, Error> {

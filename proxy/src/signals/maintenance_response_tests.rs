@@ -128,11 +128,9 @@ esac
         }
         crate::host_platform::in_instance(root.clone(), async {
             let runtime: RuntimeState = Arc::new(RwLock::new(Arc::new(
-                crate::Runtime::new(
+                crate::test_runtime(
                     crate::native_config::read(&root.join("config.toml")).unwrap(),
                     "maintenance-test",
-                    None,
-                    None,
                 )
                 .unwrap(),
             )));

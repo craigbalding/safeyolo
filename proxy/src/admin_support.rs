@@ -226,7 +226,8 @@ pub fn authentication_failure(client_ip: &str, target: &str) -> crate::audit::Ev
     event
 }
 
-pub(crate) fn unauthorized(
+#[doc(hidden)]
+pub fn unauthorized(
     writer: &crate::audit::Writer,
     client_ip: &str,
     target: &str,

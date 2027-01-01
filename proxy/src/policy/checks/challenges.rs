@@ -34,7 +34,8 @@ pub enum Step {
 }
 
 impl Step {
-    pub(crate) fn check_name(&self) -> Option<&str> {
+    #[doc(hidden)]
+    pub fn check_name(&self) -> Option<&str> {
         match self {
             Self::Check { check, .. } | Self::TaskAction { check, .. } => Some(check),
             _ => None,
@@ -160,7 +161,8 @@ pub(super) fn validate(checks: &Checks) -> Result<()> {
 }
 
 impl Challenge {
-    pub(crate) fn applies(&self, action: &Value) -> bool {
+    #[doc(hidden)]
+    pub fn applies(&self, action: &Value) -> bool {
         self.agents
             .iter()
             .any(|a| *a == action["agent"] || a == "*")
@@ -178,7 +180,8 @@ impl Challenge {
 }
 
 /// Bind the selected definitions as well as their immutable update revisions.
-pub(crate) fn binding(policy: &Policy, action: &Value) -> Value {
+#[doc(hidden)]
+pub fn binding(policy: &Policy, action: &Value) -> Value {
     let checks = policy.named_checks();
     let selected = checks
         .route_challenges

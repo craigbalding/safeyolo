@@ -48,7 +48,8 @@ pub struct Prepared {
     command_centre: Option<command_centre::Host>,
 }
 
-pub(crate) type ListenerTasks = Arc<AsyncMutex<JoinSet<()>>>;
+#[doc(hidden)]
+pub type ListenerTasks = Arc<AsyncMutex<JoinSet<()>>>;
 
 #[derive(Clone)]
 struct ConnectionAccess {
@@ -408,7 +409,8 @@ async fn drain_listener_tasks(event_tasks: ListenerTasks) {
     }
 }
 
-pub(crate) async fn spawn_listener_task<F>(event_tasks: &ListenerTasks, task: F)
+#[doc(hidden)]
+pub async fn spawn_listener_task<F>(event_tasks: &ListenerTasks, task: F)
 where
     F: Future<Output = ()> + Send + 'static,
 {
@@ -639,15 +641,17 @@ async fn serve_connection(
                 );
             }
             if crate::jobs::network::route(request.uri().path()) {
-                return crate::jobs::network::serve(
-                    request,
-                    state,
-                    access.token.trim_matches(python_whitespace),
-                    event_stop,
-                    &access.delegation_tasks,
-                )
-                .await
-                .map(close_http_response_unless_upgrade);
+                return runtime
+                    .job_runtime()
+                    .serve_delegation(
+                        request,
+                        state,
+                        access.token.trim_matches(python_whitespace),
+                        event_stop,
+                        &access.delegation_tasks,
+                    )
+                    .await
+                    .map(close_http_response_unless_upgrade);
             }
             let stats = |allocator| {
                 let runtime = runtime.clone();

@@ -1,0 +1,51 @@
+[package]
+name = "safeyolo-jobs-signals"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+license-file = "../../../LICENSE"
+
+[lib]
+path = "../jobs_signals_runtime.rs"
+
+[features]
+runtime-tests = ["safeyolo-proxy-runtime/runtime-tests"]
+
+[dependencies]
+safeyolo-proxy-runtime.workspace = true
+safeyolo-coord-client.workspace = true
+safeyolo-host-executor.workspace = true
+async-nats.workspace = true
+base64.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+libc.workspace = true
+regex.workspace = true
+ring.workspace = true
+rusqlite.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+time.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+toml_edit.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Observe exit-status, exit-signal and missing status independently over SSH on macOS.
+russh.workspace = true
+
+[dev-dependencies]
+safeyolo-proxy-runtime = { workspace = true, features = ["runtime-tests"] }
+safeyolo-http-proxy.workspace = true
+safeyolo-traffic-view = { workspace = true, features = ["runtime-tests"] }
+safeyolo-observations = { workspace = true, features = ["runtime-tests"] }
+tokio = { workspace = true, features = ["test-util"] }
+toml.workspace = true

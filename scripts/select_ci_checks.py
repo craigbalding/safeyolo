@@ -502,12 +502,13 @@ FOCUSED_COMPONENTS = {
     "http_proxy_tests": ("safeyolo-http-proxy", "proxy/src/http_proxy/"),
     "coord_runtime_tests": ("safeyolo-coord-runtime", "proxy/src/coord_runtime/"),
     "host_lifecycle_tests": ("safeyolo-host-lifecycle", "proxy/src/host_lifecycle_runtime/"),
+    "jobs_signals_tests": ("safeyolo-jobs-signals", "proxy/src/jobs_signals_runtime/"),
 }
 
 # These files are compiled only by their owning component's test targets.
 # Production parents and manifests remain ordinary dependency inputs.
 COMPONENT_PRIVATE_TESTS = {
-    "proxy/component-tests/http-proxy.rs": ("http_proxy_tests", "coord_runtime_tests"),
+    "proxy/component-tests/http-proxy.rs": ("http_proxy_tests", "coord_runtime_tests", "jobs_signals_tests"),
     "proxy/component-tests/audit/": ("audit_tests",),
     "proxy/component-tests/boot.rs": ("boot_tests",),
     "proxy/component-tests/guest_archive/": ("archive_tests",),
@@ -527,6 +528,7 @@ COMPONENT_PRIVATE_TESTS = {
     "proxy/src/coord_rooms/room_status/tests.rs": ("coord_runtime_tests",),
     "proxy/src/coord_rooms/signals/tests.rs": ("coord_runtime_tests",),
     "proxy/src/coord_rooms/work/tests.rs": ("coord_runtime_tests",),
+    "proxy/src/policy_adoption_tests.rs": ("jobs_signals_tests",),
 }
 
 
@@ -546,6 +548,10 @@ def private_component_test(path: str) -> tuple[str, ...]:
         "tests" in Path(path).parts or path.endswith(("tests.rs", "_tests.rs"))
     ):
         return ("host_lifecycle_tests",)
+    if path.startswith(("proxy/src/jobs_signals_runtime/", "proxy/src/jobs/hyperlight/", "proxy/src/jobs/mediated/", "proxy/src/signals/", "proxy/src/policy_feeds/")) and (
+        "tests" in Path(path).parts or path.endswith(("tests.rs", "_tests.rs"))
+    ) and path != "proxy/src/policy_feeds/tests/shared.rs":
+        return ("jobs_signals_tests",)
     return next((flags for prefix, flags in COMPONENT_PRIVATE_TESTS.items()
                  if path == prefix or (prefix.endswith("/") and path.startswith(prefix))), ())
 
@@ -582,6 +588,30 @@ def focused_native_checks(paths: list[str], head: str) -> dict[str, bool]:
         return {}  # The existing storage job already tests both crates and their callers.
     selected = {flag: True for path in paths for flag in private_component_test(path)}
     components = (*FOCUSED_COMPONENTS.values(),
+                  ("safeyolo-jobs-signals", "proxy/src/jobs_signals_runtime.rs"),
+                  ("safeyolo-jobs-signals", "proxy/src/host_execution.rs"),
+                  ("safeyolo-jobs-signals", "proxy/src/host_execution/gateway.rs"),
+                  ("safeyolo-jobs-signals", "proxy/src/host_execution/gateway/transport.rs"),
+                  ("safeyolo-jobs-signals", "proxy/src/host_execution/setup.rs"),
+                  ("safeyolo-jobs-signals", "proxy/src/jobs.rs"),
+                  ("safeyolo-jobs-signals", "proxy/src/jobs/hyperlight.rs"),
+                  ("safeyolo-jobs-signals", "proxy/src/jobs/hyperlight/"),
+                  ("safeyolo-jobs-signals", "proxy/src/jobs/macos.rs"),
+                  ("safeyolo-jobs-signals", "proxy/src/jobs/mediated.rs"),
+                  ("safeyolo-jobs-signals", "proxy/src/jobs/mediated/"),
+                  ("safeyolo-jobs-signals", "proxy/src/jobs/network.rs"),
+                  ("safeyolo-jobs-signals", "proxy/src/jobs/proxy_stream.rs"),
+                  ("safeyolo-jobs-signals", "proxy/src/jobs/scheduled.rs"),
+                  ("safeyolo-jobs-signals", "proxy/src/jobs/vz-exec.sh"),
+                  ("safeyolo-jobs-signals", "proxy/src/jobs/vz-guest-init.sh"),
+                  ("safeyolo-jobs-signals", "proxy/src/policy_feeds.rs"),
+                  ("safeyolo-jobs-signals", "proxy/src/policy_feeds/download.rs"),
+                  ("safeyolo-jobs-signals", "proxy/src/policy_feeds/parse.rs"),
+                  ("safeyolo-jobs-signals", "proxy/src/policy_feeds/status_projection.rs"),
+                  ("safeyolo-jobs-signals", "proxy/src/policy_feeds/tests.rs"),
+                  ("safeyolo-jobs-signals", "proxy/src/policy_setup.rs"),
+                  ("safeyolo-jobs-signals", "proxy/src/signals.rs"),
+                  ("safeyolo-jobs-signals", "proxy/src/signals/"),
                   ("safeyolo-host-lifecycle", "proxy/src/host_lifecycle_runtime.rs"),
                   ("safeyolo-host-lifecycle", "proxy/src/client_observations.rs"),
                   ("safeyolo-host-lifecycle", "proxy/src/codex_package.rs"),
@@ -663,7 +693,7 @@ def focused_native_checks(paths: list[str], head: str) -> dict[str, bool]:
         "proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway/task_action_tests.rs",
         "proxy/src/project/reconciliation.rs", "proxy/src/project/contributions.rs",
     }
-    if production_changed.intersection({"safeyolo-observations", "safeyolo-traffic-view", "safeyolo-credentials", "safeyolo-tls-identity", "safeyolo-host-platform", "safeyolo-admin-api", "safeyolo-http-proxy", "safeyolo-coord-runtime", "safeyolo-host-lifecycle"}) or any(path in RUNTIME_PRIVATE_TEST_INPUTS or path == "proxy/src/policy/contracts.rs" or
+    if production_changed.intersection({"safeyolo-observations", "safeyolo-traffic-view", "safeyolo-credentials", "safeyolo-tls-identity", "safeyolo-host-platform", "safeyolo-admin-api", "safeyolo-http-proxy", "safeyolo-coord-runtime", "safeyolo-host-lifecycle", "safeyolo-jobs-signals"}) or any(path in RUNTIME_PRIVATE_TEST_INPUTS or path == "proxy/src/policy/contracts.rs" or
            (path.startswith("proxy/src/") and path not in separately_tested_paths
             and not private_component_test(path)
             and not path.startswith((*component_paths, "proxy/src/bin/")))
@@ -1002,6 +1032,8 @@ def proxy_library_check(key: str) -> dict:
         "run": command if not is_macos else (
             "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib -- -D warnings\n"
             + command + "\n"
+            "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --no-deps --lib -- -D warnings\n"
+            "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib -- jobs::macos::\n"
             "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --no-deps --all-targets -- -D warnings\n"
             "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib -- vz_stop_tests::\n"
         ),
@@ -1083,9 +1115,11 @@ def policy_watch_runtime_tests_added(old: dict, new: dict) -> bool:
     run = runtime.get("run", "")
     replacements = (
         ("active_policy_tests:: policy_runtime::tests::",
-         "active_policy_tests:: policy_runtime::tests:: policy::watch:: policy_adoption_tests::"),
+         "active_policy_tests:: policy_runtime::tests:: policy::watch::"),
+        ("-p safeyolo-jobs-signals --lib -- ",
+         "-p safeyolo-jobs-signals --lib -- policy_adoption_tests:: "),
         ('  grep -Eq \'^test result: ok[.] [1-9][0-9]* passed; 0 failed;\' "$RUNNER_TEMP/runtime-unit-tests.txt"\n',
-         '  scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-host-lifecycle.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \\\n'
+         '  scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-jobs-signals.opt-level=0 --config profile.release.package.safeyolo-host-lifecycle.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \\\n'
          '    -p safeyolo-http-proxy --lib -- service_catalog_tests::policy_watch:: \\\n'
          '    --nocapture | tee -a "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
          '  grep -Eq \'^test result: ok[.] [1-9][0-9]* passed; 0 failed;\' "$RUNNER_TEMP/runtime-unit-tests.txt"\n'),
@@ -1109,10 +1143,10 @@ def scheduled_runtime_tests_added(old: dict, new: dict) -> bool:
          'if [ "$RUNTIME_PRIVATE_TESTS" = true ]; then\n'
          '  if [ "$RUST_SOURCE" = true ] || [ "$RUNTIME_INTEGRATION_TESTS" = true ]; then\n'
          '    test -x "$SAFEYOLO_COORD_NATS_BINARY"\n  fi\n'),
-        (' | tee "$RUNNER_TEMP/runtime-unit-tests.txt"',
-         ' \\\n'
+        ('-p safeyolo-jobs-signals --lib -- policy_adoption_tests:: | tee -a "$RUNNER_TEMP/runtime-unit-tests.txt"',
+         '-p safeyolo-jobs-signals --lib -- policy_adoption_tests:: \\\n'
          '    signals::responses::tests::startup_ \\\n'
-         '    --nocapture | tee "$RUNNER_TEMP/runtime-unit-tests.txt"'),
+         '    --nocapture | tee -a "$RUNNER_TEMP/runtime-unit-tests.txt"'),
         ('-p safeyolo-host-lifecycle --lib -- host_commands::boot_tests active_policy_tests:: | tee -a "$RUNNER_TEMP/runtime-unit-tests.txt"',
          '-p safeyolo-host-lifecycle --lib -- host_commands::boot_tests active_policy_tests:: \\\n'
          '    host_lifecycle::scheduled:: \\\n'
@@ -1580,6 +1614,8 @@ def macos_coord_inputs_match(workflow: dict) -> bool:
     expected_library = command(library) | {"run": (
         test.replace(" test ", " clippy ", 1) + " -- -D warnings\n"
         + test + "\n"
+        "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --no-deps --lib -- -D warnings\n"
+        "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib -- jobs::macos::\n"
         "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --no-deps --all-targets -- -D warnings\n"
         "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib -- vz_stop_tests::\n"
     )}
@@ -1790,12 +1826,12 @@ def focused_runtime_steps() -> list[dict]:
         "if": "needs.native-changes.outputs.runtime_private_tests == 'true'",
         "timeout-minutes": 10,
         "run": "set -o pipefail\n"
-               "scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-host-lifecycle.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \\\n"
+               "scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-jobs-signals.opt-level=0 --config profile.release.package.safeyolo-host-lifecycle.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \\\n"
                "  -p safeyolo-proxy-runtime --lib -- tls::tests \\\n"
                '  native_configuration_tests host_lifecycle::service_process::tests network_guard::trace_tests | tee "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
-               "scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-host-lifecycle.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \\\n"
+               "scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-jobs-signals.opt-level=0 --config profile.release.package.safeyolo-host-lifecycle.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \\\n"
                '  -p safeyolo-host-lifecycle --lib -- host_commands::boot_tests active_policy_tests:: | tee -a "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
-               "scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-host-lifecycle.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \\\n"
+               "scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-jobs-signals.opt-level=0 --config profile.release.package.safeyolo-host-lifecycle.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \\\n"
                '  -p safeyolo-coord-runtime --lib -- agent_api:: | tee -a "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
                'grep -Eq \'^test result: ok[.] [1-9][0-9]* passed; 0 failed;\' "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
                "for module in agent_api::audit_tests agent_api::read_tests agent_api::agents_tests agent_api::declarations_tests agent_api::explain_tests agent_api::flow_details_tests agent_api::flows_tests agent_api::memory_tests agent_api::trace_tests tls::tests native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests network_guard::trace_tests; do\n"
@@ -1919,11 +1955,12 @@ def focused_runtime_steps() -> list[dict]:
              'CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \\\n'
              '  scripts/cargo_with_space.sh test --release --locked \\\n'
              '  --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 \\\n'
+             '  --config profile.release.package.safeyolo-jobs-signals.opt-level=0 \\\n'
              '  --config profile.release.package.safeyolo-host-lifecycle.opt-level=0 \\\n'
              '  --config profile.release.package.safeyolo-coord-runtime.opt-level=0 \\\n'
              '  --manifest-path "$accounting_source/proxy/Cargo.toml" \\\n'
              '  -p safeyolo-host-lifecycle -p safeyolo-coord-runtime --lib --no-run --message-format=json > "$output/cargo.jsonl"\n'
-             "printf 'Source: %s\\nProfile: release; safeyolo-proxy-runtime, safeyolo-host-lifecycle and safeyolo-coord-runtime opt-level=0\\nBuild seconds: "
+             "printf 'Source: %s\\nProfile: release; safeyolo-proxy-runtime, safeyolo-jobs-signals, safeyolo-host-lifecycle and safeyolo-coord-runtime opt-level=0\\nBuild seconds: "
              "%s\\nInstrumented source: %s\\n' \\\n"
              '  "$SAFEYOLO_BUILD_REVISION" "$((SECONDS-started))" "$accounting_source" > "$output/build.txt"\n'
              'rustc -vV >> "$output/build.txt"\n'
@@ -1956,14 +1993,14 @@ def focused_runtime_steps() -> list[dict]:
                'retention-days': 7}}])
     names = {"inspection_tests": "inspection", "audit_tests": "audit", "archive_tests": "guest archive",
              "boot_tests": "boot", "flow_tests": "flow store", "trace_tests": "request trace", "client_tests": "Coord client",
-             "dispatch_component_tests": "Dispatch", "observations_tests": "observations", "traffic_view_tests": "traffic view", "credentials_tests": "credentials", "tls_identity_tests": "TLS identity", "host_platform_tests": "host platform", "admin_api_tests": "admin API", "http_proxy_tests": "HTTP proxy", "coord_runtime_tests": "Coord runtime", "host_lifecycle_tests": "host lifecycle"}
+             "dispatch_component_tests": "Dispatch", "observations_tests": "observations", "traffic_view_tests": "traffic view", "credentials_tests": "credentials", "tls_identity_tests": "TLS identity", "host_platform_tests": "host platform", "admin_api_tests": "admin API", "http_proxy_tests": "HTTP proxy", "coord_runtime_tests": "Coord runtime", "host_lifecycle_tests": "host lifecycle", "jobs_signals_tests": "jobs and signals"}
     for flag, name in names.items():
         guard = f"needs.native-changes.outputs.{flag} == 'true'"
         if flag == "client_tests":
             guard += " && needs.native-changes.outputs.coord_tests != 'true'"
         test_target = " --lib" if flag == "dispatch_component_tests" else ""
         steps.append({"name": f"Test the affected {name} component", "if": guard,
-                      "run": "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p " + FOCUSED_COMPONENTS[flag][0] + {"observations_tests": " --no-deps", "traffic_view_tests": " --no-deps", "credentials_tests": " --no-deps", "tls_identity_tests": " --no-deps", "host_platform_tests": " --no-deps", "admin_api_tests": " --no-deps", "http_proxy_tests": " --no-deps", "coord_runtime_tests": " --no-deps", "host_lifecycle_tests": " --no-deps"}.get(flag, "") + " --all-targets -- -D warnings\n"
+                      "run": "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p " + FOCUSED_COMPONENTS[flag][0] + {"observations_tests": " --no-deps", "traffic_view_tests": " --no-deps", "credentials_tests": " --no-deps", "tls_identity_tests": " --no-deps", "host_platform_tests": " --no-deps", "admin_api_tests": " --no-deps", "http_proxy_tests": " --no-deps", "coord_runtime_tests": " --no-deps", "host_lifecycle_tests": " --no-deps", "jobs_signals_tests": " --no-deps"}.get(flag, "") + " --all-targets -- -D warnings\n"
                              "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p " + FOCUSED_COMPONENTS[flag][0] + test_target + "\n"})
     for name, flag, packages, guard in (
         ("operator CLI", "operator_cli_component_tests", "safeyolo-operator-cli -p safeyolo-operator-output", ""),
@@ -2542,6 +2579,7 @@ def check_changed_lock_roots(before: dict, after: dict, base: str, head: str, pa
         "safeyolo-http-proxy": "proxy/src/http_proxy/Cargo.toml",
         "safeyolo-coord-runtime": "proxy/src/coord_runtime/Cargo.toml",
         "safeyolo-host-lifecycle": "proxy/src/host_lifecycle_runtime/Cargo.toml",
+        "safeyolo-jobs-signals": "proxy/src/jobs_signals_runtime/Cargo.toml",
         "safeyolo-cli-commands": "proxy/src/cli_commands/Cargo.toml",
     }
     for name in before.keys() ^ after.keys():
@@ -2750,12 +2788,12 @@ def classify_native_inputs(paths: list[str], base: str, head: str, event: str) -
             changed_dependencies = changed_proxy_dependencies(base, head, event, paths)
         except (ValueError, KeyError, TypeError) as error:
             raise ValueError(f"invalid Cargo dependency comparison: {error}") from error
-        for flag in ("cli_commands_tests", "host_component_tests", "observations_tests", "traffic_view_tests", "credentials_tests", "tls_identity_tests", "host_platform_tests", "admin_api_tests", "http_proxy_tests", "coord_runtime_tests", "host_lifecycle_tests"):
+        for flag in ("cli_commands_tests", "host_component_tests", "observations_tests", "traffic_view_tests", "credentials_tests", "tls_identity_tests", "host_platform_tests", "admin_api_tests", "http_proxy_tests", "coord_runtime_tests", "host_lifecycle_tests", "jobs_signals_tests"):
             if FOCUSED_COMPONENTS[flag][0] in changed_dependencies:
                 workflow_checks.update({flag: True, "component_tests": True})
         if (not changed_dependencies or (
             "safeyolo-proxy-runtime" in changed_dependencies
-            and set(changed_dependencies) <= {"safeyolo-proxy", "safeyolo-proxy-runtime", "safeyolo-coord-runtime", "safeyolo-host-lifecycle", "safeyolo-cli-commands", "safeyolo-host", "safeyolo-observations", "safeyolo-traffic-view", "safeyolo-credentials", "safeyolo-tls-identity", "safeyolo-host-platform", "safeyolo-admin-api", "safeyolo-http-proxy"}
+            and set(changed_dependencies) <= {"safeyolo-proxy", "safeyolo-proxy-runtime", "safeyolo-coord-runtime", "safeyolo-host-lifecycle", "safeyolo-jobs-signals", "safeyolo-cli-commands", "safeyolo-host", "safeyolo-observations", "safeyolo-traffic-view", "safeyolo-credentials", "safeyolo-tls-identity", "safeyolo-host-platform", "safeyolo-admin-api", "safeyolo-http-proxy"}
         )):
             native_paths.remove("proxy/Cargo.lock")
             if changed_dependencies:

@@ -1,9 +1,7 @@
 //! Real KV push, local policy activation and existing approval/effect owners.
 use safeyolo_http_proxy::start_proxy;
-use safeyolo_proxy::{
-    Proxy, coord_rooms, native_config,
-    signals::{Evidence, Subject, Update},
-};
+use safeyolo_jobs_signals::signals::{Evidence, Subject, Update};
+use safeyolo_proxy::{Proxy, coord_rooms, native_config};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -228,13 +226,13 @@ async fn drive(
         assert!(
             started.elapsed() < Duration::from_secs(20),
             "{description}; retained status={}",
-            safeyolo_proxy::signals::status(root).unwrap()
+            safeyolo_jobs_signals::signals::status(root).unwrap()
         );
         tokio::time::sleep(Duration::from_millis(40)).await;
     }
 }
 fn revision(root: &Path, source: &str, id: &str) -> u64 {
-    safeyolo_proxy::signals::status(root).unwrap()["sources"][source]["accepted"]
+    safeyolo_jobs_signals::signals::status(root).unwrap()["sources"][source]["accepted"]
         .as_array()
         .unwrap()
         .iter()
@@ -624,7 +622,7 @@ async fn push_two_instances_recovery_local_changes_and_real_scoped_response() {
     assert_eq!(request(&b, "alice", "new-listed.test").await, 403);
     assert_eq!(request(&b, "alice", "listed.test").await, 200);
     assert_eq!(
-        safeyolo_proxy::signals::status(&b).unwrap()["sources"]["list"]["accepted"][0]["evidence"]
+        safeyolo_jobs_signals::signals::status(&b).unwrap()["sources"]["list"]["accepted"][0]["evidence"]
             ["observed_at"],
         list.observed_at
     );
@@ -680,7 +678,7 @@ async fn push_two_instances_recovery_local_changes_and_real_scoped_response() {
     publish(&kv, &advisory(5, 9)).await;
     drive(&mut [&mut ap],&a,"unchanged finding revision reuses pending approval",||{
         revision(&a,"advisories",&finding.id)==5
-            && safeyolo_proxy::signals::status(&a).unwrap()["responses"][0]["selection"]["findings"][0]["revision"]==5
+            && safeyolo_jobs_signals::signals::status(&a).unwrap()["responses"][0]["selection"]["findings"][0]["revision"]==5
     }).await;
     assert_eq!(response(&a)["approval_id"], old);
     let preview: Value = serde_json::from_str(&success(
@@ -902,7 +900,7 @@ async fn push_two_instances_recovery_local_changes_and_real_scoped_response() {
         &a,
         "unchanged finding revision reuses Work",
         || {
-            safeyolo_proxy::signals::status(&a).unwrap()["responses"][0]["selection"]["findings"][0]
+            safeyolo_jobs_signals::signals::status(&a).unwrap()["responses"][0]["selection"]["findings"][0]
                 ["revision"]
                 == 12
         },
@@ -1038,7 +1036,7 @@ async fn push_two_instances_recovery_local_changes_and_real_scoped_response() {
         assert_eq!(request(&a, "alice", "blocked.test").await, 200);
         write_inventory(Some("8.0-1"), "replaced-run");
         drive(&mut [&mut ap],&a,"replaced inventory stays unknown",||{
-            safeyolo_proxy::signals::status(&a).unwrap()["responses"][0]["selection"]["applicability"]=="unknown_or_stale"
+            safeyolo_jobs_signals::signals::status(&a).unwrap()["responses"][0]["selection"]["applicability"]=="unknown_or_stale"
         }).await;
         assert_eq!(request(&a, "alice", "blocked.test").await, 200);
     }
@@ -1195,7 +1193,7 @@ async fn push_two_instances_recovery_local_changes_and_real_scoped_response() {
         assert!(
             Instant::now() < deadline,
             "standalone network policy did not activate pushed revision: added={added}, removed={removed}; retained status={}",
-            safeyolo_proxy::signals::status(&standalone).unwrap()
+            safeyolo_jobs_signals::signals::status(&standalone).unwrap()
         );
         tokio::time::sleep(Duration::from_millis(40)).await;
     }

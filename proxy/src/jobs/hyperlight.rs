@@ -2,8 +2,8 @@
 //! A fresh helper process owns the VM and every synchronous host callback.
 
 use super::{
-    HelperProcessStatus, JobEngine, JobResult, JobSpec, Outcome, PinnedArtifact, Privilege,
-    collect, collect_console, digest, input, now,
+    HelperProcessStatus, JobEngine, JobResult, JobSpec, Outcome, PinnedArtifact, collect,
+    collect_console, digest, input, now,
 };
 use crate::Error;
 use ring::digest::{Context, SHA256};
@@ -88,37 +88,6 @@ fn template_key(spec: &JobSpec) -> Result<String, Error> {
 
 fn sha256(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-pub(super) fn validate_spec(spec: &JobSpec) -> Result<(), Error> {
-    let Some((runtime, artifact)) = artifacts(&spec.engine) else {
-        return Ok(());
-    };
-    if !cfg!(any(
-        target_os = "linux",
-        all(target_os = "macos", target_arch = "aarch64")
-    )) || !cfg!(any(target_arch = "x86_64", target_arch = "aarch64"))
-    {
-        return Err(
-            "Hyperlight jobs require Linux x86_64/aarch64 with KVM or Apple-silicon macOS with HVF"
-                .into(),
-        );
-    }
-    if spec.privilege != Privilege::Unprivileged {
-        return Err("Hyperlight jobs cannot supply Unix guest-root privilege".into());
-    }
-    if !sha256(&runtime.sha256) || !sha256(&artifact.sha256) {
-        return Err("Hyperlight runtime and checker artifacts need full SHA-256 digests".into());
-    }
-    if let JobEngine::Hyperlight { function, .. } = &spec.engine
-        && (function.is_empty() || function.contains('\0'))
-    {
-        return Err("core Hyperlight needs a guest ABI function name".into());
-    }
-    usize::try_from(spec.memory_mb)?
-        .checked_mul(1024 * 1024)
-        .ok_or("Hyperlight memory size overflow")?;
-    Ok(())
 }
 
 async fn bounded(path: &Path, limit: u64) -> Result<Vec<u8>, Error> {

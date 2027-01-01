@@ -19,17 +19,9 @@ use std::{
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use zeroize::Zeroizing;
 
-const ROUTE: &str = "/admin/jobs/delegate";
+pub use safeyolo_proxy::jobs::network::{Authority, ROUTE, local, route, wait_policy_change};
 const PROTOCOL: &str = "safeyolo-job";
 const TIMEOUT: Duration = Duration::from_secs(10);
-
-#[derive(Clone)]
-pub(crate) struct Authority {
-    pub principal: String,
-    pub run: crate::host_runs::AgentRun,
-    pub checks: Vec<String>,
-    pub publication_transport: Option<Arc<safeyolo_github_checks::transport::Transport>>,
-}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -53,25 +45,6 @@ struct Session {
 
 pub(super) type ServiceHeaders = BTreeMap<String, (String, Secret)>;
 
-fn same_policy(state: &RuntimeState, runtime: &crate::Runtime) -> bool {
-    state
-        .read()
-        .is_ok_and(|current| match (&current.policy, &runtime.policy) {
-            (Some(current), Some(expected)) => Arc::ptr_eq(current, expected),
-            _ => false,
-        })
-}
-
-pub(crate) async fn wait_policy_change(state: &RuntimeState, runtime: &crate::Runtime) {
-    let mut changes = tokio::time::interval(Duration::from_millis(25));
-    loop {
-        changes.tick().await;
-        if !same_policy(state, runtime) {
-            return;
-        }
-    }
-}
-
 impl Delegation {
     fn authority(&self) -> Result<Authority, Error> {
         if self.gate_id.is_empty()
@@ -92,10 +65,6 @@ impl Delegation {
             },
         })
     }
-}
-
-pub(crate) fn route(path: &str) -> bool {
-    path == ROUTE
 }
 
 fn response(status: StatusCode, body: String) -> Response<admin_api::AdminBody> {
@@ -183,7 +152,11 @@ pub(crate) async fn serve(
                 .policy_hash(),
             configuration_sha256: super::digest(&serde_json::to_vec(&runtime.config)?),
         })?);
-        let listener = start_listener(state.clone(), &delegation, authority)?;
+        let listener = safeyolo_proxy::jobs::network::start_delegated_listener(
+            state.clone(),
+            &delegation.socket_path,
+            authority,
+        )?;
         Ok((listener, session, delegation.bind_policy))
     })();
     let (listener, session, bind_policy) = match prepared {
@@ -224,11 +197,11 @@ pub(crate) async fn serve(
             }
             // Job listener teardown cancels accepted transports immediately,
             // then joins them before acknowledging revocation.
-            if listener.stop().await.is_ok() {
+            if listener.stop_delegated().await.is_ok() {
                 let _ = tokio::time::timeout(TIMEOUT, stream.write_u8(0)).await;
             }
         } else {
-            let _ = listener.stop().await;
+            let _ = listener.stop_delegated().await;
         }
     })
     .await;
@@ -242,51 +215,6 @@ pub(crate) async fn serve(
                 .boxed(),
         )
         .expect("fixed job upgrade"))
-}
-
-fn start_listener(
-    state: RuntimeState,
-    delegation: &Delegation,
-    authority: Authority,
-) -> Result<crate::RunningListener, Error> {
-    let (listener, socket) = crate::SocketPath::bind(&delegation.socket_path)?;
-    fs::set_permissions(&delegation.socket_path, fs::Permissions::from_mode(0o600))?;
-    Ok(crate::RunningListener::start_with_job(
-        listener,
-        socket,
-        crate::AgentListener {
-            agent_id: authority.run.agent.clone(),
-            socket_path: delegation.socket_path.clone(),
-            source_id: None,
-        },
-        state,
-        Arc::default(),
-        Some(authority),
-    ))
-}
-
-/// Native policy collection owns this ephemeral delegation just as the host job
-/// caller owns its management connection. It creates no agent or saved grant.
-pub(crate) fn local(
-    state: RuntimeState,
-    gate_id: &str,
-    checks: Vec<String>,
-    socket_path: &Path,
-    publication_transport: Option<Arc<safeyolo_github_checks::transport::Transport>>,
-) -> Result<(crate::RunningListener, Authority), Error> {
-    let delegation = Delegation {
-        gate_id: gate_id.into(),
-        run_id: uuid::Uuid::new_v4().simple().to_string(),
-        socket_path: socket_path.into(),
-        checks,
-        bind_policy: false,
-    };
-    let mut authority = delegation.authority()?;
-    authority.publication_transport = publication_transport;
-    Ok((
-        start_listener(state, &delegation, authority.clone())?,
-        authority,
-    ))
 }
 
 pub(super) struct Client {
@@ -907,15 +835,15 @@ action = "warn"
         }
         .authority()
         .unwrap();
-        let identity = crate::ConnectionIdentity {
-            agent_id: authority.run.agent.clone(),
-            authorization_principal: Some(authority.principal.clone()),
-            policy_checks: Vec::new(),
-            run: Some(authority.run),
-            connection_id: "owned".into(),
-            source_id: None,
-            ingress_binding: None,
-        };
+        let identity = crate::ConnectionIdentity::for_test(
+            authority.run.agent.clone(),
+            Some(authority.principal.clone()),
+            Vec::new(),
+            Some(authority.run),
+            "owned".into(),
+            None,
+            None,
+        );
         assert_eq!(identity.request_agent(), Some("gate:proof with spaces "));
         assert_eq!(
             identity.request_identity().agent(),

@@ -6,25 +6,6 @@ use hyper_util::rt::TokioIo;
 use std::{os::unix::fs::MetadataExt, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
 
-pub(super) fn tls_configuration(pem: &str) -> Result<Arc<rustls::ClientConfig>, Error> {
-    use rustls::pki_types::{CertificateDer, pem::PemObject};
-    let mut roots = rustls::RootCertStore::empty();
-    for certificate in CertificateDer::pem_slice_iter(pem.as_bytes()) {
-        roots.add(certificate?)?;
-    }
-    if roots.is_empty() {
-        return Err("host HTTPS trust file contains no certificates".into());
-    }
-    Ok(Arc::new(
-        rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()?
-        .with_root_certificates(roots)
-        .with_no_client_auth(),
-    ))
-}
-
 async fn connect(binding: &Binding) -> Result<Box<dyn HostStream>, Error> {
     match &binding.endpoint {
         Endpoint::Https {

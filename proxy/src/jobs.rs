@@ -2,7 +2,6 @@
 
 mod hyperlight;
 pub(crate) use hyperlight::clear_templates as clear_hyperlight_templates;
-pub(crate) mod input;
 #[cfg(target_os = "macos")]
 mod macos;
 mod mediated;
@@ -12,11 +11,17 @@ mod proxy_stream;
 #[doc(hidden)]
 pub mod scheduled;
 
+pub use safeyolo_proxy::jobs::{
+    HelperProcessStatus, JobEngine, JobResult, JobSpec, Outcome, Output, PinnedArtifact, Privilege,
+    hex, input,
+};
+
 use crate::{Error, host_platform, host_runs};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ring::digest::{Context, SHA256};
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+#[cfg(not(target_os = "macos"))]
+use serde_json::Value;
+use serde_json::json;
 use std::{
     fs, io,
     os::unix::fs::symlink,
@@ -37,181 +42,6 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 pub const HELP: &str = crate::cli_spec::usage::JOB;
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-pub enum Privilege {
-    #[default]
-    Unprivileged,
-    GuestRoot,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct PinnedArtifact {
-    pub path: std::path::PathBuf,
-    pub sha256: String,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-pub enum JobEngine {
-    #[default]
-    Platform,
-    Hyperlight {
-        runtime: PinnedArtifact,
-        guest: PinnedArtifact,
-        function: String,
-        #[serde(default = "reuse_initialization")]
-        reuse_initialization: bool,
-    },
-    HyperlightUnikraft {
-        runtime: PinnedArtifact,
-        checker: PinnedArtifact,
-        #[serde(default = "reuse_initialization")]
-        reuse_initialization: bool,
-    },
-}
-
-fn reuse_initialization() -> bool {
-    true
-}
-
-impl JobEngine {
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Platform if cfg!(target_os = "macos") => "vz",
-            Self::Platform => "gvisor",
-            Self::Hyperlight { .. } => "hyperlight",
-            Self::HyperlightUnikraft { .. } => "hyperlight-unikraft",
-        }
-    }
-}
-
-fn memory_mb() -> u64 {
-    4096
-}
-
-/// The trusted broker owns the definition and the mapping from facts to a verdict.
-/// In particular, gate_id is provenance, not a grant of gate capabilities.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct JobSpec {
-    #[serde(default)]
-    pub engine: JobEngine,
-    pub gate_id: String,
-    pub argv: Vec<String>,
-    pub timeout_seconds: u64,
-    pub max_input_bytes: u64,
-    pub max_input_entries: u64,
-    pub retain_bytes: usize,
-    #[serde(default = "memory_mb")]
-    pub memory_mb: u64,
-    #[serde(default)]
-    pub privilege: Privilege,
-    /// Explicit host delegation of the saved gate policy through the proxy.
-    #[serde(default)]
-    pub network: bool,
-    /// Hyperlight host calls through the delegated proxy; never guest sockets.
-    #[serde(default)]
-    pub mediated_services: Option<mediated::ServiceLimits>,
-}
-
-impl JobSpec {
-    /// Resolve only adopted artifact paths, relative to the trusted spec file.
-    pub(crate) fn resolve_artifacts(&mut self, directory: &Path) {
-        let pair = match &mut self.engine {
-            JobEngine::Platform => return,
-            JobEngine::Hyperlight { runtime, guest, .. } => (runtime, guest),
-            JobEngine::HyperlightUnikraft {
-                runtime, checker, ..
-            } => (runtime, checker),
-        };
-        for artifact in [pair.0, pair.1] {
-            if artifact.path.is_relative() {
-                artifact.path = directory.join(&artifact.path);
-            }
-        }
-    }
-
-    pub(crate) fn validate(&self) -> Result<(), Error> {
-        if self.gate_id.is_empty()
-            || self.argv.is_empty()
-            || self.argv[0].is_empty()
-            || self.argv.iter().any(|arg| arg.contains('\0'))
-            || self.timeout_seconds == 0
-            || self.memory_mb == 0
-        {
-            return Err(
-                "job needs a gate_id, executable argv, positive timeout_seconds and memory_mb"
-                    .into(),
-            );
-        }
-        hyperlight::validate_spec(self)?;
-        if let Some(limits) = &self.mediated_services {
-            limits.validate()?;
-            if matches!(self.engine, JobEngine::Platform) || self.network {
-                return Err(
-                    "mediated_services requires a Hyperlight engine with network=false".into(),
-                );
-            }
-        }
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Outcome {
-    Exit { code: i32 },
-    Signal { number: i32 },
-    Timeout,
-    Interrupted { signal: i32 },
-}
-
-/// Raw OS wait status, separate from deadline/cancellation and guest reports.
-#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum HelperProcessStatus {
-    Exit { code: i32 },
-    Signal { number: i32 },
-}
-
-#[derive(Debug, Serialize)]
-pub struct Output {
-    pub bytes: u64,
-    pub sha256: String,
-    pub retained_base64: String,
-}
-
-#[derive(Debug, Serialize)]
-pub struct JobResult {
-    pub engine: String,
-    /// Hyperlight observes the helper's OS status separately from VM reports.
-    pub outcome_source: String,
-    pub runtime_report: Option<Value>,
-    pub helper_process_status: Option<HelperProcessStatus>,
-    pub run_id: String,
-    pub gate_id: String,
-    pub gate_definition_sha256: String,
-    /// Stable gate name; network jobs also use it for policy authorization.
-    pub gate_principal: String,
-    pub authorization_principal: Option<String>,
-    pub service_evidence: Vec<mediated::ServiceEvidence>,
-    pub rootfs: Value,
-    pub input_sha256: String,
-    pub started_unix_ms: u128,
-    pub ended_unix_ms: u128,
-    pub outcome: Option<Outcome>,
-    /// An incomplete or inconsistent observer result must never become success.
-    /// Keep any exact channel result and captured streams for diagnosis.
-    pub observation_error: Option<String>,
-    pub stdout: Output,
-    pub stderr: Output,
-}
-
-pub(super) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
 fn digest(bytes: &[u8]) -> String {
     hex(ring::digest::digest(&SHA256, bytes).as_ref())
 }

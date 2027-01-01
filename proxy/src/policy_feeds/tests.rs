@@ -1,7 +1,6 @@
 use super::*;
 use crate::policy::{Effect, NetworkRequest, Policy};
 
-pub(crate) use super::test_support::write_check_feed;
 use super::test_support::{accepted, setup, source};
 
 fn decide(policy: &Policy, host: &str, at: u64) -> Effect {

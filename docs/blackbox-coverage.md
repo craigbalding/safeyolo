@@ -1642,11 +1642,11 @@ Selection: manual native phase `host-execution` (named execution receipt; ignore
 <a id="witness-proxy-src-policy-adoption-tests-rs"></a>
 ### [`proxy/src/policy_adoption_tests.rs`](../proxy/src/policy_adoption_tests.rs)
 
-Selection: [policy-control](../.github/workflows/proxy-rust.yml) (conditional CI); [coord-client](../.github/workflows/proxy-rust.yml) (conditional CI); [coord-client-macos](../.github/workflows/proxy-rust.yml) (conditional CI); [focused-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual); [macos-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI).
+Selection: [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual); [macos-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI).
 
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib policy_adoption_tests::catalogue_discovery_uses_actual_bytes_and_activates_coherent_gateway_definitions -- --exact`](../proxy/src/policy_adoption_tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib policy_adoption_tests::adoption_save_failure_preserves_saved_and_active_policy -- --exact`](../proxy/src/policy_adoption_tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib policy_adoption_tests::adoption_receipt_failure_rolls_back_actual_saved_and_active_policy -- --exact`](../proxy/src/policy_adoption_tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib policy_adoption_tests::catalogue_discovery_uses_actual_bytes_and_activates_coherent_gateway_definitions -- --exact`](../proxy/src/policy_adoption_tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib policy_adoption_tests::adoption_save_failure_preserves_saved_and_active_policy -- --exact`](../proxy/src/policy_adoption_tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib policy_adoption_tests::adoption_receipt_failure_rolls_back_actual_saved_and_active_policy -- --exact`](../proxy/src/policy_adoption_tests.rs)
 
 <a id="witness-proxy-src-host-execution-gateway-tests-rs"></a>
 ### [`proxy/src/host_execution/gateway/tests.rs`](../proxy/src/host_execution/gateway/tests.rs)
@@ -3196,11 +3196,11 @@ Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI).
 <a id="witness-proxy-src-jobs-proxy-stream-rs-jobs-proxy-stream-tests"></a>
 ### [`proxy/src/jobs/proxy_stream.rs`](../proxy/src/jobs/proxy_stream.rs)
 
-Selection: [policy-control](../.github/workflows/proxy-rust.yml) (conditional CI); [coord-client](../.github/workflows/proxy-rust.yml) (conditional CI); [coord-client-macos](../.github/workflows/proxy-rust.yml) (conditional CI); [focused-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual); [macos-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI).
+Selection: [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual); [macos-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI).
 
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::proxy_stream::tests::guest_cannot_select_host_transport_or_forge_authority -- --exact`](../proxy/src/jobs/proxy_stream.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::proxy_stream::tests::gateway_header_preserves_the_services_selected_authentication -- --exact`](../proxy/src/jobs/proxy_stream.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::proxy_stream::tests::public_egress_needs_only_gate_policy_and_revocation_closes_streams -- --exact`](../proxy/src/jobs/proxy_stream.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::proxy_stream::tests::guest_cannot_select_host_transport_or_forge_authority -- --exact`](../proxy/src/jobs/proxy_stream.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::proxy_stream::tests::gateway_header_preserves_the_services_selected_authentication -- --exact`](../proxy/src/jobs/proxy_stream.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::proxy_stream::tests::public_egress_needs_only_gate_policy_and_revocation_closes_streams -- --exact`](../proxy/src/jobs/proxy_stream.rs)
 
 <a id="witness-tests-test-hyperlight-network-witness-py"></a>
 ### [`tests/test_hyperlight_network_witness.py`](../tests/test_hyperlight_network_witness.py)
@@ -3396,33 +3396,33 @@ Selection: manual native phase `named-checks` (named execution receipt; ignored 
 <a id="witness-proxy-src-jobs-hyperlight-tests-rs"></a>
 ### [`proxy/src/jobs/hyperlight/tests.rs`](../proxy/src/jobs/hyperlight/tests.rs)
 
-Selection: [policy-control](../.github/workflows/proxy-rust.yml) (conditional CI); [coord-client](../.github/workflows/proxy-rust.yml) (conditional CI); [coord-client-macos](../.github/workflows/proxy-rust.yml) (conditional CI); [focused-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual); [macos-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI).
+Selection: [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual); [macos-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI).
 
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::copied_helpers_start_during_concurrent_staging -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::live_console_precedes_completion_and_survives_cancellation -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::console_command_refuses_a_previous_invocations_file_before_spawn -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::pinned_helper_captures_complete_streams_and_removes_runtime -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::github_admission_requires_capture_but_manual_typed_jobs_do_not -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::operator_selected_artifact_links_still_verify_the_copied_bytes -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::substituted_artifacts_and_manifest_architecture_fail_before_spawn -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::missing_artifacts_identify_role_path_and_os_error_before_discovery -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::missing_or_failed_vm_report_cannot_make_a_successful_helper_exit_pass -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::reaped_helpers_never_signal_a_stale_process_group -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::refused_group_signal_uses_owned_child_termination_and_reaps -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::refused_signals_wait_for_a_delayed_owned_child_exit -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::refused_termination_of_a_live_child_remains_a_cleanup_error -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::unproved_child_disposal_preserves_the_callers_runtime -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::deadline_kills_and_reaps_a_spinning_helper_before_returning -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::cancellation_stops_a_blocked_helper_and_preserves_no_runtime -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::stop_reaps_a_helper_that_exited_before_group_signalling -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::exited_helper_recovery_does_not_accept_a_live_helper -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::denied_group_kill_waits_for_delayed_helper_exit -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::stop_kills_descendants_before_reaping_an_exited_leader -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::exited_helper_recovery_never_signals_a_remaining_group -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::unsupported_authority_is_refused_and_relative_artifacts_follow_adopted_spec -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::template_identity_tracks_frozen_inputs_and_keeps_invocation_authority_separate -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::template_identity_binds_each_verified_runtime_manifest_input -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::shutdown_removes_idle_templates_and_preserves_a_live_mapping_lease -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::copied_helpers_start_during_concurrent_staging -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::live_console_precedes_completion_and_survives_cancellation -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::console_command_refuses_a_previous_invocations_file_before_spawn -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::pinned_helper_captures_complete_streams_and_removes_runtime -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::github_admission_requires_capture_but_manual_typed_jobs_do_not -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::operator_selected_artifact_links_still_verify_the_copied_bytes -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::substituted_artifacts_and_manifest_architecture_fail_before_spawn -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::missing_artifacts_identify_role_path_and_os_error_before_discovery -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::missing_or_failed_vm_report_cannot_make_a_successful_helper_exit_pass -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::reaped_helpers_never_signal_a_stale_process_group -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::refused_group_signal_uses_owned_child_termination_and_reaps -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::refused_signals_wait_for_a_delayed_owned_child_exit -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::refused_termination_of_a_live_child_remains_a_cleanup_error -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::unproved_child_disposal_preserves_the_callers_runtime -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::deadline_kills_and_reaps_a_spinning_helper_before_returning -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::cancellation_stops_a_blocked_helper_and_preserves_no_runtime -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::stop_reaps_a_helper_that_exited_before_group_signalling -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::exited_helper_recovery_does_not_accept_a_live_helper -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::denied_group_kill_waits_for_delayed_helper_exit -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::stop_kills_descendants_before_reaping_an_exited_leader -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::exited_helper_recovery_never_signals_a_remaining_group -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::unsupported_authority_is_refused_and_relative_artifacts_follow_adopted_spec -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::template_identity_tracks_frozen_inputs_and_keeps_invocation_authority_separate -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::template_identity_binds_each_verified_runtime_manifest_input -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::hyperlight::tests::shutdown_removes_idle_templates_and_preserves_a_live_mapping_lease -- --exact`](../proxy/src/jobs/hyperlight/tests.rs)
 
 <a id="witness-tests-proxy-contracts-test-agent-api-config-py"></a>
 ### [`tests/proxy_contracts/test_agent_api_config.py`](../tests/proxy_contracts/test_agent_api_config.py)
@@ -3767,15 +3767,15 @@ Selection: ignored by default.
 <a id="witness-proxy-src-jobs-mediated-tests-rs"></a>
 ### [`proxy/src/jobs/mediated/tests.rs`](../proxy/src/jobs/mediated/tests.rs)
 
-Selection: manual native phase `mediated-services` (named execution receipt; ignored cases remain incomplete); [policy-control](../.github/workflows/proxy-rust.yml) (conditional CI); [coord-client](../.github/workflows/proxy-rust.yml) (conditional CI); [coord-client-macos](../.github/workflows/proxy-rust.yml) (conditional CI); [focused-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual); [macos-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI).
+Selection: manual native phase `mediated-services` (named execution receipt; ignored cases remain incomplete); [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual); [macos-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI).
 
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::mediated::tests::complete_large_evidence_is_chunked_and_off_scope_calls_are_denied -- --exact`](../proxy/src/jobs/mediated/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::mediated::tests::adopted_authentication_reaches_the_gateway_without_guest_override_or_token_evidence -- --exact`](../proxy/src/jobs/mediated/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::mediated::tests::policy_revocation_closes_a_held_response_and_discards_late_evidence -- --exact`](../proxy/src/jobs/mediated/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::mediated::tests::shutdown_closes_a_held_response_and_discards_late_evidence -- --exact`](../proxy/src/jobs/mediated/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::mediated::tests::adopted_limits_are_finite_and_message_sizes_fit_both_abis -- --exact`](../proxy/src/jobs/mediated/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::mediated::tests::oversized_provider_evidence_is_unavailable_and_never_truncated -- --exact`](../proxy/src/jobs/mediated/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::mediated::tests::interrupted_effect_retains_uncertainty_separately_from_findings -- --exact`](../proxy/src/jobs/mediated/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::mediated::tests::complete_large_evidence_is_chunked_and_off_scope_calls_are_denied -- --exact`](../proxy/src/jobs/mediated/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::mediated::tests::adopted_authentication_reaches_the_gateway_without_guest_override_or_token_evidence -- --exact`](../proxy/src/jobs/mediated/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::mediated::tests::policy_revocation_closes_a_held_response_and_discards_late_evidence -- --exact`](../proxy/src/jobs/mediated/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::mediated::tests::shutdown_closes_a_held_response_and_discards_late_evidence -- --exact`](../proxy/src/jobs/mediated/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::mediated::tests::adopted_limits_are_finite_and_message_sizes_fit_both_abis -- --exact`](../proxy/src/jobs/mediated/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::mediated::tests::oversized_provider_evidence_is_unavailable_and_never_truncated -- --exact`](../proxy/src/jobs/mediated/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib jobs::mediated::tests::interrupted_effect_retains_uncertainty_separately_from_findings -- --exact`](../proxy/src/jobs/mediated/tests.rs)
 
 <a id="witness-tests-test-blackbox-containment-py"></a>
 ### [`tests/test_blackbox_containment.py`](../tests/test_blackbox_containment.py)
@@ -4195,14 +4195,14 @@ Selection: [policy-control](../.github/workflows/proxy-rust.yml) (conditional CI
 <a id="witness-proxy-src-signals-control-updates-tests-rs"></a>
 ### [`proxy/src/signals/control_updates/tests.rs`](../proxy/src/signals/control_updates/tests.rs)
 
-Selection: [policy-control](../.github/workflows/proxy-rust.yml) (conditional CI); [coord-client](../.github/workflows/proxy-rust.yml) (conditional CI); [coord-client-macos](../.github/workflows/proxy-rust.yml) (conditional CI); [focused-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual); [macos-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI).
+Selection: [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual); [macos-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI).
 
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib signals::control_updates::tests::materialized_checks_and_challenges_keep_comments_and_large_integers -- --exact`](../proxy/src/signals/control_updates/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib signals::control_updates::tests::signed_native_update_rejects_tamper_wrong_publisher_and_unknown_primitive -- --exact`](../proxy/src/signals/control_updates/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib signals::control_updates::tests::receipt_does_not_adopt_automatic_revisions_are_coherent_and_withdrawal_does_not_oscillate -- --exact`](../proxy/src/signals/control_updates/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib signals::control_updates::tests::changed_scope_uses_one_existing_approval_and_rejected_content_retains_active -- --exact`](../proxy/src/signals/control_updates/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib signals::control_updates::tests::unavailable_isolated_qualification_and_failed_save_preserve_previous_revision -- --exact`](../proxy/src/signals/control_updates/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib signals::control_updates::tests::transport_cannot_forge_signed_withdrawal_or_renew_evidence_times -- --exact`](../proxy/src/signals/control_updates/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib signals::control_updates::tests::materialized_checks_and_challenges_keep_comments_and_large_integers -- --exact`](../proxy/src/signals/control_updates/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib signals::control_updates::tests::signed_native_update_rejects_tamper_wrong_publisher_and_unknown_primitive -- --exact`](../proxy/src/signals/control_updates/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib signals::control_updates::tests::receipt_does_not_adopt_automatic_revisions_are_coherent_and_withdrawal_does_not_oscillate -- --exact`](../proxy/src/signals/control_updates/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib signals::control_updates::tests::changed_scope_uses_one_existing_approval_and_rejected_content_retains_active -- --exact`](../proxy/src/signals/control_updates/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib signals::control_updates::tests::unavailable_isolated_qualification_and_failed_save_preserve_previous_revision -- --exact`](../proxy/src/signals/control_updates/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-jobs-signals --lib signals::control_updates::tests::transport_cannot_forge_signed_withdrawal_or_renew_evidence_times -- --exact`](../proxy/src/signals/control_updates/tests.rs)
 
 <a id="witness-proxy-tests-native-signals-rs"></a>
 ### [`proxy/tests/native_signals.rs`](../proxy/tests/native_signals.rs)

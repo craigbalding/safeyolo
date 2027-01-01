@@ -808,7 +808,7 @@ pub(crate) async fn respond_with_view<B>(
 where
     B: Body<Data = Bytes>,
 {
-    respond_with_context(
+    Box::pin(respond_with_context(
         request,
         expected_token,
         OperatorContext {
@@ -830,7 +830,7 @@ where
             task_state: None,
             shutdown: None,
         },
-    )
+    ))
     .await
 }
 
@@ -1303,14 +1303,27 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
                 json!({"error":"host binding is required"}),
             ));
         };
+        #[cfg(feature = "jobs-signals")]
         return Ok(
-            match safeyolo_proxy::host_execution::setup::refresh_task_credential(state, binding)
-                .await
+            match Box::pin(
+                safeyolo_jobs_signals::host_execution::setup::refresh_task_credential(
+                    state, binding,
+                ),
+            )
+            .await
             {
                 Ok(value) => response(StatusCode::OK, value),
                 Err(error) => response(StatusCode::BAD_REQUEST, json!({"error":error.to_string()})),
             },
         );
+        #[cfg(not(feature = "jobs-signals"))]
+        {
+            let _ = (state, binding);
+            return Ok(response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error":"host task credential refresh is unavailable"}),
+            ));
+        }
     }
     if *method == Method::GET && path == "/admin/credentials/provider" {
         let Some(state) = task_state else {

@@ -207,7 +207,8 @@ fn copy_directory(
     Ok(())
 }
 
-pub(crate) fn copy(
+#[doc(hidden)]
+pub fn copy(
     source: Option<&Path>,
     destination: &Path,
     mut max_bytes: u64,

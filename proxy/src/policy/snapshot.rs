@@ -457,7 +457,8 @@ impl RetainedPolicySnapshot {
     /// authorized caller. Source must be the audience's field-redacted view;
     /// hidden literals must not influence derived fields or validation errors.
     /// This path has no input acquisition or execution.
-    pub(crate) fn compile_assessment(
+    #[doc(hidden)]
+    pub fn compile_assessment(
         &self,
         source: &str,
         registry: Option<std::sync::Arc<crate::services::Registry>>,

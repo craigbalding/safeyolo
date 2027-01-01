@@ -742,18 +742,7 @@ fn read_accepted(root: &Path, name: &str, source: &Source) -> Result<Vec<Accepte
     Ok(values)
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Publication {
-    pub source: String,
-    pub key: String,
-}
-impl Publication {
-    pub(crate) fn validate(&self) -> Result<(), Error> {
-        name(&self.source)?;
-        name(&self.key)
-    }
-}
+pub use safeyolo_proxy::policy_feeds::Publication;
 pub(crate) async fn distribute_list(
     root: &Path,
     publication: &Publication,

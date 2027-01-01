@@ -72,6 +72,7 @@ pub mod host_boot;
 pub mod host_commands;
 #[doc(hidden)]
 pub mod host_events;
+#[path = "host_execution_core.rs"]
 pub mod host_execution;
 #[doc(hidden)]
 #[path = "host_lifecycle_core.rs"]
@@ -112,6 +113,7 @@ pub use safeyolo_inspection::http_content;
 #[path = "http_proxy/ignored_host_logger.rs"]
 mod ignored_host_logger;
 pub use safeyolo_inspection as inspection;
+#[path = "jobs_core.rs"]
 pub mod jobs;
 #[doc(hidden)]
 #[path = "kernel_kfence_core.rs"]
@@ -136,10 +138,10 @@ pub mod operator_stats;
 #[doc(hidden)]
 pub mod peer_support;
 pub mod policy;
+#[path = "policy_feeds_core.rs"]
 pub mod policy_feeds;
 #[doc(hidden)]
 pub mod policy_runtime;
-pub mod policy_setup;
 pub mod project;
 #[doc(hidden)]
 pub mod prompt_injection;
@@ -164,7 +166,6 @@ pub mod request_trace;
 mod runsc_cmdline;
 mod security_indicators;
 pub mod services;
-pub mod signals;
 pub use safeyolo_coord_client::ssh_proxy;
 pub mod startup_timings;
 #[path = "subscription_login_core.rs"]
@@ -636,6 +637,7 @@ pub struct Runtime {
     /// namespace, diagnostic retention, and cleanup remain stable.
     pub coord: Arc<dyn coord_support::CoordRuntimePort>,
     approval_outcomes: Arc<dyn approvals::outcome_port::ApprovalOutcomePort>,
+    job_runtime: Arc<dyn jobs::JobRuntimePort>,
     via_token: String,
     pub instance_id: String,
 }
@@ -731,6 +733,19 @@ impl Runtime {
     pub fn approval_outcomes(&self) -> &Arc<dyn approvals::outcome_port::ApprovalOutcomePort> {
         &self.approval_outcomes
     }
+    pub fn job_runtime(&self) -> &Arc<dyn jobs::JobRuntimePort> {
+        &self.job_runtime
+    }
+
+    #[doc(hidden)]
+    pub fn load_gateway_vault(&self) -> Result<Option<LoadedGatewayVault>, Error> {
+        self.gateway_vault.load()
+    }
+
+    #[doc(hidden)]
+    pub async fn load_gateway_vault_async(&self) -> Result<Option<LoadedGatewayVault>, Error> {
+        self.gateway_vault.load_async().await
+    }
 
     /// Read the selected storage kind without exposing its backing path.
     pub fn credential_storage(
@@ -791,6 +806,9 @@ impl Runtime {
             .map_or_else(approvals::outcome_port::default_outcomes, |runtime| {
                 runtime.approval_outcomes.clone()
             });
+        let job_runtime = previous.map_or_else(jobs::default_jobs, |runtime| {
+            runtime.job_runtime.clone()
+        });
         Self::load(
             config,
             default_via,
@@ -798,6 +816,7 @@ impl Runtime {
             http,
             coord,
             approval_outcomes,
+            job_runtime,
             admin_address,
             None,
             None,
@@ -812,6 +831,28 @@ impl Runtime {
         previous: Option<&Runtime>,
         admin_address: Option<std::net::SocketAddr>,
         coord: Arc<dyn coord_support::CoordRuntimePort>,
+    ) -> Result<Self, Error> {
+        Self::new_with_ports(
+            config,
+            default_via,
+            previous,
+            admin_address,
+            coord,
+            approvals::outcome_port::default_outcomes(),
+            jobs::default_jobs(),
+        )
+    }
+
+    #[cfg(any(test, feature = "runtime-tests"))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_ports(
+        config: Config,
+        default_via: &str,
+        previous: Option<&Runtime>,
+        admin_address: Option<std::net::SocketAddr>,
+        coord: Arc<dyn coord_support::CoordRuntimePort>,
+        approval_outcomes: Arc<dyn approvals::outcome_port::ApprovalOutcomePort>,
+        job_runtime: Arc<dyn jobs::JobRuntimePort>,
     ) -> Result<Self, Error> {
         struct NoopHttp;
         impl http_support::HttpHandler for NoopHttp {
@@ -838,10 +879,10 @@ impl Runtime {
             |runtime| runtime.http.after_reload(),
         );
         let coord = previous.map_or(coord, |runtime| runtime.coord.after_reload(&config));
-        let approval_outcomes = previous
-            .map_or_else(approvals::outcome_port::default_outcomes, |runtime| {
-                runtime.approval_outcomes.clone()
-            });
+        let approval_outcomes = previous.map_or(approval_outcomes, |runtime| {
+            runtime.approval_outcomes.clone()
+        });
+        let job_runtime = previous.map_or(job_runtime, |runtime| runtime.job_runtime.clone());
         Self::load(
             config,
             default_via,
@@ -849,6 +890,7 @@ impl Runtime {
             http,
             coord,
             approval_outcomes,
+            job_runtime,
             admin_address,
             None,
             None,
@@ -951,6 +993,7 @@ impl Runtime {
         http: Arc<dyn http_support::HttpHandler>,
         coord: Arc<dyn coord_support::CoordRuntimePort>,
         approval_outcomes: Arc<dyn approvals::outcome_port::ApprovalOutcomePort>,
+        job_runtime: Arc<dyn jobs::JobRuntimePort>,
         admin_address: Option<std::net::SocketAddr>,
         event_address: Option<std::net::SocketAddr>,
         capture_address: Option<admin_shield::BoundTcpEndpoint>,
@@ -1357,6 +1400,7 @@ impl Runtime {
                 memory_monitor,
                 coord,
                 approval_outcomes,
+                job_runtime,
                 via_token: config
                     .via_token
                     .clone()
@@ -1499,10 +1543,12 @@ pub fn apply_native_policy(
                 message: "policy unavailable".into(),
             })?;
         if let Some((name, digest)) = expected_feed {
-            let selected =
-                policy_feeds::first_use_source(path.parent().unwrap_or(Path::new(".")), name)
-                    .map_err(|error| approvals::invalid(error.to_string()))?;
-            if selected["configuration_digest"] != digest {
+            let current_digest = policy_feeds::first_use_configuration_digest(
+                path.parent().unwrap_or(Path::new(".")),
+                name,
+            )
+            .map_err(|error| approvals::invalid(error.to_string()))?;
+            if current_digest != digest {
                 return Err(approvals::invalid(cli_spec::template(
                     "policy_setup",
                     "source_changed",
@@ -1575,7 +1621,8 @@ pub fn edit_native_policy<T>(
 /// Review admission holds the latest store, source and runtime together, from
 /// comparison through save, activation, receipt and rollback. Candidate loading
 /// belongs to `prepare`; activation publishes that same compiled policy.
-pub(crate) fn adopt_native_policy(
+#[doc(hidden)]
+pub fn adopt_native_policy(
     state: &RuntimeState,
     prepare: impl FnOnce(
         &str,
@@ -2086,11 +2133,22 @@ fn gateway_vault_material(data_dir: &Path) -> Option<VaultMaterial> {
     })
 }
 
+#[doc(hidden)]
 #[derive(Clone)]
-struct LoadedGatewayVault {
+pub struct LoadedGatewayVault {
     vault: credentials::Vault,
     oauth: oauth::OAuthRefresh,
     identity: VaultIdentity,
+}
+
+impl LoadedGatewayVault {
+    pub fn vault(&self) -> &credentials::Vault {
+        &self.vault
+    }
+
+    pub fn same_identity(&self, other: &Self) -> bool {
+        self.identity == other.identity
+    }
 }
 
 #[derive(Clone)]
@@ -2360,7 +2418,8 @@ impl Drop for SocketPath {
     }
 }
 
-struct RunningListener {
+#[doc(hidden)]
+pub struct RunningListener {
     listener: Arc<UnixListener>,
     agent_id: String,
     source_id: Option<String>,
@@ -2422,6 +2481,11 @@ impl RunningListener {
         drop(listener);
         drop(socket);
         task
+    }
+
+    #[doc(hidden)]
+    pub fn stop_delegated(self) -> JoinHandle<()> {
+        self.stop()
     }
 }
 
@@ -2703,7 +2767,6 @@ pub struct Proxy {
     pub service_check_at: Option<tokio::time::Instant>,
     #[doc(hidden)]
     pub policy_check_at: Option<tokio::time::Instant>,
-    feed_refresh: policy_feeds::Refresh,
     lifecycle: Box<dyn proxy_lifecycle::ProxyLifecycle>,
 }
 
@@ -2717,6 +2780,7 @@ impl Proxy {
             coord_support::noop_coord(),
             proxy_lifecycle::default_lifecycle(),
             approvals::outcome_port::default_outcomes(),
+            jobs::default_jobs(),
         )
         .await
     }
@@ -2739,10 +2803,12 @@ impl Proxy {
             coord_support::noop_coord(),
             proxy_lifecycle::default_lifecycle(),
             approvals::outcome_port::default_outcomes(),
+            jobs::default_jobs(),
         )
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn start_with_ports(
         mut config: Config,
         admin_router: admin_support::AdminRouter,
@@ -2750,6 +2816,7 @@ impl Proxy {
         coord: Arc<dyn coord_support::CoordRuntimePort>,
         lifecycle: Box<dyn proxy_lifecycle::ProxyLifecycle>,
         approval_outcomes: Arc<dyn approvals::outcome_port::ApprovalOutcomePort>,
+        job_runtime: Arc<dyn jobs::JobRuntimePort>,
     ) -> Result<Self, Error> {
         let mut startup = startup_timings::StartupTimings::new("proxy");
         config.validate()?;
@@ -2782,6 +2849,7 @@ impl Proxy {
                     http,
                     coord,
                     approval_outcomes,
+                    job_runtime,
                     admin_address,
                     event_address,
                     capture_address,
@@ -2811,7 +2879,6 @@ impl Proxy {
             heap_release: None,
             service_check_at: service_files.as_ref().map(|_| tokio::time::Instant::now()),
             service_files,
-            feed_refresh: policy_feeds::Refresh::default(),
             lifecycle,
             policy_check_at: config
                 .policy_file
@@ -3097,9 +3164,7 @@ impl Proxy {
             });
             let lifecycle_configured = root.is_some();
             if let Some(root) = root {
-                if let Err(error) = self.feed_refresh.poll(root.clone()).await {
-                    eprintln!("Managed feed refresh: {error}");
-                }
+                self.lifecycle.poll_feeds(root.clone()).await;
                 let services = {
                     let runtime = self
                         .runtime
@@ -3243,6 +3308,7 @@ impl Proxy {
             previous.http.after_reload(),
             previous.coord.after_reload(&config),
             previous.approval_outcomes.clone(),
+            previous.job_runtime.clone(),
             self.admin.as_ref().map(admin_listener::Running::address),
             self.admin
                 .as_ref()
@@ -3320,7 +3386,7 @@ impl Proxy {
         self.service_check_at = service_files.as_ref().map(|_| tokio::time::Instant::now());
         self.service_files = service_files;
         if previous.config.policy_file != config.policy_file {
-            self.feed_refresh = policy_feeds::Refresh::default();
+            self.lifecycle.reset_feed_refresh();
             self.lifecycle.reset_signal_follow();
             self.policy_check_at = config
                 .policy_file
@@ -3362,7 +3428,7 @@ impl Proxy {
         if let Some(task) = self.resource_sampling.take() {
             task.stop().await;
         }
-        self.feed_refresh = policy_feeds::Refresh::default();
+        self.lifecycle.reset_feed_refresh();
         self.lifecycle.reset_signal_follow();
         clear_readiness(&self.readiness_file, &self.default_via);
         let credential_activation = self
@@ -3504,9 +3570,6 @@ mod audit_runtime_tests;
 
 #[cfg(test)]
 mod listener_reload_tests;
-
-#[cfg(test)]
-mod policy_adoption_tests;
 
 #[cfg(test)]
 mod active_policy_tests;

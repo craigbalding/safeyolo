@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn source() -> Source {
+pub fn source() -> Source {
     Source {
         endpoint: "https://feeds.example/private-key/list?token=synthetic-secret".into(),
         distributed: false,
@@ -22,7 +22,7 @@ pub(super) fn source() -> Source {
         metadata: Metadata::None,
     }
 }
-pub(super) fn accepted(source: &Source, version: &str, entry: &str, at: u64) -> Snapshot {
+pub fn accepted(source: &Source, version: &str, entry: &str, at: u64) -> Snapshot {
     Snapshot {
         source: "test".into(),
         endpoint: source.redacted_endpoint(),
@@ -41,7 +41,7 @@ pub(super) fn accepted(source: &Source, version: &str, entry: &str, at: u64) -> 
         config_identity: source.identity(),
     }
 }
-pub(super) fn setup(root: &Path, source: &Source) {
+pub fn setup(root: &Path, source: &Source) {
     fs::create_dir_all(directory(root, "test")).unwrap();
     let config = Configuration {
         sources: BTreeMap::from([("test".into(), source.clone())]),
