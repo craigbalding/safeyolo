@@ -714,6 +714,7 @@ impl Target {
                 })
                 .collect(),
             catalogue: self.catalogue.clone(),
+            platform_capabilities: None,
         })
     }
 

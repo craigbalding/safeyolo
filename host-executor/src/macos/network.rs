@@ -32,7 +32,19 @@ pub(super) fn validate(e: &Execution) -> Result<(), Refusal> {
             || e.broader.contains(&BroaderBound::NetworkIpc),
         RefusalCode::Unavailable,
         "macOS sockets require explicit broader network_ipc authority: Seatbelt enforces transport, direction and port with loopback/all-address classes, not an exact IP, interface, hostname or inbound peer",
-    )
+    )?;
+    if e.network.enforce_tcp_bind_ports {
+        require(
+            !e.network.listeners.is_empty()
+                && e.network
+                    .listeners
+                    .iter()
+                    .all(|l| matches!(l.transport, NetworkTransport::Tcp) && l.port != 0),
+            RefusalCode::Unavailable,
+            "macOS exact TCP bind port enforcement requires nonzero declared TCP listeners (Seatbelt maps port 0 to any port)",
+        )?;
+    }
+    Ok(())
 }
 
 pub(super) fn profile(e: &Execution) -> String {

@@ -160,6 +160,11 @@ pub struct Network {
     /// socket as descriptor 3. This grants no additional socket creation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listener_handoff: Option<crate::endpoints::EndpointSelection>,
+    /// Require kernel-enforced TCP bind port filtering (Linux Landlock ABI v4+)
+    /// for self-bound TCP listeners. Fails closed at qualification and launch
+    /// when unavailable; never downgrades silently to unrestricted TCP.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub enforce_tcp_bind_ports: bool,
     pub ipc: Vec<IpcEndpoint>,
 }
 

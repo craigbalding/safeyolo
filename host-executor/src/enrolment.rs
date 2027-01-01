@@ -57,6 +57,25 @@ pub struct EnrolmentRequest {
     pub plan: TaskPlan,
 }
 
+/// Kernel/platform enforcement capabilities probed and attested during target
+/// qualification so the issuing proxy knows at approval time whether exact
+/// kernel enforcement (such as Linux Landlock ABI v4+ TCP bind port filtering)
+/// is available on the target.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlatformCapabilities {
+    /// Highest Linux Landlock ABI version observed during qualification
+    /// (`None` on non-Linux targets or when Landlock is disabled/unavailable).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landlock_abi: Option<u32>,
+    /// True iff the target attested live Linux Landlock ABI v4+ support for
+    /// exact TCP bind port filtering (`LANDLOCK_ACCESS_NET_BIND_TCP`).
+    /// Landlock v4 filters TCP ports only (not bind IP addresses; exact IP+port
+    /// pinning continues to use `listener_handoff`).
+    #[serde(default)]
+    pub linux_tcp_bind_port_enforcement: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Enrolment {
@@ -72,6 +91,8 @@ pub struct Enrolment {
     pub qualified: bool,
     pub enrolled_at: u64,
     pub network_enforcement: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub platform_capabilities: PlatformCapabilities,
 }
 
 fn failure(error: impl std::fmt::Display) -> Refusal {
@@ -320,6 +341,16 @@ impl Enrolment {
                     == Some(&trust.public_keys),
             RefusalCode::Stale,
             "target catalogue preparation is incomplete or differs from the retained request",
+        )?;
+        require(
+            !request.plan.network.enforce_tcp_bind_ports
+                || (self.platform_capabilities.linux_tcp_bind_port_enforcement
+                    && self
+                        .platform_capabilities
+                        .landlock_abi
+                        .is_some_and(|abi| abi >= 4)),
+            RefusalCode::Unavailable,
+            "requested exact TCP bind port enforcement requires target qualification attesting Linux Landlock ABI v4+",
         )?;
         Ok(())
     }
@@ -588,11 +619,14 @@ pub fn prepare(
             "the selected task cgroup belongs to another account",
         )?;
         fs::write(cgroup.join("cgroup.subtree_control"), "+memory +pids").map_err(failure)?;
+        let capabilities = crate::linux::platform_capabilities();
         NativeRuntime::Linux(crate::linux::LinuxRuntime {
             bubblewrap_sha256: crate::workflow::hash(&bubblewrap)?,
             bubblewrap,
             cgroup,
             executable_bytes: request.plan.executable_bytes,
+            enforce_tcp_ports: capabilities.linux_tcp_bind_port_enforcement
+                || request.plan.network.enforce_tcp_bind_ports,
         })
     };
     #[cfg(target_os = "macos")]
@@ -675,6 +709,7 @@ fn finish(
                     .network_enforcement(&settings.target.families[0].rule.ceiling),
             )))
             .collect(),
+        platform_capabilities: settings.native.platform_capabilities(),
     };
     result.validate()?;
     crate::https::private_file(

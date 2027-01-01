@@ -131,6 +131,23 @@ pub fn within_operation(op: &Operation, ceiling: &Operation, allow_code: bool) -
             .unwrap()
             .remove("listener_handoff");
     }
+    // Tightening to enforce_tcp_bind_ports is narrower, and omitting listeners
+    // removes listener authority altogether; dropping port enforcement while
+    // keeping listeners would widen beyond the ceiling.
+    if ceiling.execution.network.enforce_tcp_bind_ports
+        && !op.execution.network.listeners.is_empty()
+        && !op.execution.network.enforce_tcp_bind_ports
+    {
+        return false;
+    }
+    a["execution"]["network"]
+        .as_object_mut()
+        .unwrap()
+        .remove("enforce_tcp_bind_ports");
+    b["execution"]["network"]
+        .as_object_mut()
+        .unwrap()
+        .remove("enforce_tcp_bind_ports");
     // Free-text enforcement disclosures are assessment inputs, not a proof
     // that a claimed new guarantee is implemented by the selected backend.
     if !subset(&b["required_checks"], &a["required_checks"]) {

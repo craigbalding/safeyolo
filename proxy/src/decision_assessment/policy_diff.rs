@@ -731,6 +731,28 @@ fn format_host_operation_details(entry: &Value) -> Vec<String> {
     if let Some(custody) = entry["credential_custody"].as_str() {
         lines.push(format!("  Credential custody: {}", sanitize_line(custody)));
     }
+    if let Some(caps) = entry["recorded_target_network_enforcement"]
+        .get("platform_capabilities")
+        .and_then(Value::as_object)
+    {
+        let landlock_abi = caps.get("landlock_abi").and_then(Value::as_u64);
+        let tcp_enforced = caps
+            .get("linux_tcp_bind_port_enforcement")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if tcp_enforced {
+            let abi_suffix = landlock_abi
+                .map(|abi| format!(" (ABI v{abi})"))
+                .unwrap_or_default();
+            lines.push(format!(
+                "  Linux TCP bind port enforcement: Landlock{abi_suffix} enforces declared TCP ports (port-only; bind IP address pinning requires listener_handoff)"
+            ));
+        } else if let Some(abi) = landlock_abi {
+            lines.push(format!(
+                "  Linux TCP bind port enforcement: unavailable (Landlock ABI v{abi} < v4; self-bound TCP listeners are direction-only)"
+            ));
+        }
+    }
     if let Some(expires_at) = entry["full_grant"]["expires_at"].as_i64()
         && let Some(formatted) = format_timestamp_ms(expires_at.saturating_mul(1000))
     {
@@ -2274,6 +2296,46 @@ mod tests {
                 .all(|c| !c.starts_with("+ ")),
             "new_chains must not duplicate renderer '+ ' prefix: {:?}",
             record.evidence.new_chains
+        );
+    }
+
+    #[test]
+    fn host_operation_details_surfaces_attested_landlock_v4_port_enforcement_and_handoff_note() {
+        let attested = json!({
+            "binding": "buildbox",
+            "target_id": "host-buildbox",
+            "principal": {"run": {"agent": "alice"}},
+            "full_grant": {"operations": {}},
+            "recorded_target_network_enforcement": {
+                "platform_capabilities": {
+                    "landlock_abi": 4,
+                    "linux_tcp_bind_port_enforcement": true
+                }
+            }
+        });
+        let lines = format_host_operation_details(&attested).join("\n");
+        assert!(
+            lines.contains("Landlock (ABI v4) enforces declared TCP ports"),
+            "{lines}"
+        );
+        assert!(lines.contains("listener_handoff"), "{lines}");
+
+        let old_abi = json!({
+            "binding": "legacy",
+            "target_id": "host-legacy",
+            "principal": {"run": {"agent": "alice"}},
+            "full_grant": {"operations": {}},
+            "recorded_target_network_enforcement": {
+                "platform_capabilities": {
+                    "landlock_abi": 3,
+                    "linux_tcp_bind_port_enforcement": false
+                }
+            }
+        });
+        let old_lines = format_host_operation_details(&old_abi).join("\n");
+        assert!(
+            old_lines.contains("unavailable (Landlock ABI v3 < v4"),
+            "{old_lines}"
         );
     }
 }
