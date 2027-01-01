@@ -307,11 +307,8 @@ effect_model:
       method: POST
       path: /v1/feeds
       coverage: modeled
-      arguments:
-        body.category_id: {location: body, field: category_id, required: false, omission: {kind: unchanged}, evidence: [minifuse_service, miniflux_rest_api]}
+      arguments: {}
       resources:
-        category:
-          category_id: {kind: argument, argument: body.category_id}
         feed:
           feed_id: {kind: unrestricted, reason: New feed IDs are assigned by MiniFuse upon creation}
       effects:
@@ -409,8 +406,6 @@ effect_model:
           observed_effects: [feed_created]
           excluded_effects: []
           scopes:
-            category:
-              category_id: {kind: unrestricted}
             feed:
               feed_id: {kind: unrestricted}
           evidence: [minifuse_service, miniflux_rest_api]
@@ -437,8 +432,6 @@ effect_model:
           observed_effects: [feed_created]
           excluded_effects: []
           scopes:
-            category:
-              category_id: {kind: unrestricted}
             feed:
               feed_id: {kind: unrestricted}
           evidence: [minifuse_service, miniflux_rest_api]

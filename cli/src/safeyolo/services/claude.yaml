@@ -65,8 +65,8 @@ effect_model:
       persists_after_access: false
       evidence: [claude_service]
     feature_flags_evaluated:
-      description: Evaluate GrowthBook feature flags for the Claude Code client
-      persists_after_access: false
+      description: Send client attributes in POST bodies to Anthropic to evaluate GrowthBook feature flags
+      persists_after_access: true
       evidence: [claude_service]
   operations:
     create_message:
@@ -219,4 +219,5 @@ effect_model:
       evidence: [claude_service]
   gaps:
     - Request bodies sent to /v1/messages, /v1/messages/count_tokens, and /api/eval/sdk-* are not inspected for sensitive repository contents, secrets, or client attributes.
+    - The /api/eval/sdk-* route uses fnmatch wildcard semantics (* can match an empty suffix or cross /), so it also permits /api/eval/sdk- and multi-segment paths outside the modeled evaluate_feature_flags operation.
     - Upstream Anthropic subscription tier, usage limits, server-side tool capabilities, and data retention policies are not read from Anthropic.

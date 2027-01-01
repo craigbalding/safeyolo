@@ -707,9 +707,11 @@ fn cells(operation: &Operation, patterns: &[String], bound: Option<&str>) -> (Ve
                 }))
         });
         if has_unsupported_partial_glob {
-            let prefix = pattern.split(['*', '?', '[']).next().unwrap_or("");
-            let fixed = operation.path.split('{').next().unwrap_or("");
-            unknown |= prefix.starts_with(fixed) || fixed.starts_with(prefix);
+            if !values.is_empty() {
+                let prefix = pattern.split(['*', '?', '[']).next().unwrap_or("");
+                let fixed = operation.path.split('{').next().unwrap_or("");
+                unknown |= prefix.starts_with(fixed) || fixed.starts_with(prefix);
+            }
             continue;
         }
         // Native whole-segment stars can span slashes. Expand those stars over
@@ -1410,6 +1412,18 @@ grantable_operations = ["list_messages"]
 [agents.gmail_contract.contract_bindings.bound_values]
 approved_category = "CATEGORY_PROMOTIONS"
 
+[agents.gmail_labels]
+agent_id = "ag-10000000000000000000000000000010"
+[agents.gmail_labels.services.gmail]
+capability = "manage_labels"
+token = "gmail-tok"
+
+[agents.gmail_search]
+agent_id = "ag-10000000000000000000000000000011"
+[agents.gmail_search.services.gmail]
+capability = "search_headers"
+token = "gmail-tok"
+
 [agents.gmail_sender]
 agent_id = "ag-10000000000000000000000000000006"
 [agents.gmail_sender.services.gmail]
@@ -1421,6 +1435,12 @@ agent_id = "ag-10000000000000000000000000000007"
 [agents.gmail_full.services.gmail]
 capability = "full_access"
 token = "gmail-tok"
+
+[agents.minifuse_reader]
+agent_id = "ag-10000000000000000000000000000012"
+[agents.minifuse_reader.services.minifuse]
+capability = "reader"
+token = "mf-tok"
 
 [agents.minifuse_cat]
 agent_id = "ag-10000000000000000000000000000008"
@@ -1454,7 +1474,7 @@ token = "mf-tok"
         );
         let report = whole_policy(&policy, &[]).unwrap();
         let entries = report.as_array().unwrap();
-        assert_eq!(entries.len(), 9);
+        assert_eq!(entries.len(), 12);
 
         let entry_for = |agent: &str, service: &str| {
             entries
@@ -1475,9 +1495,8 @@ token = "mf-tok"
 
         // Claude covers all 6 routes including prefix wildcard `/api/eval/sdk-*`.
         let claude = entry_for("claude_agent", "claude");
-        let claude_ops: BTreeSet<&str> = claude["model"]["direct"]
-            .as_array()
-            .unwrap()
+        let claude_direct = claude["model"]["direct"].as_array().unwrap();
+        let claude_ops: BTreeSet<&str> = claude_direct
             .iter()
             .map(|d| d["permission"]["operation"].as_str().unwrap())
             .collect();
@@ -1492,8 +1511,13 @@ token = "mf-tok"
                 "read_settings",
             ])
         );
+        assert!(claude_direct.iter().any(|d| {
+            d["permission"]["operation"] == "evaluate_feature_flags"
+                && d["persistent_effects"] == json!(["feature_flags_evaluated"])
+        }));
 
-        // Claude unsupported partial globs fail closed.
+        // Claude unsupported partial globs fail closed on parameterized ops,
+        // while 0-parameter literal ops stay exact without spurious unknown.
         let claude_svc = crate::services::ServiceDefinition::from_yaml(claude_yaml).unwrap();
         let eval_op =
             &claude_svc.effect_model.as_ref().unwrap().operations["evaluate_feature_flags"];
@@ -1509,6 +1533,11 @@ token = "mf-tok"
                         value: "abc123".into(),
                     })
         }));
+        let msg_op = &claude_svc.effect_model.as_ref().unwrap().operations["create_message"];
+        assert!(
+            !cells(msg_op, &["/v1/m*".to_owned()], None).1,
+            "0-parameter literal operation should not report incomplete partition"
+        );
 
         // Codex covers both response routes.
         let codex = entry_for("codex_agent", "codex");
@@ -1535,7 +1564,26 @@ token = "mf-tok"
             "same"
         );
 
-        // Gmail contract-bound read_messages vs read_and_send vs full_access.
+        // Gmail manage_labels, search_headers, contract-bound read_messages, read_and_send, full_access.
+        let gmail_labels = entry_for("gmail_labels", "gmail");
+        assert_eq!(
+            gmail_labels["model"]["rules"]["read_and_send_email"]["overlap"],
+            "excluded"
+        );
+        assert!(
+            gmail_labels["model"]["direct"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["possible_effects"] == json!(["labels_changed"]))
+        );
+        let gmail_search = entry_for("gmail_search", "gmail");
+        assert_eq!(gmail_search["model"]["direct"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            gmail_search["model"]["direct"][0]["possible_effects"],
+            json!(["message_list_read"])
+        );
+
         let gmail_contract = entry_for("gmail_contract", "gmail");
         let gmail_contract_direct = gmail_contract["model"]["direct"].as_array().unwrap();
         assert_eq!(gmail_contract_direct.len(), 1);
@@ -1548,9 +1596,14 @@ token = "mf-tok"
             json!(["message_list_read"])
         );
         assert_eq!(
+            gmail_contract_direct[0]["scopes"]["mailbox"]["user"],
+            json!({"kind": "unrestricted"})
+        );
+        assert_eq!(
             gmail_contract["model"]["rules"]["read_and_send_email"]["overlap"],
             "excluded"
         );
+        // read_and_send permits POST /gmail/v1/users/me/messages/** which includes batchDelete.
         let gmail_sender = entry_for("gmail_sender", "gmail");
         assert_eq!(
             gmail_sender["model"]["rules"]["read_and_send_email"]["overlap"],
@@ -1558,6 +1611,10 @@ token = "mf-tok"
         );
         assert_eq!(
             gmail_sender["model"]["rules"]["read_and_delete_email"]["overlap"],
+            "same"
+        );
+        assert_eq!(
+            gmail_sender["model"]["rules"]["send_and_alter_mail_routing"]["overlap"],
             "excluded"
         );
         let gmail_full = entry_for("gmail_full", "gmail");
@@ -1574,7 +1631,17 @@ token = "mf-tok"
             "same"
         );
 
-        // MiniFuse contract-bound category_manager vs writer.
+        // MiniFuse reader, contract-bound category_manager, and writer.
+        let mf_reader = entry_for("minifuse_reader", "minifuse");
+        assert_eq!(
+            mf_reader["model"]["rules"]["feed_replace_or_delete"]["overlap"],
+            "excluded"
+        );
+        assert_eq!(
+            mf_reader["model"]["rules"]["feed_modify_and_delete"]["overlap"],
+            "excluded"
+        );
+
         let mf_cat = entry_for("minifuse_cat", "minifuse");
         let mf_cat_direct = mf_cat["model"]["direct"].as_array().unwrap();
         assert_eq!(mf_cat_direct.len(), 3);
@@ -1593,7 +1660,7 @@ token = "mf-tok"
         assert!(mf_cat_direct.iter().any(|d| {
             d["permission"]["operation"] == "create_feed"
                 && d["permission"]["enforcement"] == "category_manager_create_feed"
-                && d["scopes"]["category"]["category_id"] == json!({"kind": "unrestricted"})
+                && d["scopes"]["feed"]["feed_id"] == json!({"kind": "unrestricted"})
         }));
         assert_eq!(
             mf_cat["model"]["rules"]["feed_replace_or_delete"]["overlap"],
@@ -1609,5 +1676,185 @@ token = "mf-tok"
             mf_writer["model"]["rules"]["feed_modify_and_delete"]["overlap"],
             "same"
         );
+    }
+
+    #[test]
+    fn remaining_bundled_services_prepared_matches_risky_and_wildcard_candidates() {
+        let claude_yaml = include_str!("../../../../cli/src/safeyolo/services/claude.yaml");
+        let slack_yaml = include_str!("../../../../cli/src/safeyolo/services/slack.yaml");
+        let gmail_yaml = include_str!("../../../../cli/src/safeyolo/services/gmail.yaml");
+        let minifuse_yaml = include_str!("../../../../cli/src/safeyolo/services/minifuse.yaml");
+        let policy_toml = r#"
+[hosts."*"]
+egress = "deny"
+[hosts."api.anthropic.com"]
+egress = "allow"
+service = "claude"
+[hosts."slack.com"]
+egress = "allow"
+service = "slack"
+[hosts."gmail.googleapis.com"]
+egress = "allow"
+service = "gmail"
+[hosts."feeds.example"]
+egress = "allow"
+service = "minifuse"
+
+[agents.claude_agent]
+agent_id = "ag-20000000000000000000000000000001"
+[agents.claude_agent.services.claude]
+capability = "inference"
+token = "claude-tok"
+
+[agents.slack_reader]
+agent_id = "ag-20000000000000000000000000000002"
+[agents.slack_reader.services.slack]
+capability = "reader"
+token = "slack-tok"
+
+[agents.gmail_sender]
+agent_id = "ag-20000000000000000000000000000003"
+[agents.gmail_sender.services.gmail]
+capability = "read_and_send"
+token = "gmail-tok"
+
+[agents.minifuse_writer]
+agent_id = "ag-20000000000000000000000000000004"
+[agents.minifuse_writer.services.minifuse]
+capability = "writer"
+token = "mf-tok"
+
+[[risk]]
+enables = ["message_deleted"]
+decision = "deny"
+
+[[risk]]
+enables = ["read_and_upload_files"]
+decision = "deny"
+"#;
+        let policy = compiled_policy(
+            policy_toml,
+            &[
+                ("claude.yaml", claude_yaml),
+                ("slack.yaml", slack_yaml),
+                ("gmail.yaml", gmail_yaml),
+                ("minifuse.yaml", minifuse_yaml),
+            ],
+        );
+
+        // Slack admin & user-admin prefix wildcards and file upload composition rule + [[risk]] deny.
+        let slack_admin = prepared(
+            &policy,
+            &json!({
+                "agent": "slack_reader",
+                "service": "slack",
+                "capability": "reader",
+                "method": "POST",
+                "path": "/api/admin.users.invite",
+                "account": "bot"
+            }),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(slack_admin["unresolved_conditions"], json!([]));
+        assert_eq!(slack_admin["enables"], json!(["workspace_admin_changed"]));
+
+        let slack_user_admin = prepared(
+            &policy,
+            &json!({
+                "agent": "slack_reader",
+                "service": "slack",
+                "capability": "reader",
+                "method": "POST",
+                "path": "/api/users.admin.invite",
+                "account": "bot"
+            }),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(slack_user_admin["unresolved_conditions"], json!([]));
+        assert_eq!(slack_user_admin["enables"], json!(["user_admin_changed"]));
+
+        let slack_upload = prepared(
+            &policy,
+            &json!({
+                "agent": "slack_reader",
+                "service": "slack",
+                "capability": "reader",
+                "method": "POST",
+                "path": "/api/files.upload",
+                "account": "bot"
+            }),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(slack_upload["unresolved_conditions"], json!([]));
+        assert_eq!(
+            slack_upload["enables"],
+            json!(["file_uploaded", "read_and_upload_files"])
+        );
+        assert_eq!(slack_upload["risk_policy"]["effect"], "deny");
+
+        // Gmail batchDelete under read_and_send triggers message_deleted + read_and_delete_email + [[risk]] deny.
+        let gmail_batch_delete = prepared(
+            &policy,
+            &json!({
+                "agent": "gmail_sender",
+                "service": "gmail",
+                "capability": "read_and_send",
+                "method": "POST",
+                "path": "/gmail/v1/users/me/messages/batchDelete",
+                "account": "owner"
+            }),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(gmail_batch_delete["unresolved_conditions"], json!([]));
+        assert_eq!(
+            gmail_batch_delete["enables"],
+            json!(["message_deleted", "read_and_delete_email"])
+        );
+        assert_eq!(gmail_batch_delete["risk_policy"]["effect"], "deny");
+
+        // MiniFuse delete_feed under writer triggers both feed lifecycle rules.
+        let mf_delete = prepared(
+            &policy,
+            &json!({
+                "agent": "minifuse_writer",
+                "service": "minifuse",
+                "capability": "writer",
+                "method": "DELETE",
+                "path": "/v1/feeds/42",
+                "account": "feeds"
+            }),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(mf_delete["unresolved_conditions"], json!([]));
+        assert_eq!(
+            mf_delete["enables"],
+            json!([
+                "feed_deleted",
+                "feed_modify_and_delete",
+                "feed_replace_or_delete"
+            ])
+        );
+
+        // Claude prefix-wildcard candidate matches evaluate_feature_flags cleanly.
+        let claude_eval = prepared(
+            &policy,
+            &json!({
+                "agent": "claude_agent",
+                "service": "claude",
+                "capability": "inference",
+                "method": "POST",
+                "path": "/api/eval/sdk-abc123",
+                "account": "sub"
+            }),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(claude_eval["unresolved_conditions"], json!([]));
+        assert_eq!(claude_eval["enables"], json!(["feature_flags_evaluated"]));
     }
 }

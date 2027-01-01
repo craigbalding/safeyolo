@@ -192,7 +192,7 @@ effect_model:
       version: "v1"
   resources:
     mailbox:
-      description: Authenticated Google mailbox targeted by /gmail/v1/users/me
+      description: Authenticated Google mailbox targeted by /gmail/v1/users/me (account identity is determined by the injected Google OAuth2 token)
       identity: [user]
   effects:
     labels_read:
@@ -208,7 +208,7 @@ effect_model:
       persists_after_access: false
       evidence: [gmail_service, gmail_rest_api]
     message_content_read:
-      description: Read full email messages and threads, potentially exposing credentials, 2FA codes, and private communications
+      description: Read full email messages, attachments, and threads, potentially exposing credentials, 2FA codes, and private communications
       persists_after_access: false
       evidence: [gmail_service, gmail_rest_api]
     draft_created:
@@ -224,11 +224,11 @@ effect_model:
       persists_after_access: true
       evidence: [gmail_service, gmail_rest_api]
     message_trashed:
-      description: Move messages to Trash (reversible while retained, but hides messages from the inbox)
+      description: Move messages or threads to Trash (reversible while retained, but hides messages from the inbox)
       persists_after_access: true
       evidence: [gmail_service, gmail_rest_api]
     message_deleted:
-      description: Permanently delete messages from the mailbox (irreversible data loss)
+      description: Permanently delete messages or threads from the mailbox (irreversible data loss)
       persists_after_access: true
       evidence: [gmail_service, gmail_rest_api]
     mail_routing_changed:
@@ -247,7 +247,7 @@ effect_model:
       arguments: {}
       resources:
         mailbox:
-          user: {kind: fixed, value: me}
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
       effects:
         - {effect: labels_read, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
       execution_authority: Upstream Gmail OAuth label read access on the authenticated mailbox
@@ -261,7 +261,7 @@ effect_model:
         path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
       resources:
         mailbox:
-          user: {kind: fixed, value: me}
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
       effects:
         - {effect: labels_read, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
       execution_authority: Upstream Gmail OAuth label read access on the authenticated mailbox
@@ -274,7 +274,7 @@ effect_model:
       arguments: {}
       resources:
         mailbox:
-          user: {kind: fixed, value: me}
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
       effects:
         - {effect: labels_changed, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
       execution_authority: Upstream Gmail OAuth gmail.labels write access on the authenticated mailbox
@@ -288,7 +288,7 @@ effect_model:
         path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
       resources:
         mailbox:
-          user: {kind: fixed, value: me}
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
       effects:
         - {effect: labels_changed, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
       execution_authority: Upstream Gmail OAuth gmail.labels write access on the authenticated mailbox
@@ -302,7 +302,7 @@ effect_model:
         path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
       resources:
         mailbox:
-          user: {kind: fixed, value: me}
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
       effects:
         - {effect: labels_changed, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
       execution_authority: Upstream Gmail OAuth gmail.labels write access on the authenticated mailbox
@@ -316,7 +316,7 @@ effect_model:
         path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
       resources:
         mailbox:
-          user: {kind: fixed, value: me}
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
       effects:
         - {effect: labels_changed, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
       execution_authority: Upstream Gmail OAuth gmail.labels delete access on the authenticated mailbox
@@ -326,11 +326,10 @@ effect_model:
       method: GET
       path: /gmail/v1/users/me/messages
       coverage: modeled
-      arguments:
-        query.labelIds: {location: query, field: labelIds, required: false, omission: {kind: unchanged}, evidence: [gmail_service, gmail_rest_api]}
+      arguments: {}
       resources:
         mailbox:
-          user: {kind: fixed, value: me}
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
       effects:
         - {effect: message_list_read, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
       execution_authority: Upstream Gmail OAuth message listing access on the authenticated mailbox
@@ -344,9 +343,24 @@ effect_model:
         path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
       resources:
         mailbox:
-          user: {kind: fixed, value: me}
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
       effects:
         - {effect: message_content_read, resource: mailbox, when: {kind: always}, evidence: [gmail_service, gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth gmail.readonly or broader access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    read_attachment:
+      method: GET
+      path: /gmail/v1/users/me/messages/{message_id}/attachments/{id}
+      coverage: modeled
+      arguments:
+        path.message_id: {location: path, field: message_id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
+        path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
+      resources:
+        mailbox:
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
+      effects:
+        - {effect: message_content_read, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
       execution_authority: Upstream Gmail OAuth gmail.readonly or broader access on the authenticated mailbox
       evidence: [gmail_service, gmail_rest_api]
       gaps: []
@@ -357,7 +371,7 @@ effect_model:
       arguments: {}
       resources:
         mailbox:
-          user: {kind: fixed, value: me}
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
       effects:
         - {effect: message_list_read, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
       execution_authority: Upstream Gmail OAuth thread listing access on the authenticated mailbox
@@ -371,7 +385,7 @@ effect_model:
         path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
       resources:
         mailbox:
-          user: {kind: fixed, value: me}
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
       effects:
         - {effect: message_content_read, resource: mailbox, when: {kind: always}, evidence: [gmail_service, gmail_rest_api]}
       execution_authority: Upstream Gmail OAuth gmail.readonly or broader access on the authenticated mailbox
@@ -384,7 +398,7 @@ effect_model:
       arguments: {}
       resources:
         mailbox:
-          user: {kind: fixed, value: me}
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
       effects:
         - {effect: draft_created, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
       execution_authority: Upstream Gmail OAuth gmail.compose or gmail.modify access on the authenticated mailbox
@@ -397,7 +411,7 @@ effect_model:
       arguments: {}
       resources:
         mailbox:
-          user: {kind: fixed, value: me}
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
       effects:
         - {effect: email_sent, resource: mailbox, when: {kind: always}, evidence: [gmail_service, gmail_rest_api]}
       execution_authority: Upstream Gmail OAuth gmail.send or gmail.modify access on the authenticated mailbox
@@ -410,7 +424,7 @@ effect_model:
       arguments: {}
       resources:
         mailbox:
-          user: {kind: fixed, value: me}
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
       effects:
         - {effect: email_sent, resource: mailbox, when: {kind: always}, evidence: [gmail_service, gmail_rest_api]}
       execution_authority: Upstream Gmail OAuth gmail.send or gmail.modify access on the authenticated mailbox
@@ -424,7 +438,34 @@ effect_model:
         path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
       resources:
         mailbox:
-          user: {kind: fixed, value: me}
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
+      effects:
+        - {effect: message_modified, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth gmail.modify access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    batch_modify_messages:
+      method: POST
+      path: /gmail/v1/users/me/messages/batchModify
+      coverage: modeled
+      arguments: {}
+      resources:
+        mailbox:
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
+      effects:
+        - {effect: message_modified, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth gmail.modify access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    untrash_message:
+      method: POST
+      path: /gmail/v1/users/me/messages/{id}/untrash
+      coverage: modeled
+      arguments:
+        path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
+      resources:
+        mailbox:
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
       effects:
         - {effect: message_modified, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
       execution_authority: Upstream Gmail OAuth gmail.modify access on the authenticated mailbox
@@ -438,10 +479,37 @@ effect_model:
         path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
       resources:
         mailbox:
-          user: {kind: fixed, value: me}
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
       effects:
         - {effect: message_trashed, resource: mailbox, when: {kind: always}, evidence: [gmail_service, gmail_rest_api]}
       execution_authority: Upstream Gmail OAuth gmail.modify access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    trash_thread:
+      method: POST
+      path: /gmail/v1/users/me/threads/{id}/trash
+      coverage: modeled
+      arguments:
+        path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
+      resources:
+        mailbox:
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
+      effects:
+        - {effect: message_trashed, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth gmail.modify access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    batch_delete_messages:
+      method: POST
+      path: /gmail/v1/users/me/messages/batchDelete
+      coverage: modeled
+      arguments: {}
+      resources:
+        mailbox:
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
+      effects:
+        - {effect: message_deleted, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
+      execution_authority: Upstream Gmail full mail.google.com access on the authenticated mailbox
       evidence: [gmail_service, gmail_rest_api]
       gaps: []
     delete_message:
@@ -452,7 +520,7 @@ effect_model:
         path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
       resources:
         mailbox:
-          user: {kind: fixed, value: me}
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
       effects:
         - {effect: message_deleted, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
       execution_authority: Upstream Gmail full mail.google.com access on the authenticated mailbox
@@ -466,11 +534,25 @@ effect_model:
         path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_service]}
       resources:
         mailbox:
-          user: {kind: fixed, value: me}
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
       effects:
         - {effect: message_deleted, resource: mailbox, when: {kind: always}, evidence: [gmail_service]}
       execution_authority: Upstream Gmail full mail.google.com access on the authenticated mailbox
       evidence: [gmail_service]
+      gaps: []
+    delete_thread:
+      method: DELETE
+      path: /gmail/v1/users/me/threads/{id}
+      coverage: modeled
+      arguments:
+        path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
+      resources:
+        mailbox:
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
+      effects:
+        - {effect: message_deleted, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
+      execution_authority: Upstream Gmail full mail.google.com access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
       gaps: []
     create_filter:
       method: POST
@@ -479,7 +561,7 @@ effect_model:
       arguments: {}
       resources:
         mailbox:
-          user: {kind: fixed, value: me}
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
       effects:
         - {effect: mail_routing_changed, resource: mailbox, when: {kind: always}, evidence: [gmail_service, gmail_rest_api]}
       execution_authority: Upstream Gmail OAuth gmail.settings.basic access on the authenticated mailbox
@@ -493,7 +575,7 @@ effect_model:
         path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
       resources:
         mailbox:
-          user: {kind: fixed, value: me}
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
       effects:
         - {effect: mail_routing_changed, resource: mailbox, when: {kind: always}, evidence: [gmail_service, gmail_rest_api]}
       execution_authority: Upstream Gmail OAuth gmail.settings.basic access on the authenticated mailbox
@@ -506,7 +588,7 @@ effect_model:
       arguments: {}
       resources:
         mailbox:
-          user: {kind: fixed, value: me}
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
       effects:
         - {effect: mail_routing_changed, resource: mailbox, when: {kind: always}, evidence: [gmail_service, gmail_rest_api]}
       execution_authority: Upstream Gmail OAuth gmail.settings.sharing access on the authenticated mailbox
@@ -519,7 +601,7 @@ effect_model:
       arguments: {}
       resources:
         mailbox:
-          user: {kind: fixed, value: me}
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
       effects:
         - {effect: mail_routing_changed, resource: mailbox, when: {kind: always}, evidence: [gmail_service, gmail_rest_api]}
       execution_authority: Upstream Gmail OAuth gmail.settings.sharing access on the authenticated mailbox
@@ -532,7 +614,7 @@ effect_model:
       arguments: {}
       resources:
         mailbox:
-          user: {kind: fixed, value: me}
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
       effects:
         - {effect: mailbox_delegated, resource: mailbox, when: {kind: always}, evidence: [gmail_service, gmail_rest_api]}
       execution_authority: Upstream Gmail OAuth gmail.settings.sharing access on the authenticated mailbox
@@ -546,7 +628,7 @@ effect_model:
         path.delegate_email: {location: path, field: delegate_email, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
       resources:
         mailbox:
-          user: {kind: fixed, value: me}
+          user: {kind: unrestricted, reason: Authenticated mailbox identity is determined by the host-held Google OAuth2 bearer token rather than the /users/me path alias}
       effects:
         - {effect: mailbox_delegated, resource: mailbox, when: {kind: always}, evidence: [gmail_service, gmail_rest_api]}
       execution_authority: Upstream Gmail OAuth gmail.settings.sharing access on the authenticated mailbox
@@ -602,14 +684,14 @@ effect_model:
           excluded_effects: []
           scopes:
             mailbox:
-              user: {kind: known, value: me}
+              user: {kind: unrestricted}
           evidence: [gmail_service, gmail_rest_api]
       rules:
         read_and_send_email: excluded
         read_and_delete_email: excluded
         send_and_alter_mail_routing: excluded
       evidence: [gmail_service]
-    - name: read_and_send_triggers_exfiltration_rule
+    - name: read_and_send_triggers_exfiltration_and_batch_delete_rules
       grants:
         - operation: read_message
           enforcement: null
@@ -619,24 +701,35 @@ effect_model:
           enforcement: null
           bindings: {}
           observed_arguments: {}
+        - operation: batch_delete_messages
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
       expected:
         - possible_effects: [message_content_read]
           observed_effects: [message_content_read]
           excluded_effects: []
           scopes:
             mailbox:
-              user: {kind: known, value: me}
+              user: {kind: unrestricted}
           evidence: [gmail_service, gmail_rest_api]
         - possible_effects: [email_sent]
           observed_effects: [email_sent]
           excluded_effects: []
           scopes:
             mailbox:
-              user: {kind: known, value: me}
+              user: {kind: unrestricted}
+          evidence: [gmail_service, gmail_rest_api]
+        - possible_effects: [message_deleted]
+          observed_effects: [message_deleted]
+          excluded_effects: []
+          scopes:
+            mailbox:
+              user: {kind: unrestricted}
           evidence: [gmail_service, gmail_rest_api]
       rules:
         read_and_send_email: same
-        read_and_delete_email: excluded
+        read_and_delete_email: same
         send_and_alter_mail_routing: excluded
       evidence: [gmail_service]
     - name: full_access_triggers_all_mailbox_composition_rules
@@ -663,28 +756,28 @@ effect_model:
           excluded_effects: []
           scopes:
             mailbox:
-              user: {kind: known, value: me}
+              user: {kind: unrestricted}
           evidence: [gmail_service, gmail_rest_api]
         - possible_effects: [email_sent]
           observed_effects: [email_sent]
           excluded_effects: []
           scopes:
             mailbox:
-              user: {kind: known, value: me}
+              user: {kind: unrestricted}
           evidence: [gmail_service, gmail_rest_api]
         - possible_effects: [message_deleted]
           observed_effects: [message_deleted]
           excluded_effects: []
           scopes:
             mailbox:
-              user: {kind: known, value: me}
+              user: {kind: unrestricted}
           evidence: [gmail_service, gmail_rest_api]
         - possible_effects: [mail_routing_changed]
           observed_effects: [mail_routing_changed]
           excluded_effects: []
           scopes:
             mailbox:
-              user: {kind: known, value: me}
+              user: {kind: unrestricted}
           evidence: [gmail_service, gmail_rest_api]
       rules:
         read_and_send_email: same
@@ -694,5 +787,6 @@ effect_model:
   gaps:
     - The read_messages contract declares get_message with state_enforcement and response_validators as declared (not runtime-enforced), so only list_messages is grantable under the contract.
     - The list_messages query constraint labelIds.equals_var checks supplied query values only and does not require labelIds to be present, so omitting labelIds can still list messages outside approved_category.
-    - Broad wildcard capabilities (read_and_send and full_access) also reach unmodeled Gmail sub-endpoints such as batchDelete, batchModify, attachments, history, and sendAs aliases.
+    - Broad wildcard capabilities (read_and_send and full_access) also reach unmodeled Gmail sub-endpoints such as messages/import, messages/insert, history, watch, and sendAs aliases.
+    - delete_message_action (DELETE /gmail/v1/users/me/messages/{id}/delete) is retained as a compatibility alias matching the legacy risky_routes pattern alongside Gmail REST API v1 delete_message (DELETE /gmail/v1/users/me/messages/{id}).
     - Upstream Google OAuth2 token scopes and Workspace admin restrictions are not read from Google.

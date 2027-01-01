@@ -318,6 +318,35 @@ effect_model:
         read_and_post_messages: excluded
         read_and_upload_files: same
       evidence: [slack_service]
+    - name: workspace_and_user_admin_actions_are_modeled
+      grants:
+        - operation: admin_action
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+        - operation: user_admin_action
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [workspace_admin_changed]
+          observed_effects: [workspace_admin_changed]
+          excluded_effects: []
+          scopes:
+            workspace:
+              workspace: {kind: unrestricted}
+          evidence: [slack_service]
+        - possible_effects: [user_admin_changed]
+          observed_effects: [user_admin_changed]
+          excluded_effects: []
+          scopes:
+            workspace:
+              workspace: {kind: unrestricted}
+          evidence: [slack_service]
+      rules:
+        read_and_post_messages: excluded
+        read_and_upload_files: excluded
+      evidence: [slack_service]
   gaps:
     - Slack Web API endpoints pass target channel IDs in POST bodies or query parameters rather than URL paths, so route-level grants do not restrict which channels are read or posted to.
     - Upstream Slack OAuth scopes, bot channel memberships, and Slack Connect external channel access are not read from Slack.

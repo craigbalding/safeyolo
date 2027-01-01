@@ -606,20 +606,121 @@ fn direct_service_permissions_for_agent(
     out
 }
 
+fn glob_intersects_affix(pattern: &str, prefix: &str, suffix: &str) -> bool {
+    let pattern: Vec<char> = pattern.chars().collect();
+    let prefix: Vec<char> = prefix.chars().collect();
+    let suffix: Vec<char> = suffix.chars().collect();
+    // NFA states for `^prefix.+suffix$`:
+    // - 0..prefix.len()        : next char must match prefix[s]
+    // - prefix.len()           : inner-0 (needs >= 1 non-'/' char to reach inner-1+)
+    // - prefix.len() + 1       : inner-1+ (accepts any non-'/' char, or suffix[0])
+    // - prefix.len() + 2..=end : next char must match suffix[s - (prefix.len() + 1)]
+    let p = prefix.len();
+    let inner0 = p;
+    let inner1 = p + 1;
+    let accept = p + 1 + suffix.len();
+    let mut prev = vec![false; accept + 1];
+    prev[0] = true;
+
+    let mut i = 0;
+    while i < pattern.len() {
+        let mut next = vec![false; accept + 1];
+        if pattern[i] == '*' {
+            next.copy_from_slice(&prev);
+            for s in 0..accept {
+                next[s + 1] |= next[s];
+            }
+            i += 1;
+        } else {
+            let (token_end, any_segment_char) = if pattern[i] == '[' {
+                let mut start = i + 1;
+                let negate = pattern.get(start) == Some(&'!');
+                if negate {
+                    start += 1;
+                }
+                let mut end = start;
+                if pattern.get(end) == Some(&']') {
+                    end += 1;
+                }
+                while end < pattern.len() && pattern[end] != ']' {
+                    end += 1;
+                }
+                if end < pattern.len() {
+                    let can_match_non_slash =
+                        negate || (start < end && !(end == start + 1 && pattern[start] == '/'));
+                    (end, can_match_non_slash)
+                } else {
+                    (i, true)
+                }
+            } else {
+                (i, pattern[i] == '?' || pattern[i] != '/')
+            };
+            let token_str: String = pattern[i..=token_end].iter().collect();
+            let matches_char = |ch: char| crate::policy::glob(&ch.to_string(), &token_str);
+
+            for (s, &active) in prev.iter().enumerate() {
+                if !active {
+                    continue;
+                }
+                if s < p {
+                    if matches_char(prefix[s]) {
+                        next[s + 1] = true;
+                    }
+                } else if s == inner0 {
+                    if any_segment_char {
+                        next[inner1] = true;
+                    }
+                } else if s == inner1 {
+                    if any_segment_char {
+                        next[inner1] = true;
+                    }
+                    if !suffix.is_empty() && matches_char(suffix[0]) {
+                        next[inner1 + 1] = true;
+                    }
+                } else if s < accept {
+                    let si = s - inner1;
+                    if matches_char(suffix[si]) {
+                        next[s + 1] = true;
+                    }
+                }
+            }
+            i = token_end + 1;
+        }
+        prev = next;
+    }
+    prev[accept]
+}
+
 fn segment_matches(route_seg: &str, op_seg: &str) -> bool {
     if route_seg == "*" || route_seg == op_seg {
         return true;
     }
-    if let Some((prefix, rest)) = op_seg.split_once('{')
-        && let Some((field, suffix)) = rest.split_once('}')
-        && !field.is_empty()
+    if !op_seg.contains(['{', '}']) {
+        return crate::policy::glob(op_seg, route_seg);
+    }
+    let Some((prefix, rest)) = op_seg.split_once('{') else {
+        return true;
+    };
+    let Some((field, suffix)) = rest.split_once('}') else {
+        return true;
+    };
+    let invalid = ['{', '}', '*', '?', '['];
+    if field.is_empty()
+        || prefix.contains(invalid)
+        || field.contains(invalid)
+        || suffix.contains(invalid)
     {
+        // Fail conservatively on malformed or multi-placeholder templates so
+        // DecisionRecord never silently drops an operation.
+        return true;
+    }
+    if !route_seg.contains(['*', '?', '[']) {
         return route_seg
             .strip_prefix(prefix)
             .and_then(|s| s.strip_suffix(suffix))
             .is_some_and(|inner| !inner.is_empty());
     }
-    false
+    glob_intersects_affix(route_seg, prefix, suffix)
 }
 
 fn route_roughly_matches(route_pattern: &str, op_template: &str) -> bool {
@@ -742,9 +843,12 @@ fn matched_rules_for_principal(
 
 fn service_display_name(service: &str) -> String {
     match service {
+        "claude" => "Claude".into(),
+        "codex" => "Codex".into(),
         "github" => "GitHub".into(),
         "github-git" => "GitHub Git".into(),
         "gmail" => "Gmail".into(),
+        "minifuse" => "MiniFuse".into(),
         "slack" => "Slack".into(),
         other => other.to_owned(),
     }
@@ -2696,6 +2800,7 @@ agent_id = "{DRON_ID}"
 
     #[test]
     fn segment_matches_handles_prefix_and_suffix_template_segments() {
+        // Exact prefix/suffix template wildcards and literals
         assert!(segment_matches("sdk-*", "sdk-{sdk_key}"));
         assert!(segment_matches("sdk-abc123", "sdk-{sdk_key}"));
         assert!(!segment_matches("sdk-", "sdk-{sdk_key}"));
@@ -2705,5 +2810,282 @@ agent_id = "{DRON_ID}"
         assert!(!segment_matches(".git", "{repository}.git"));
         assert!(segment_matches("admin.*", "admin.{method}"));
         assert!(!segment_matches("users.admin.*", "admin.{method}"));
+
+        // Broader partial globs over template segments must match (never fail open)
+        assert!(segment_matches("s*", "sdk-{sdk_key}"));
+        assert!(segment_matches("*sdk-*", "sdk-{sdk_key}"));
+        assert!(segment_matches("sdk-foo*", "sdk-{sdk_key}"));
+        assert!(segment_matches("sdk-?*", "sdk-{sdk_key}"));
+        assert!(segment_matches("[a-z]dk-*", "sdk-{sdk_key}"));
+        assert!(!segment_matches("[0-9]dk-*", "sdk-{sdk_key}"));
+        assert!(!segment_matches("other*", "sdk-{sdk_key}"));
+        assert!(segment_matches("users.*", "users.admin.{method}"));
+        assert!(segment_matches("*.g*", "{repository}.git"));
+        assert!(!segment_matches("*.png", "{repository}.git"));
+
+        // Partial globs over literal segments
+        assert!(segment_matches("conversations.*", "conversations.list"));
+        assert!(segment_matches("conversations.*", "conversations.history"));
+        assert!(!segment_matches("conversations.*", "chat.postMessage"));
+        assert!(segment_matches("messages*", "messages"));
+
+        // Malformed / multi-placeholder templates fail conservatively (true)
+        assert!(segment_matches("foo-bar", "{a}-{b}"));
+    }
+
+    #[test]
+    fn decision_record_projects_five_bundled_services_cleanly_without_scope_leaks() {
+        assert_eq!(service_display_name("claude"), "Claude");
+        assert_eq!(service_display_name("codex"), "Codex");
+        assert_eq!(service_display_name("minifuse"), "MiniFuse");
+        assert_eq!(service_display_name("gmail"), "Gmail");
+        assert_eq!(service_display_name("slack"), "Slack");
+
+        let claude_yaml = include_str!("../../../cli/src/safeyolo/services/claude.yaml");
+        let codex_yaml = include_str!("../../../cli/src/safeyolo/services/codex.yaml");
+        // Override Slack reader's conversation routes with a partial glob to prove B3 holds end-to-end.
+        let slack_yaml = include_str!("../../../cli/src/safeyolo/services/slack.yaml").replace(
+            "path: \"/api/conversations.history\"",
+            "path: \"/api/conversations.*\"",
+        );
+        let gmail_yaml = include_str!("../../../cli/src/safeyolo/services/gmail.yaml");
+        let minifuse_yaml = include_str!("../../../cli/src/safeyolo/services/minifuse.yaml");
+
+        let registry = std::sync::Arc::new(
+            crate::services::Registry::from_sources(
+                &[
+                    ("claude.yaml".into(), claude_yaml.into()),
+                    ("codex.yaml".into(), codex_yaml.into()),
+                    ("slack.yaml".into(), slack_yaml),
+                    ("gmail.yaml".into(), gmail_yaml.into()),
+                    ("minifuse.yaml".into(), minifuse_yaml.into()),
+                ],
+                &[],
+            )
+            .unwrap(),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let policy_toml = format!(
+            r#"
+[hosts."*"]
+egress = "deny"
+[hosts."api.anthropic.com"]
+egress = "allow"
+service = "claude"
+[hosts."chatgpt.com"]
+egress = "allow"
+service = "codex"
+[hosts."slack.com"]
+egress = "allow"
+service = "slack"
+[hosts."gmail.googleapis.com"]
+egress = "allow"
+service = "gmail"
+[hosts."feeds.example"]
+egress = "allow"
+service = "minifuse"
+
+[agents.laya]
+agent_id = "{LAYA_ID}"
+[agents.laya.services.gmail]
+capability = "search_headers"
+token = "gmail-tok"
+[agents.laya.services.slack]
+capability = "reader"
+token = "slack-tok"
+[agents.laya.services.claude]
+capability = "inference"
+token = "claude-tok"
+
+[agents.dron]
+agent_id = "{DRON_ID}"
+[agents.dron.services.gmail]
+capability = "read_and_send"
+token = "gmail-tok"
+[agents.dron.services.slack]
+capability = "poster"
+token = "slack-tok"
+[agents.dron.services.minifuse]
+capability = "writer"
+token = "mf-tok"
+[agents.dron.services.codex]
+capability = "inference"
+token = "codex-tok"
+"#
+        );
+        let policy = Policy::native_source(
+            &policy_toml,
+            &dir.path().join("policy.toml"),
+            Some(registry),
+            1_700_000_000_000.0,
+        )
+        .unwrap();
+
+        // Claude inference includes evaluate_feature_flags via prefix-wildcard segment matching.
+        let laya_perms = direct_service_permissions_for_agent(&policy, "laya");
+        let claude_perm = laya_perms
+            .iter()
+            .find(|p| p.service_name == "claude")
+            .expect("claude permission");
+        assert!(
+            claude_perm
+                .permissions
+                .iter()
+                .any(|p| p.operation == "evaluate_feature_flags"),
+            "claude inference should match evaluate_feature_flags via sdk-*"
+        );
+        // Slack reader with /api/conversations.* still matches read_conversation_history (B3).
+        let slack_perm = laya_perms
+            .iter()
+            .find(|p| p.service_name == "slack")
+            .expect("slack permission");
+        assert!(
+            slack_perm
+                .permissions
+                .iter()
+                .any(|p| p.operation == "read_conversation_history"),
+            "partial glob /api/conversations.* must match conversations.history"
+        );
+
+        let laya_p = Principal::new(LOCAL, LAYA_ID);
+        let dron_p = Principal::new(LOCAL, DRON_ID);
+        let proposed = Fact {
+            fact_id: "f-ld".into(),
+            owner_instance_id: LOCAL.into(),
+            source_type: "support_grant".into(),
+            source_id: "dron".into(),
+            revision: "rev-1".into(),
+            holder: laya_p.clone(),
+            capability: Capability::GuestAdmin {
+                target: dron_p.clone(),
+            },
+            current: true,
+            validity: "current".into(),
+            peer_epoch: None,
+            expires_at: None,
+            observed_at: 0,
+            proposed: true,
+        };
+        let report = Report {
+            report_id: "rep-5svc".into(),
+            evidence_revision: "ev-5svc".into(),
+            proposal_revision: "prop-5svc".into(),
+            inventory: vec![Owner {
+                instance_id: LOCAL.into(),
+                home: None,
+            }],
+            collection_started_at: 0,
+            collection_finished_at: 0,
+            coverage: vec![Coverage {
+                owner: Owner {
+                    instance_id: LOCAL.into(),
+                    home: None,
+                },
+                status: "current".into(),
+                revision: Some("r1".into()),
+                observed_at: Some(1_700_000_000_000),
+                all_agents: true,
+                facts: 0,
+            }],
+            snapshots: vec![Snapshot {
+                owner_instance_id: LOCAL.into(),
+                revision: "r1".into(),
+                policy_revision: "pr1".into(),
+                observed_at: 1_700_000_000_000,
+                all_agents: true,
+                truncated: false,
+                bindings: vec![
+                    Binding {
+                        principal: laya_p,
+                        name: "laya".into(),
+                        execution: "not_observed".into(),
+                    },
+                    Binding {
+                        principal: dron_p,
+                        name: "dron".into(),
+                        execution: "not_observed".into(),
+                    },
+                ],
+                configured_destinations: None,
+                facts: vec![],
+                known_influences: vec![],
+            }],
+            proposed_facts: vec![proposed],
+            before: Reach::default(),
+            after: Reach::default(),
+            added: Some(vec![]),
+            removed: Some(vec![]),
+            remaining: vec![],
+            unresolved_frontier: vec![],
+            summary: "ok".into(),
+            limits: String::new(),
+        };
+        let grant = Grant {
+            instance_id: LOCAL.into(),
+            support: Agent {
+                name: "laya".into(),
+                agent_id: LAYA_ID.into(),
+            },
+            support_instance_id: None,
+            support_peer_epoch: None,
+            targets: vec![Agent {
+                name: "dron".into(),
+                agent_id: DRON_ID.into(),
+            }],
+            guest_admin: true,
+            guest_logs: vec![],
+            lifecycle: vec![],
+            notifications: vec![],
+            signal_rooms: vec![],
+            factory_directions: vec![],
+            diagnostics: None,
+            expires_at: None,
+            acknowledgment: None,
+        };
+        let record =
+            assess_support_grant_preview(&policy, "dron", None, &grant, &report, &Value::Null);
+        assert!(record.analysis_complete, "gaps: {:?}", record.gaps);
+
+        let all_text = std::iter::once(record.title.as_str())
+            .chain(record.consequences.iter().map(|c| c.headline.as_str()))
+            .chain(
+                record
+                    .consequences
+                    .iter()
+                    .filter_map(|c| c.detail.as_deref()),
+            )
+            .collect::<Vec<_>>()
+            .join("\n");
+        // B2: never leak raw API path alias "user=me" into operator prose.
+        assert!(
+            !all_text.contains("user=me"),
+            "DecisionRecord must not leak 'user=me':\n{all_text}"
+        );
+        // Composed rules across Gmail, Slack, and MiniFuse all surface cleanly.
+        assert!(
+            record.consequences.iter().any(|c| c.rule_id.as_deref()
+                == Some("gmail:read_and_send_email")
+                && c.headline.contains("Gmail")),
+            "expected Gmail read_and_send_email consequence:\n{all_text}"
+        );
+        assert!(
+            record
+                .consequences
+                .iter()
+                .any(|c| c.rule_id.as_deref() == Some("gmail:read_and_delete_email")),
+            "expected Gmail read_and_delete_email (batchDelete) consequence:\n{all_text}"
+        );
+        assert!(
+            record.consequences.iter().any(|c| c.rule_id.as_deref()
+                == Some("slack:read_and_post_messages")
+                && c.headline.contains("Slack")),
+            "expected Slack read_and_post_messages consequence:\n{all_text}"
+        );
+        assert!(
+            record.consequences.iter().any(|c| c.rule_id.as_deref()
+                == Some("minifuse:feed_replace_or_delete")
+                && c.headline.contains("MiniFuse")),
+            "expected MiniFuse feed lifecycle consequence:\n{all_text}"
+        );
     }
 }
