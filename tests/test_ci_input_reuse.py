@@ -132,7 +132,7 @@ def input_template(tmp_path_factory, request):
                   "head_repository": {"full_name": selection.REPOSITORY}}
     job = {"id": 100, "name": f"guest-inputs ({arch}) / build", "runner_name": "producer",
            "status": "completed", "conclusion": "success",
-           "started_at": "2026-01-01T00:00:00Z", "completed_at": "2027-01-01T00:00:00Z"}
+           "started_at": "2026-01-01T00:00:00Z", "completed_at": "2099-01-01T00:00:00Z"}
     artifact = {"id": 1, "name": name, "expired": False, "created_at": receipt["built_at"],
                 "workflow_run": {"id": 10, "head_sha": revision, "head_branch": "master"}}
     routes = {
