@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use safeyolo_audit_log::strip_terminal_escapes;
 use safeyolo_operator_cli::decision_record::{
     AssessmentGap, ComposedConsequence, DecisionEvidence, DecisionRecord, DecisionStatus,
     DecisionSubject, EvidenceSection, GapKind, MODEL_VERSION, PrincipalRef, UntrustedContext,
@@ -16,7 +17,12 @@ use super::now_rfc3339;
 use super::policy_diff::{format_timestamp_ms, sanitize_line};
 
 pub(crate) const MAX_UNTRUSTED_INTENT_CHARS: usize = 400;
+pub(crate) const MAX_UNTRUSTED_INTENT_LINES: usize = 6;
 
+/// Strictly safe loader/shared-library/public-trust Unix prefixes.
+/// Sensitive directories such as `/etc/ssl/private`, `/proc`, `/sys`, `/dev`,
+/// `/etc/passwd`, and `/etc/hosts` are intentionally excluded so they are never
+/// hidden from Tier 1.
 const UNIX_OS_PLUMBING_PREFIXES: &[&str] = &[
     "/lib",
     "/lib32",
@@ -25,28 +31,19 @@ const UNIX_OS_PLUMBING_PREFIXES: &[&str] = &[
     "/usr/lib32",
     "/usr/lib64",
     "/usr/libexec",
-    "/usr/share",
-    "/usr/local/lib",
-    "/proc",
-    "/sys",
-    "/dev",
     "/System/Library",
     "/etc/ld.so.cache",
     "/etc/ld.so.conf",
     "/etc/ld.so.conf.d",
-    "/etc/ld.so.preload",
-    "/etc/ssl",
+    "/etc/ssl/certs",
+    "/etc/ssl/cert.pem",
     "/etc/ca-certificates",
     "/etc/localtime",
-    "/etc/nsswitch.conf",
-    "/etc/passwd",
-    "/etc/group",
-    "/etc/resolv.conf",
-    "/etc/hosts",
-    "/etc/protocols",
-    "/etc/services",
     "/etc/terminfo",
 ];
+
+const UNIX_BENIGN_EXACT_DEVICES: &[&str] =
+    &["/dev/null", "/dev/zero", "/dev/urandom", "/dev/random"];
 
 const WINDOWS_OS_PLUMBING_PREFIXES: &[&str] = &[
     "c:\\windows\\system32",
@@ -55,33 +52,72 @@ const WINDOWS_OS_PLUMBING_PREFIXES: &[&str] = &[
     "c:\\windows\\globalization",
 ];
 
-/// Returns `true` when `raw_path` is standard OS runtime/loader/device plumbing
-/// that should be omitted from Tier-1 scannable summaries (and retained verbatim
-/// in Tier-2 evidence and JSON). Paths containing `..` traversal segments are
-/// never treated as OS plumbing.
+const WINDOWS_SENSITIVE_SUBPATHS: &[&str] = &[
+    "c:\\windows\\system32\\config",
+    "c:\\windows\\system32\\drivers\\etc",
+];
+
+fn normalize_separators(path: &str, sep: char) -> String {
+    let mut out = String::with_capacity(path.len());
+    let mut prev_sep = false;
+    for ch in path.chars() {
+        let mapped = if ch == '/' || ch == '\\' { sep } else { ch };
+        if mapped == sep {
+            if !prev_sep {
+                out.push(sep);
+                prev_sep = true;
+            }
+        } else {
+            out.push(mapped);
+            prev_sep = false;
+        }
+    }
+    if out.len() > 1 && out.ends_with(sep) {
+        out.pop();
+    }
+    out
+}
+
+fn path_matches_prefix(normalized: &str, prefix: &str, sep: char) -> bool {
+    normalized == prefix
+        || normalized
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with(sep))
+}
+
+/// Returns `true` when `raw_path` is strictly safe OS runtime/loader/public-trust
+/// plumbing that should be omitted from Tier-1 scannable summaries (and retained
+/// verbatim in Tier-2 evidence and JSON). Paths containing `..` traversal segments
+/// or sensitive subtrees (`/etc/ssl/private`, `/proc`, `/dev/mem`,
+/// `C:\Windows\System32\config\SAM`, etc.) are never treated as OS plumbing.
 pub(crate) fn is_os_plumbing_path(raw_path: &str) -> bool {
-    let path = raw_path.trim();
-    if path.is_empty() {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
         return false;
     }
-    if path.split(['/', '\\']).any(|segment| segment == "..") {
+    if trimmed.split(['/', '\\']).any(|segment| segment == "..") {
         return false;
     }
-    if UNIX_OS_PLUMBING_PREFIXES.iter().any(|prefix| {
-        path == *prefix
-            || path
-                .strip_prefix(prefix)
-                .is_some_and(|rest| rest.starts_with('/'))
-    }) {
+    let unix = normalize_separators(trimmed, '/');
+    if UNIX_BENIGN_EXACT_DEVICES.contains(&unix.as_str()) {
         return true;
     }
-    let lower_win = path.replace('/', "\\").to_ascii_lowercase();
-    WINDOWS_OS_PLUMBING_PREFIXES.iter().any(|prefix| {
-        lower_win == *prefix
-            || lower_win
-                .strip_prefix(prefix)
-                .is_some_and(|rest| rest.starts_with('\\'))
-    })
+    if UNIX_OS_PLUMBING_PREFIXES
+        .iter()
+        .any(|prefix| path_matches_prefix(&unix, prefix, '/'))
+    {
+        return true;
+    }
+    let win = normalize_separators(trimmed, '\\').to_ascii_lowercase();
+    if WINDOWS_SENSITIVE_SUBPATHS
+        .iter()
+        .any(|sensitive| path_matches_prefix(&win, sensitive, '\\'))
+    {
+        return false;
+    }
+    WINDOWS_OS_PLUMBING_PREFIXES
+        .iter()
+        .any(|prefix| path_matches_prefix(&win, prefix, '\\'))
 }
 
 pub(crate) struct HostFilesSummary {
@@ -133,19 +169,8 @@ pub(crate) fn summarize_files(filesystem: &Value, broader: &[&str]) -> HostFiles
         .filter(|p| !is_os_plumbing_path(p))
         .cloned()
         .collect();
-    let task_writes: Vec<String> = all_writes
-        .iter()
-        .filter(|p| !is_os_plumbing_path(p))
-        .cloned()
-        .collect();
-    let os_writes: Vec<String> = all_writes
-        .iter()
-        .filter(|p| is_os_plumbing_path(p))
-        .cloned()
-        .collect();
     // Writable OS paths are security-relevant and must never be hidden in Tier 1.
-    let mut visible_writes = task_writes;
-    visible_writes.extend(os_writes);
+    let visible_writes = all_writes;
 
     let has_writes = !visible_writes.is_empty();
     let read_part = if !task_reads.is_empty() {
@@ -195,33 +220,45 @@ fn format_listener(listener: &Value) -> String {
     format!("{transport} {addr}:{port}")
 }
 
-fn format_handoff_candidates(handoff: &Value) -> String {
-    let candidates: Vec<String> = handoff["candidates"]
+fn format_handoff_candidates(handoff: &Value) -> (String, bool) {
+    let items = handoff["candidates"]
         .as_array()
-        .into_iter()
-        .flatten()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let mut exact_ip_and_port = !items.is_empty();
+    let candidates: Vec<String> = items
+        .iter()
         .map(|c| {
             let transport = sanitize_line(c["transport"].as_str().unwrap_or("tcp"));
-            let port = c["port"]
-                .as_u64()
-                .map(|p| p.to_string())
-                .unwrap_or_else(|| "?".into());
-            let target = c["address"]
-                .as_str()
-                .map(sanitize_line)
-                .or_else(|| {
+            let port_num = c["port"].as_u64();
+            let port = match port_num {
+                Some(0) => {
+                    exact_ip_and_port = false;
+                    "ephemeral".to_owned()
+                }
+                Some(p) => p.to_string(),
+                None => {
+                    exact_ip_and_port = false;
+                    "?".into()
+                }
+            };
+            let target = match c["address"].as_str() {
+                Some(addr) if !addr.is_empty() => sanitize_line(addr),
+                _ => {
+                    exact_ip_and_port = false;
                     c["interface"]
                         .as_str()
                         .map(|iface| format!("iface {}", sanitize_line(iface)))
-                })
-                .unwrap_or_else(|| "?".into());
+                        .unwrap_or_else(|| "?".into())
+                }
+            };
             format!("{transport} {target}:{port}")
         })
         .collect();
     if candidates.is_empty() {
-        "selected socket".into()
+        ("selected socket".into(), false)
     } else {
-        candidates.join(", ")
+        (candidates.join(", "), exact_ip_and_port)
     }
 }
 
@@ -275,12 +312,17 @@ pub(crate) fn summarize_network(
     let mut tier2_lines = Vec::new();
 
     if let Some(handoff) = handoff {
-        let formatted = format_handoff_candidates(handoff);
+        let (formatted, exact_pinned) = format_handoff_candidates(handoff);
+        let pinning = if exact_pinned {
+            "exact IP+port pinned by host"
+        } else {
+            "socket bound by host before launch"
+        };
         parts.push(format!(
-            "TCP listen via listener_handoff ({formatted}; exact IP+port pinned by host)"
+            "listen via host-bound listener handoff ({formatted}; {pinning})"
         ));
         tier2_lines.push(format!(
-            "Listener handoff: {formatted} (host binds socket before launch)"
+            "Host-bound listener handoff: {formatted} ({pinning})"
         ));
     }
     if !listeners.is_empty() {
@@ -299,13 +341,15 @@ pub(crate) fn summarize_network(
             .any(|l| l["transport"].as_str().unwrap_or("tcp") == "tcp");
         let enforcement_note = if !has_tcp {
             String::new()
-        } else if tcp_enforced {
+        } else if tcp_enforced && !ordinary_outbound {
             let abi = landlock_abi
                 .map(|v| format!(" ABI v{v}"))
                 .unwrap_or_default();
             format!(
-                " (Landlock{abi} enforces declared TCP ports; IP pinning needs listener_handoff)"
+                " (Landlock{abi} enforces declared TCP ports; IP pinning needs host-bound listener handoff)"
             )
+        } else if tcp_enforced && ordinary_outbound {
+            " (Landlock TCP bind port filter disabled while ordinary outbound is allowed)".into()
         } else if let Some(abi) = landlock_abi {
             if enforce_tcp_bind_ports {
                 format!(" (requires Landlock ABI v4+; launch fails closed on ABI v{abi})")
@@ -313,7 +357,7 @@ pub(crate) fn summarize_network(
                 format!(" (Landlock ABI v{abi}: direction-only, TCP port not kernel-enforced)")
             }
         } else if enforce_tcp_bind_ports {
-            " (requires Landlock ABI v4+; target port enforcement unverified)".into()
+            " (requires kernel TCP bind port enforcement; target enforcement unverified)".into()
         } else {
             " (kernel TCP port enforcement unverified)".into()
         };
@@ -334,12 +378,29 @@ pub(crate) fn summarize_network(
                 .into(),
         );
     } else if !destinations.is_empty() {
-        parts.push(format!("outbound connect to {}", destinations.join(", ")));
-        tier2_lines.push(format!(
-            "Outbound destinations: {}",
+        let dest_note = if broader_net_ipc {
+            " (destination host/IP selectors not kernel-pinned under broader network/IPC)"
+        } else {
+            ""
+        };
+        parts.push(format!(
+            "outbound connect to {}{dest_note}",
             destinations.join(", ")
         ));
-    } else if has_listener || !ipc.is_empty() || broader_net_ipc {
+        tier2_lines.push(format!(
+            "Outbound destinations: {}{dest_note}",
+            destinations.join(", ")
+        ));
+    } else if broader_net_ipc {
+        parts.push(
+            "broader network/IPC (account permissions may apply; outbound connect not proven denied)"
+                .into(),
+        );
+        tier2_lines.push(
+            "Broader exception: network_ipc (empty destinations do not prove disconnected Windows execution)"
+                .into(),
+        );
+    } else if has_listener || !ipc.is_empty() {
         parts.push("outbound TCP connect denied".into());
         tier2_lines.push("Outbound TCP connect: denied".into());
     }
@@ -348,7 +409,7 @@ pub(crate) fn summarize_network(
         parts.push(format!("local IPC ({})", ipc.join(", ")));
         tier2_lines.push(format!("Local IPC: {}", ipc.join(", ")));
     }
-    if broader_net_ipc {
+    if broader_net_ipc && (ordinary_outbound || !destinations.is_empty()) {
         parts.push("broader network/IPC mode (backend-dependent)".into());
         tier2_lines.push("Broader exception: network_ipc".into());
     }
@@ -364,6 +425,71 @@ pub(crate) fn summarize_network(
         has_listener,
         tier2_lines,
     }
+}
+
+/// Surface remaining `BroaderBound` exceptions (`delegated_services`, `registry`,
+/// `process_visibility`, `memory`, `processes`, `executor_restart`) and concrete
+/// `delegated_services` entries in plain English for Tier 1 and Tier 2.
+pub(crate) fn summarize_broader_and_delegated(
+    broader: &[&str],
+    delegated: &Value,
+) -> (Vec<String>, Vec<String>) {
+    let mut tier1 = Vec::new();
+    let mut tier2 = Vec::new();
+
+    let mut extra_bounds = Vec::new();
+    for bound in broader {
+        let label = match *bound {
+            "delegated_services" => {
+                Some("broader delegated services (account-accessible services)")
+            }
+            "registry" => Some("Windows registry access"),
+            "process_visibility" => Some("shared host PID namespace"),
+            "memory" => Some("unbounded/polled memory"),
+            "processes" => Some("polled process limit"),
+            "executor_restart" => Some("survives executor restart"),
+            // Handled directly by summarize_files / summarize_network:
+            "filesystem" | "network_ipc" | "linux_ordinary_outbound" => None,
+            other => {
+                extra_bounds.push(sanitize_line(other));
+                None
+            }
+        };
+        if let Some(label) = label {
+            extra_bounds.push(label.to_owned());
+        }
+    }
+    if !extra_bounds.is_empty() {
+        tier1.push(format!("Broader bounds: {}", extra_bounds.join("; ")));
+        tier2.push(format!("Broader bounds (all): {}", broader.join(", ")));
+    }
+
+    if let Some(items) = delegated.as_array().filter(|arr| !arr.is_empty()) {
+        let mut short_list = Vec::new();
+        for item in items {
+            let svc = sanitize_line(item["service"].as_str().unwrap_or("?"));
+            let cap = sanitize_line(item["capability"].as_str().unwrap_or("?"));
+            let resources: Vec<String> = item["resources"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(sanitize_line)
+                .collect();
+            short_list.push(format!("{svc}/{cap}"));
+            if resources.is_empty() {
+                tier2.push(format!("Delegated service: {svc}/{cap}"));
+            } else {
+                tier2.push(format!(
+                    "Delegated service: {svc}/{cap} (resources: {})",
+                    resources.join(", ")
+                ));
+            }
+        }
+        tier1.push(format!("Delegated services: {}", short_list.join(", ")));
+    }
+
+    (tier1, tier2)
 }
 
 pub(crate) fn host_operation_principal(entry: &Value, op_name: &str) -> Option<String> {
@@ -409,8 +535,13 @@ pub(crate) fn host_operation_principal(entry: &Value, op_name: &str) -> Option<S
 
 pub(crate) fn host_operation_executables(entry: &Value) -> BTreeMap<String, String> {
     let mut found = BTreeMap::new();
-    let eff = &entry["enforcement_and_effects"]["effective_authority"];
-    extract_executables_from_effective(eff, &mut found);
+    for section in [
+        &entry["enforcement_and_effects"]["effective_authority"],
+        &entry["enforcement_and_effects"]["standing_potential_authority"],
+        &entry["enforcement_and_effects"]["full_proposed_authority"],
+    ] {
+        extract_executables_from_effective(section, &mut found);
+    }
     found
 }
 
@@ -448,6 +579,109 @@ fn extract_executables_from_effective(eff: &Value, found: &mut BTreeMap<String, 
     }
 }
 
+fn push_resource_bounds_tier2(tier2_lines: &mut Vec<String>, op_label: &str, resources: &Value) {
+    let Some(res) = resources.as_object() else {
+        return;
+    };
+    let mut res_parts = Vec::new();
+    if let Some(timeout) = res.get("timeout_seconds").and_then(Value::as_u64) {
+        res_parts.push(format!("timeout {timeout}s"));
+    }
+    if let Some(out) = res.get("output_bytes").and_then(Value::as_u64) {
+        res_parts.push(format!("output cap {out} bytes"));
+    }
+    if let Some(mem) = res.get("memory_bytes").and_then(Value::as_u64) {
+        res_parts.push(format!("memory cap {mem} bytes"));
+    }
+    if let Some(procs) = res.get("processes").and_then(Value::as_u64) {
+        res_parts.push(format!("max processes {procs}"));
+    }
+    if !res_parts.is_empty() {
+        tier2_lines.push(format!(
+            "  Operation {op_label} resource bounds: {}",
+            res_parts.join(", ")
+        ));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn project_ceilings_map(
+    ceilings: &serde_json::Map<String, Value>,
+    executables: &BTreeMap<String, String>,
+    platform_caps: Option<&Value>,
+    binding_prefix: &str,
+    label_prefix: &str,
+    skip_ops: &BTreeSet<String>,
+    include_tier1: bool,
+    tier1_allows: &mut Vec<String>,
+    tier2_lines: &mut Vec<String>,
+    any_writes: &mut bool,
+    any_listener: &mut bool,
+) {
+    let mut op_names: Vec<&String> = ceilings
+        .keys()
+        .filter(|name| !skip_ops.contains(name.as_str()))
+        .collect();
+    op_names.sort();
+    let multi_op = op_names.len() > 1 || !label_prefix.is_empty();
+    for op_name in op_names {
+        let ceiling = &ceilings[op_name];
+        let op_clean = sanitize_line(op_name);
+        let prefix = match (multi_op, binding_prefix.is_empty(), label_prefix.is_empty()) {
+            (false, _, true) => String::new(),
+            (_, true, true) => format!("{op_clean} — "),
+            (_, false, true) => format!("{binding_prefix}/{op_clean} — "),
+            (_, true, false) => format!("{label_prefix} ({op_clean}) — "),
+            (_, false, false) => format!("{label_prefix} ({binding_prefix}/{op_clean}) — "),
+        };
+        let broader: Vec<&str> = ceiling["broader"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+
+        if let Some(exec) = executables.get(&op_clean) {
+            if include_tier1 {
+                tier1_allows.push(format!("{prefix}Executable: {exec}"));
+            }
+            tier2_lines.push(format!("  Operation {op_clean} executable: {exec}"));
+        }
+
+        let files = summarize_files(&ceiling["filesystem"], &broader);
+        *any_writes |= files.has_writes;
+        if include_tier1 {
+            tier1_allows.push(format!("{prefix}{}", files.tier1_line));
+        }
+        for line in files.tier2_lines {
+            tier2_lines.push(format!("  Operation {op_clean}: {line}"));
+        }
+
+        let net = summarize_network(&ceiling["network"], &broader, platform_caps);
+        *any_listener |= net.has_listener;
+        if include_tier1 {
+            tier1_allows.push(format!("{prefix}{}", net.tier1_line));
+        }
+        for line in net.tier2_lines {
+            tier2_lines.push(format!("  Operation {op_clean}: {line}"));
+        }
+
+        let (extra_t1, extra_t2) =
+            summarize_broader_and_delegated(&broader, &ceiling["delegated_services"]);
+        if include_tier1 {
+            for line in extra_t1 {
+                tier1_allows.push(format!("{prefix}{line}"));
+            }
+        }
+        for line in extra_t2 {
+            tier2_lines.push(format!("  Operation {op_clean}: {line}"));
+        }
+
+        // Resource/output caps (such as the 16 MiB transport/output limit) stay in Tier 2.
+        push_resource_bounds_tier2(tier2_lines, &op_clean, &ceiling["resources"]);
+    }
+}
+
 pub(crate) struct HostBindingProjection {
     pub(crate) tier1_allows: Vec<String>,
     pub(crate) watch_out: Vec<String>,
@@ -466,8 +700,11 @@ pub(crate) fn project_host_binding(
     let target = sanitize_line(entry["target_id"].as_str().unwrap_or("unknown"));
     let executables = host_operation_executables(entry);
     let platform_caps = entry["recorded_target_network_enforcement"].get("platform_capabilities");
-    let ceilings = entry["enforcement_and_effects"]["effective_authority"]["native_authority"]
+    let eff_ceilings = entry["enforcement_and_effects"]["effective_authority"]["native_authority"]
         ["execution_ceilings"]
+        .as_object();
+    let standing_ceilings = entry["enforcement_and_effects"]["standing_potential_authority"]
+        ["native_authority"]["execution_ceilings"]
         .as_object();
 
     let mut tier1_allows = vec![header_line.clone()];
@@ -476,80 +713,67 @@ pub(crate) fn project_host_binding(
 
     let mut any_writes = false;
     let mut any_listener = false;
+    let mut seen_ops = BTreeSet::new();
 
-    if let Some(ceilings) = ceilings {
-        let multi_op = ceilings.len() > 1;
-        let mut op_names: Vec<&String> = ceilings.keys().collect();
-        op_names.sort();
-        for op_name in op_names {
-            let ceiling = &ceilings[op_name];
-            let op_clean = sanitize_line(op_name);
-            let prefix = if multi_op {
-                format!("{binding}/{op_clean} — ")
-            } else {
-                String::new()
-            };
-            let broader: Vec<&str> = ceiling["broader"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect();
-
-            if let Some(exec) = executables.get(&op_clean) {
-                if include_tier1_details {
-                    tier1_allows.push(format!("{prefix}Executable: {exec}"));
-                }
-                tier2_lines.push(format!("  Operation {op_clean} executable: {exec}"));
-            }
-
-            let files = summarize_files(&ceiling["filesystem"], &broader);
-            any_writes |= files.has_writes;
-            if include_tier1_details {
-                tier1_allows.push(format!("{prefix}{}", files.tier1_line));
-            }
-            for line in files.tier2_lines {
-                tier2_lines.push(format!("  Operation {op_clean}: {line}"));
-            }
-
-            let net = summarize_network(&ceiling["network"], &broader, platform_caps);
-            any_listener |= net.has_listener;
-            if include_tier1_details {
-                tier1_allows.push(format!("{prefix}{}", net.tier1_line));
-            }
-            for line in net.tier2_lines {
-                tier2_lines.push(format!("  Operation {op_clean}: {line}"));
-            }
-
-            // Resource/output caps (such as the 16 MiB transport/output limit) stay in Tier 2.
-            if let Some(res) = ceiling["resources"].as_object() {
-                let mut res_parts = Vec::new();
-                if let Some(timeout) = res.get("timeout_seconds").and_then(Value::as_u64) {
-                    res_parts.push(format!("timeout {timeout}s"));
-                }
-                if let Some(out) = res.get("output_bytes").and_then(Value::as_u64) {
-                    res_parts.push(format!("output cap {out} bytes"));
-                }
-                if let Some(mem) = res.get("memory_bytes").and_then(Value::as_u64) {
-                    res_parts.push(format!("memory cap {mem} bytes"));
-                }
-                if let Some(procs) = res.get("processes").and_then(Value::as_u64) {
-                    res_parts.push(format!("max processes {procs}"));
-                }
-                if !res_parts.is_empty() {
-                    tier2_lines.push(format!(
-                        "  Operation {op_clean} resource bounds: {}",
-                        res_parts.join(", ")
-                    ));
-                }
-            }
-        }
+    if let Some(ceilings) = eff_ceilings {
+        project_ceilings_map(
+            ceilings,
+            &executables,
+            platform_caps,
+            &binding,
+            "",
+            &seen_ops,
+            include_tier1_details,
+            &mut tier1_allows,
+            &mut tier2_lines,
+            &mut any_writes,
+            &mut any_listener,
+        );
+        seen_ops.extend(ceilings.keys().cloned());
     } else {
         for (op_name, exec) in &executables {
             if include_tier1_details {
                 tier1_allows.push(format!("Executable ({op_name}): {exec}"));
             }
             tier2_lines.push(format!("  Operation {op_name} executable: {exec}"));
+        }
+    }
+
+    if let Some(standing) = standing_ceilings {
+        project_ceilings_map(
+            standing,
+            &executables,
+            platform_caps,
+            &binding,
+            "Standing family ceiling",
+            &seen_ops,
+            include_tier1_details,
+            &mut tier1_allows,
+            &mut tier2_lines,
+            &mut any_writes,
+            &mut any_listener,
+        );
+    }
+
+    if let Some(families) = entry["enforcement_and_effects"]["future_family_ceilings"]
+        .as_array()
+        .filter(|arr| !arr.is_empty())
+    {
+        let names: Vec<String> = families
+            .iter()
+            .filter_map(|f| {
+                f["family"]
+                    .as_str()
+                    .or_else(|| f["pattern"].as_str())
+                    .or_else(|| f.as_str())
+                    .map(sanitize_line)
+            })
+            .collect();
+        if !names.is_empty() {
+            tier2_lines.push(format!(
+                "  Standing future family ceilings: {}",
+                names.join(", ")
+            ));
         }
     }
 
@@ -572,6 +796,7 @@ pub(crate) fn project_host_binding(
     // Transport, pinned cert digest, credential custody, and platform capability details in Tier 2.
     let endpoint = &entry["target_transport"];
     let mut https_control_channel = false;
+    let mut unix_control_channel = false;
     match endpoint["transport"].as_str() {
         Some("https") => {
             https_control_channel = true;
@@ -595,6 +820,7 @@ pub(crate) fn project_host_binding(
             tier2_lines.push(format!("  Transport: HTTPS to {host}:{port} ({trust})"));
         }
         Some("unix") => {
+            unix_control_channel = true;
             let socket = sanitize_line(endpoint["socket"].as_str().unwrap_or("unknown"));
             let uid = endpoint["executor_uid"]
                 .as_u64()
@@ -632,9 +858,16 @@ pub(crate) fn project_host_binding(
     let tls_not_app_auth = entry["service_readiness_and_reach"]["authentication"]
         .as_str()
         .is_some_and(|s| s.contains("control-channel TLS"));
-    if any_listener && (https_control_channel || tls_not_app_auth) {
+    if any_listener && (https_control_channel || unix_control_channel || tls_not_app_auth) {
+        let channel = if https_control_channel {
+            "control-channel TLS"
+        } else if unix_control_channel {
+            "control-channel Unix socket"
+        } else {
+            "control-channel transport"
+        };
         watch_out.push(format!(
-            "Host binding {binding} ({target}): control-channel TLS authenticates executor, not the application service"
+            "Host binding {binding} ({target}): {channel} authenticates executor, not the application service"
         ));
     }
 
@@ -645,15 +878,37 @@ pub(crate) fn project_host_binding(
     }
 }
 
-/// Detect any `host_operations.after` entry whose `full_grant.expires_at` is at or
-/// before `now_secs`. Returns the earliest expiry timestamp and affected binding names.
-pub(crate) fn detect_expired_host_grants(
-    after_entries: &Value,
+/// Return added or modified `host_operations.after` entries from a policy assessment.
+pub(crate) fn changed_host_after_entries(assessment: &Value) -> Vec<&Value> {
+    let before: BTreeMap<String, &Value> = assessment["host_operations"]["before"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| Some((sanitize_line(e["binding"].as_str()?), e)))
+        .collect();
+    assessment["host_operations"]["after"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|after| {
+            let Some(name) = after["binding"].as_str().map(sanitize_line) else {
+                return true;
+            };
+            before.get(&name) != Some(after)
+        })
+        .collect()
+}
+
+/// Detect any added or changed `host_operations.after` entry whose
+/// `full_grant.expires_at` is at or before `now_secs`. Returns the earliest expiry
+/// timestamp and affected binding names.
+pub(crate) fn changed_expired_host_grants(
+    assessment: &Value,
     now_secs: i64,
 ) -> Option<(i64, Vec<String>)> {
     let mut earliest: Option<i64> = None;
     let mut names = Vec::new();
-    for entry in after_entries.as_array().into_iter().flatten() {
+    for entry in changed_host_after_entries(assessment) {
         if let Some(exp) = entry["full_grant"]["expires_at"].as_i64()
             && exp <= now_secs
         {
@@ -666,20 +921,53 @@ pub(crate) fn detect_expired_host_grants(
     earliest.map(|exp| (exp, names))
 }
 
-/// Extract caller-supplied `agent_interpretation_of_intent` from `host_operations.after`
-/// strictly as fenced `UntrustedContext`, capped to bound terminal height.
+fn format_intent_value(raw: &Value) -> Option<String> {
+    match raw {
+        Value::String(text) => {
+            let trimmed = text.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+        Value::Object(map) => {
+            let fields = [
+                ("Outcome", "outcome"),
+                ("Service", "service_function"),
+                ("Audience", "audience"),
+                ("Data/functions", "data_and_functions"),
+                ("Authentication", "authentication"),
+                ("Lifetime", "lifetime"),
+            ];
+            let mut lines = Vec::new();
+            for (label, key) in fields {
+                if let Some(val) = map.get(key).and_then(Value::as_str) {
+                    let trimmed = val.trim();
+                    if !trimmed.is_empty() {
+                        lines.push(format!("{label}: {trimmed}"));
+                    }
+                }
+            }
+            if lines.is_empty() {
+                None
+            } else {
+                Some(lines.join("\n"))
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Extract caller-supplied `agent_interpretation_of_intent` from ADDED/CHANGED
+/// `host_operations.after` entries strictly as fenced `UntrustedContext`, stripped
+/// of terminal escapes and bounded in both line count and character count.
 /// Never consulted when computing trusted authority fields.
-pub(crate) fn extract_host_untrusted_intent(after_entries: &Value) -> Option<UntrustedContext> {
+pub(crate) fn extract_host_untrusted_intent(
+    changed_entries: &[&Value],
+) -> Option<UntrustedContext> {
     let mut speaker: Option<String> = None;
     let mut blocks = Vec::new();
-    for entry in after_entries.as_array().into_iter().flatten() {
-        let Some(raw) = entry["agent_interpretation_of_intent"].as_str() else {
+    for entry in changed_entries {
+        let Some(formatted) = format_intent_value(&entry["agent_interpretation_of_intent"]) else {
             continue;
         };
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
         if speaker.is_none() {
             speaker = entry["principal"]["run"]["agent"]
                 .as_str()
@@ -687,7 +975,7 @@ pub(crate) fn extract_host_untrusted_intent(after_entries: &Value) -> Option<Unt
                 .map(sanitize_line)
                 .filter(|s| !s.is_empty());
         }
-        blocks.push(trimmed.to_owned());
+        blocks.push(formatted);
     }
     if blocks.is_empty() {
         return None;
@@ -700,13 +988,30 @@ pub(crate) fn extract_host_untrusted_intent(after_entries: &Value) -> Option<Unt
     })
 }
 
+/// Strip terminal escape sequences first, then bound untrusted text by BOTH
+/// `MAX_UNTRUSTED_INTENT_LINES` and `max_chars` so hostile vertical or horizontal
+/// payloads cannot push trusted Tier-1 lines off screen or swallow the truncation
+/// marker inside an unterminated OSC sequence.
 pub(crate) fn truncate_untrusted(text: &str, max_chars: usize) -> String {
-    let count = text.chars().count();
-    if count <= max_chars {
-        text.to_owned()
-    } else {
-        let prefix: String = text.chars().take(max_chars).collect();
+    let stripped = strip_terminal_escapes(text);
+    let mut kept_lines = Vec::new();
+    let mut truncated = false;
+    for raw_line in stripped.lines() {
+        if kept_lines.len() >= MAX_UNTRUSTED_INTENT_LINES {
+            truncated = true;
+            break;
+        }
+        kept_lines.push(raw_line);
+    }
+    let joined = kept_lines.join("\n");
+    let char_count = joined.chars().count();
+    if char_count > max_chars {
+        let prefix: String = joined.chars().take(max_chars).collect();
         format!("{prefix}... (truncated)")
+    } else if truncated {
+        format!("{joined}\n... (truncated)")
+    } else {
+        joined
     }
 }
 
@@ -727,19 +1032,16 @@ pub fn assess_host_decision_record(value: &Value, source: &str, grant: &str) -> 
         .unwrap_or_default();
 
     let now_secs = crate::host_execution::now() as i64;
-    let grant_expires = value["proposed_grant"]["expires_at"].as_i64().or_else(|| {
-        value["current_grants"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|g| g["grant_id"].as_str() == Some(grant))
-            .or_else(|| {
-                value["current_grants"]
-                    .as_array()
-                    .and_then(|arr| arr.first())
-            })
-            .and_then(|g| g["expires_at"].as_i64())
-    });
+    let selected_current_grant = value["current_grants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|g| g["grant_id"].as_str() == Some(grant));
+    let grant_expires = value["proposed_grant"]["expires_at"]
+        .as_i64()
+        .or_else(|| selected_current_grant.and_then(|g| g["expires_at"].as_i64()));
+    let selected_grant_inactive =
+        value["proposed_grant"].is_null() && selected_current_grant.is_none();
 
     let (status, duration) = match grant_expires {
         Some(exp) if exp <= now_secs => {
@@ -757,124 +1059,138 @@ pub fn assess_host_decision_record(value: &Value, source: &str, grant: &str) -> 
                 .unwrap_or_else(|| format!("unix:{exp}"));
             (DecisionStatus::Pending, format!("until {formatted}"))
         }
+        None if selected_grant_inactive => (
+            DecisionStatus::Expired {
+                ended_at: "selected grant inactive or expired".into(),
+            },
+            "inactive / expired".into(),
+        ),
         None => (DecisionStatus::Pending, "offline assessment".into()),
     };
 
     let effective = &value["effective_authority"];
     let mut executables = BTreeMap::new();
-    extract_executables_from_effective(effective, &mut executables);
+    for section in [
+        effective,
+        &value["standing_potential_authority"],
+        &value["full_proposed_authority"],
+    ] {
+        extract_executables_from_effective(section, &mut executables);
+    }
 
     let mut allows = Vec::new();
     let mut tier2_ops = Vec::new();
     let mut any_writes = false;
+    let mut any_listener = false;
     let mut target_principal: Option<PrincipalRef> = None;
+    let mut seen_ops = BTreeSet::new();
 
     if let Some(operations) = effective["native_authority"]["execution_ceilings"].as_object() {
-        let multi_op = operations.len() > 1;
-        let mut names: Vec<&String> = operations.keys().collect();
-        names.sort();
-        for op_name in names {
-            let execution = &operations[op_name];
-            let op_clean = sanitize_line(op_name);
-            let prefix = if multi_op {
-                format!("{op_clean} — ")
-            } else {
-                String::new()
-            };
-            let broader: Vec<&str> = execution["broader"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect();
-
-            if let Some(exec) = executables.get(&op_clean) {
-                allows.push(format!("{prefix}Executable: {exec}"));
-                tier2_ops.push(format!("Operation {op_clean} executable: {exec}"));
-            } else {
-                allows.push(format!("Operation: {op_clean}"));
-            }
-
-            let files = summarize_files(&execution["filesystem"], &broader);
-            any_writes |= files.has_writes;
-            allows.push(format!("{prefix}{}", files.tier1_line));
-            for line in files.tier2_lines {
-                tier2_ops.push(format!("Operation {op_clean}: {line}"));
-            }
-
-            let net = summarize_network(&execution["network"], &broader, None);
-            allows.push(format!("{prefix}{}", net.tier1_line));
-            for line in net.tier2_lines {
-                tier2_ops.push(format!("Operation {op_clean}: {line}"));
-            }
-
-            if let Some(delegated) = execution["delegated_services"]
-                .as_array()
-                .filter(|arr| !arr.is_empty())
-            {
-                let services: Vec<String> = delegated
-                    .iter()
-                    .map(|d| {
-                        format!(
-                            "{}/{}",
-                            sanitize_line(d["service"].as_str().unwrap_or("?")),
-                            sanitize_line(d["capability"].as_str().unwrap_or("?"))
-                        )
-                    })
-                    .collect();
-                allows.push(format!(
-                    "{prefix}Delegated services: {}",
-                    services.join(", ")
-                ));
-                tier2_ops.push(format!(
-                    "Operation {op_clean} delegated services: {}",
-                    services.join(", ")
-                ));
-            }
-            if let Some(res) = execution["resources"].as_object() {
-                let mut res_parts = Vec::new();
-                if let Some(timeout) = res.get("timeout_seconds").and_then(Value::as_u64) {
-                    res_parts.push(format!("timeout {timeout}s"));
-                }
-                if let Some(out) = res.get("output_bytes").and_then(Value::as_u64) {
-                    res_parts.push(format!("output cap {out} bytes"));
-                }
-                if let Some(mem) = res.get("memory_bytes").and_then(Value::as_u64) {
-                    res_parts.push(format!("memory cap {mem} bytes"));
-                }
-                if let Some(procs) = res.get("processes").and_then(Value::as_u64) {
-                    res_parts.push(format!("max processes {procs}"));
-                }
-                if !res_parts.is_empty() {
-                    tier2_ops.push(format!(
-                        "Operation {op_clean} resource bounds: {}",
-                        res_parts.join(", ")
-                    ));
-                }
-            }
-        }
+        project_ceilings_map(
+            operations,
+            &executables,
+            None,
+            "",
+            "",
+            &seen_ops,
+            true,
+            &mut allows,
+            &mut tier2_ops,
+            &mut any_writes,
+            &mut any_listener,
+        );
+        seen_ops.extend(operations.keys().cloned());
+    }
+    if let Some(proposed_ops) =
+        value["full_proposed_authority"]["native_authority"]["execution_ceilings"].as_object()
+    {
+        project_ceilings_map(
+            proposed_ops,
+            &executables,
+            None,
+            "",
+            "Proposed (beyond current ceiling)",
+            &seen_ops,
+            true,
+            &mut allows,
+            &mut tier2_ops,
+            &mut any_writes,
+            &mut any_listener,
+        );
+        seen_ops.extend(proposed_ops.keys().cloned());
+    }
+    if let Some(standing_ops) =
+        value["standing_potential_authority"]["native_authority"]["execution_ceilings"].as_object()
+    {
+        project_ceilings_map(
+            standing_ops,
+            &executables,
+            None,
+            "",
+            "Standing family ceiling",
+            &seen_ops,
+            true,
+            &mut allows,
+            &mut tier2_ops,
+            &mut any_writes,
+            &mut any_listener,
+        );
     }
 
     // Extract target execution principal if present on direct model entries.
-    for direct in effective["native_authority"]["model"]["direct"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
-        if let Some(principal) = direct["scopes"]["account"]["principal"]["value"]
-            .as_str()
-            .filter(|s| !s.is_empty())
+    for section in [
+        effective,
+        &value["full_proposed_authority"],
+        &value["standing_potential_authority"],
+    ] {
+        for direct in section["native_authority"]["model"]["direct"]
+            .as_array()
+            .into_iter()
+            .flatten()
         {
-            target_principal = Some(PrincipalRef::local(sanitize_line(principal), "", ""));
+            if let Some(principal) = direct["scopes"]["account"]["principal"]["value"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+            {
+                target_principal = Some(PrincipalRef::local(sanitize_line(principal), "", ""));
+                break;
+            }
+        }
+        if target_principal.is_some() {
             break;
         }
     }
 
-    if any_writes {
-        allows.push(
-            "Persistence: file changes persist after grant ends; expiry does not stop admitted jobs"
-                .into(),
-        );
+    let declared_persistent: BTreeSet<String> = effective["model"]["direct"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(
+            value["full_proposed_authority"]["model"]["direct"]
+                .as_array()
+                .into_iter()
+                .flatten(),
+        )
+        .flat_map(|d| d["persistent_effects"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .map(sanitize_line)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if any_writes || !declared_persistent.is_empty() {
+        let suffix = if declared_persistent.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " ({})",
+                declared_persistent
+                    .into_iter()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        allows.push(format!(
+            "Persistence: changes persist after grant ends{suffix}; expiry does not stop admitted jobs"
+        ));
     }
 
     let mut consequences = Vec::new();
@@ -886,6 +1202,18 @@ pub fn assess_host_decision_record(value: &Value, source: &str, grant: &str) -> 
             "Proposed",
             &value["full_proposed_authority"]["model"]["rules"],
         ),
+        (
+            "Proposed",
+            &value["full_proposed_authority"]["native_authority"]["model"]["rules"],
+        ),
+        (
+            "Standing",
+            &value["standing_potential_authority"]["model"]["rules"],
+        ),
+        (
+            "Standing",
+            &value["standing_potential_authority"]["native_authority"]["model"]["rules"],
+        ),
     ] {
         if let Some(rules) = section.as_object() {
             for (rule_id, rule) in rules {
@@ -896,10 +1224,10 @@ pub fn assess_host_decision_record(value: &Value, source: &str, grant: &str) -> 
                         .or_else(|| rule["explanation"].as_str())
                         .map(sanitize_line)
                         .unwrap_or_else(|| format!("host rule {}", sanitize_line(rule_id)));
-                    let headline = if label == "Proposed" {
-                        format!("Full proposed grant: {text}")
-                    } else {
-                        text
+                    let headline = match label {
+                        "Proposed" => format!("Full proposed grant: {text}"),
+                        "Standing" => format!("Standing family ceiling: {text}"),
+                        _ => text,
                     };
                     if seen_consequences.insert(headline.clone()) {
                         consequences.push(ComposedConsequence {
@@ -916,7 +1244,15 @@ pub fn assess_host_decision_record(value: &Value, source: &str, grant: &str) -> 
 
     let mut gaps = Vec::new();
     let mut analysis_complete = true;
-    if matches!(status, DecisionStatus::Expired { .. }) {
+    if selected_grant_inactive {
+        analysis_complete = false;
+        gaps.push(AssessmentGap {
+            kind: GapKind::Other,
+            message: format!(
+                "Selected grant \"{grant_label}\" is inactive or expired; target enrollment stays reusable, but a fresh grant is required."
+            ),
+        });
+    } else if matches!(status, DecisionStatus::Expired { .. }) {
         analysis_complete = false;
         gaps.push(AssessmentGap {
             kind: GapKind::Other,
@@ -934,6 +1270,12 @@ pub fn assess_host_decision_record(value: &Value, source: &str, grant: &str) -> 
         .as_array()
         .into_iter()
         .flatten()
+        .chain(
+            value["full_proposed_authority"]["model"]["direct"]
+                .as_array()
+                .into_iter()
+                .flatten(),
+        )
         .flat_map(|d| {
             d["unresolved_effects"]
                 .as_array()
@@ -953,6 +1295,39 @@ pub fn assess_host_decision_record(value: &Value, source: &str, grant: &str) -> 
         });
     }
 
+    let mut known_history_lines = Vec::new();
+    if let Some(history) = effective["known_persistent_effects"]
+        .as_array()
+        .filter(|arr| !arr.is_empty())
+    {
+        for effect in history {
+            let effs: Vec<String> = effect["effects"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(sanitize_line)
+                .collect();
+            let at = effect["observed_at"]
+                .as_str()
+                .map(sanitize_line)
+                .unwrap_or_else(|| "unknown time".into());
+            let scope = sanitize_line(&effect["scopes"].to_string());
+            let line = format!(
+                "Recorded persistent effect ({at}): {} [{}]",
+                effs.join(", "),
+                scope
+            );
+            known_history_lines.push(line.clone());
+            consequences.push(ComposedConsequence {
+                headline: format!("Recorded prior persistent effect: {}", effs.join(", ")),
+                detail: Some(line),
+                chain: vec![target_id.clone(), "known_persistent_effects".into()],
+                rule_id: None,
+            });
+        }
+    }
+
     let mut extra_sections = vec![EvidenceSection {
         heading: "Assessment source".into(),
         lines: vec![
@@ -970,17 +1345,38 @@ pub fn assess_host_decision_record(value: &Value, source: &str, grant: &str) -> 
             lines: tier2_ops,
         });
     }
+    if !known_history_lines.is_empty() {
+        extra_sections.push(EvidenceSection {
+            heading: "Recorded persistent effects".into(),
+            lines: known_history_lines,
+        });
+    }
     if let Some(alts) = effective["alternatives"].as_object()
         && !alts.is_empty()
     {
         let mut alt_lines = Vec::new();
         for (id, alt) in alts {
-            let summary = alt["summary"]
-                .as_str()
-                .or_else(|| alt["description"].as_str())
+            let steps: Vec<String> = alt["steps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|s| s["operation"].as_str().map(sanitize_line))
+                .collect();
+            let prereqs: Vec<String> = alt["prerequisites"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
                 .map(sanitize_line)
-                .unwrap_or_else(|| sanitize_line(id));
-            alt_lines.push(format!("{}: {summary}", sanitize_line(id)));
+                .collect();
+            let desc = if !steps.is_empty() {
+                format!("steps: {}", steps.join(" -> "))
+            } else if !prereqs.is_empty() {
+                prereqs.join("; ")
+            } else {
+                "narrower host alternative".into()
+            };
+            alt_lines.push(format!("{}: {desc}", sanitize_line(id)));
         }
         extra_sections.push(EvidenceSection {
             heading: "Narrower alternatives".into(),
@@ -1047,7 +1443,7 @@ mod tests {
     }
 
     fn g26_host_entry(
-        intent: &str,
+        intent: Value,
         broader: Value,
         network: Value,
         platform_caps: Value,
@@ -1094,7 +1490,6 @@ mod tests {
                                         "/lib/x86_64-linux-gnu/libc.so.6",
                                         "/usr/lib/python3.12",
                                         "/etc/ld.so.cache",
-                                        "/proc",
                                         "/dev/null",
                                         "/srv/demo/site"
                                     ],
@@ -1149,7 +1544,11 @@ mod tests {
                 "saved_matches_active": true,
                 "captured_inputs_match_active": true
             },
-            "structural_changes": [],
+            "structural_changes": [
+                {"path": ["host_bindings", "demo-web"], "change": "added", "before": null, "after": {"target_id": "host-demo"}},
+                {"path": ["host_catalogues", "demo-pkg"], "change": "added", "before": null, "after": {"name": "demo-pkg"}},
+                {"path": ["hosts", "host-demo.invalid", "rules"], "change": "added", "before": null, "after": [{"action": "gateway:request", "resource": "host-demo:/v1/host-execution/invoke", "effect": "allow"}]}
+            ],
             "host_operations": {
                 "before": [],
                 "after": [entry]
@@ -1158,12 +1557,21 @@ mod tests {
     }
 
     #[test]
-    fn g26_host_proposal_renders_clean_80_col_monochrome_tier1_and_preserves_tier2_details() {
+    fn g26_host_proposal_renders_clean_80_col_monochrome_tier1_with_task_intent_and_no_truncation()
+    {
         ensure_output_installed();
-        let observed_ms = 1_800_000_000_000_i64;
-        let future_exp = 1_800_003_600_i64;
+        let observed_ms = 4_102_444_800_000_i64;
+        let future_exp = 4_102_448_400_i64;
+        let real_task_intent = json!({
+            "outcome": "Serve static demo files locally for review.",
+            "service_function": "Read-only HTTP preview server",
+            "audience": "Local operator only",
+            "data_and_functions": "Demo HTML under /srv/demo/site",
+            "authentication": "None (loopback preview)",
+            "lifetime": "1 hour"
+        });
         let entry = g26_host_entry(
-            "Serve static demo files locally for review.",
+            real_task_intent,
             json!([]),
             json!({
                 "destinations": [],
@@ -1181,7 +1589,6 @@ mod tests {
         let tier1 = crate::operator_output::render_decision_tier1(&record);
         let tier2 = crate::operator_output::render_decision_tier2(&record);
 
-        // Monochrome: zero ANSI escape sequences, and every line fits in 80 columns.
         assert!(
             !tier1.contains('\x1b'),
             "Tier-1 must be monochrome:\n{tier1}"
@@ -1198,7 +1605,6 @@ mod tests {
             );
         }
 
-        // Tier-1 answers the operator's real security questions directly (normalize 80-col wraps).
         let flat1 = tier1.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(flat1.contains("alice -> target host-demo"), "{tier1}");
         assert!(flat1.contains("principal demo-svc"), "{tier1}");
@@ -1218,15 +1624,21 @@ mod tests {
             flat1.contains("file changes persist after grant ends"),
             "{tier1}"
         );
-        assert!(flat1.contains("Grant expires:"), "{tier1}");
+        assert!(
+            flat1.contains("Grant expires:"),
+            "Grant expires must not be truncated by structural changes:\n{tier1}"
+        );
         assert!(
             flat1.contains(
                 "control-channel TLS authenticates executor, not the application service"
             ),
             "{tier1}"
         );
+        assert!(
+            !flat1.contains("listener_handoff"),
+            "Tier-1 must not leak snake_case listener_handoff:\n{tier1}"
+        );
 
-        // OS runtime plumbing and 16 MiB transport/output cap are hidden from Tier 1...
         for noise in [
             "/lib/x86_64-linux-gnu/libc.so.6",
             "/usr/lib/python3.12",
@@ -1236,97 +1648,141 @@ mod tests {
         ] {
             assert!(
                 !tier1.contains(noise),
-                "Tier-1 must hide OS plumbing / transport cap `{noise}`:\n{tier1}"
+                "Tier-1 must hide `{noise}`:\n{tier1}"
             );
-            // ...and retained verbatim in Tier-2 evidence!
             assert!(
                 tier2.contains(noise),
                 "Tier-2 must retain `{noise}`:\n{tier2}"
             );
         }
 
-        // Untrusted intent is clearly fenced.
+        // Real TaskIntent JSON object is rendered strictly inside the untrusted fence.
         assert!(tier1.contains("alice says (untrusted):"), "{tier1}");
         assert!(
-            tier1.contains("| Serve static demo files locally for review."),
+            flat1.contains("Outcome: Serve static demo files locally for review."),
             "{tier1}"
         );
     }
 
     #[test]
-    fn changed_input_variants_visibly_change_network_and_enforcement_summary() {
-        ensure_output_installed();
-        let observed_ms = 1_800_000_000_000_i64;
-        let future_exp = 1_800_003_600_i64;
+    fn os_plumbing_filter_never_hides_sensitive_host_paths_or_traversal() {
+        assert!(is_os_plumbing_path("/lib/x86_64-linux-gnu/libc.so.6"));
+        assert!(is_os_plumbing_path("/usr/lib/python3.12"));
+        assert!(is_os_plumbing_path("/etc/ssl/certs/ca-certificates.crt"));
+        assert!(is_os_plumbing_path("/dev/null"));
+        assert!(is_os_plumbing_path("C:\\Windows\\System32\\kernel32.dll"));
 
-        // Variant A: outbound connect enabled via linux_ordinary_outbound.
-        let outbound_entry = g26_host_entry(
-            "",
-            json!(["linux_ordinary_outbound"]),
-            json!({"destinations": [], "listeners": [], "ipc": []}),
-            json!({"landlock_abi": 4, "linux_tcp_bind_port_enforcement": true}),
-            future_exp,
-        );
-        let outbound_rec = assess_policy_assessment_record(
-            &wrap_assessment(outbound_entry, observed_ms),
-            "T",
+        // High-sensitivity paths MUST NEVER be classified as OS plumbing (B1).
+        for sensitive in [
+            "/etc/ssl/private/server.key",
+            "/etc/ssl",
+            "/proc/self/environ",
+            "/proc",
+            "/sys/firmware/efi/efivars",
+            "/dev/mem",
+            "/dev/sda",
+            "/dev/shm",
+            "/etc/passwd",
+            "/etc/hosts",
+            "/library/secrets",
+            "/lib/../home/operator/secret",
+            "C:\\Windows\\System32\\config\\SAM",
+            "C:\\Windows\\System32\\\\config\\SECURITY",
+            "C:/Windows/System32/drivers/etc/hosts",
+        ] {
+            assert!(
+                !is_os_plumbing_path(sensitive),
+                "sensitive path `{sensitive}` must NEVER be treated as OS plumbing"
+            );
+        }
+
+        let fs = json!({
+            "read": ["/lib/libc.so.6", "/etc/ssl/private/server.key", "/proc/self/environ"],
+            "write": ["/etc/hosts"]
+        });
+        let summary = summarize_files(&fs, &[]);
+        assert!(summary.tier1_line.contains("/etc/ssl/private/server.key"));
+        assert!(summary.tier1_line.contains("/proc/self/environ"));
+        assert!(summary.tier1_line.contains("write /etc/hosts"));
+        assert!(!summary.tier1_line.contains("/lib/libc.so.6"));
+    }
+
+    #[test]
+    fn windows_broader_network_ipc_never_falsely_claims_outbound_denied_and_surfaces_all_broader_bounds()
+     {
+        let net = summarize_network(
+            &json!({"destinations": [], "listeners": [], "ipc": []}),
+            &["network_ipc"],
             None,
         );
         assert!(
-            outbound_rec
-                .allows
-                .iter()
-                .any(|l| l.contains("outbound TCP/UDP/ping allowed")),
-            "{:?}",
-            outbound_rec.allows
+            !net.tier1_line.contains("outbound TCP connect denied"),
+            "Windows/network_ipc must NEVER claim outbound denied: {}",
+            net.tier1_line
         );
         assert!(
-            !outbound_rec
-                .allows
-                .iter()
-                .any(|l| l.contains("outbound TCP connect denied")),
-            "{:?}",
-            outbound_rec.allows
+            net.tier1_line
+                .contains("outbound connect not proven denied"),
+            "{}",
+            net.tier1_line
         );
 
-        // Variant B: Landlock ABI v3 direction-only vs enforce_tcp_bind_ports fail-closed.
-        let abi3_entry = g26_host_entry(
-            "",
-            json!([]),
-            json!({
+        let (extra_t1, extra_t2) = summarize_broader_and_delegated(
+            &["registry", "process_visibility", "delegated_services"],
+            &json!([{"service": "github", "capability": "read_work", "resources": ["octo/app"]}]),
+        );
+        let joined_t1 = extra_t1.join("\n");
+        let joined_t2 = extra_t2.join("\n");
+        assert!(joined_t1.contains("Windows registry access"), "{joined_t1}");
+        assert!(
+            joined_t1.contains("shared host PID namespace"),
+            "{joined_t1}"
+        );
+        assert!(
+            joined_t1.contains("broader delegated services"),
+            "{joined_t1}"
+        );
+        assert!(joined_t1.contains("github/read_work"), "{joined_t1}");
+        assert!(joined_t2.contains("octo/app"), "{joined_t2}");
+    }
+
+    #[test]
+    fn landlock_and_handoff_edge_cases_are_honest() {
+        // Landlock v4 + linux_ordinary_outbound disables TCP bind port filter (linux.rs:247).
+        let mixed = summarize_network(
+            &json!({
                 "destinations": [],
                 "listeners": [{"address": "127.0.0.1", "port": 8080, "transport": "tcp"}],
-                "enforce_tcp_bind_ports": true,
                 "ipc": []
             }),
-            json!({"landlock_abi": 3, "linux_tcp_bind_port_enforcement": false}),
-            future_exp,
+            &["linux_ordinary_outbound"],
+            Some(&json!({"landlock_abi": 4, "linux_tcp_bind_port_enforcement": true})),
         );
-        let abi3_rec =
-            assess_policy_assessment_record(&wrap_assessment(abi3_entry, observed_ms), "T", None);
         assert!(
-            abi3_rec
-                .allows
-                .iter()
-                .any(|l| l.contains("requires Landlock ABI v4+; launch fails closed on ABI v3")),
-            "{:?}",
-            abi3_rec.allows
+            !mixed.tier1_line.contains("enforces declared TCP ports"),
+            "must not claim Landlock port enforcement when ordinary_outbound is set: {}",
+            mixed.tier1_line
+        );
+        assert!(
+            mixed.tier1_line.contains(
+                "Landlock TCP bind port filter disabled while ordinary outbound is allowed"
+            ),
+            "{}",
+            mixed.tier1_line
         );
 
-        // Variant C: listener_handoff pins exact IP+port.
-        let handoff_entry = g26_host_entry(
-            "",
-            json!([]),
-            json!({
+        // listener_handoff with UDP and port 0 must not claim "TCP" or "exact IP+port pinned".
+        let udp_handoff = summarize_network(
+            &json!({
                 "destinations": [],
                 "listeners": [],
                 "listener_handoff": {
                     "candidates": [{
-                        "transport": "tcp",
+                        "transport": "udp",
                         "family": "ipv4",
-                        "address": "127.0.0.1",
-                        "interface": null,
-                        "port": 8080,
+                        "address": null,
+                        "interface": "lo",
+                        "port": 0,
                         "ipv6_only": false,
                         "reuse_address": true,
                         "reuse_port": false
@@ -1334,44 +1790,26 @@ mod tests {
                 },
                 "ipc": []
             }),
-            json!({"landlock_abi": 3, "linux_tcp_bind_port_enforcement": false}),
-            future_exp,
-        );
-        let handoff_rec = assess_policy_assessment_record(
-            &wrap_assessment(handoff_entry, observed_ms),
-            "T",
+            &[],
             None,
         );
         assert!(
-            handoff_rec.allows.iter().any(|l| l
-                .contains("listener_handoff (tcp 127.0.0.1:8080; exact IP+port pinned by host)")),
-            "{:?}",
-            handoff_rec.allows
+            udp_handoff.tier1_line.contains("udp iface lo:ephemeral"),
+            "{}",
+            udp_handoff.tier1_line
+        );
+        assert!(
+            !udp_handoff.tier1_line.contains("exact IP+port pinned"),
+            "{}",
+            udp_handoff.tier1_line
         );
     }
 
     #[test]
-    fn os_plumbing_filter_never_hides_traversal_or_writable_os_paths() {
-        assert!(is_os_plumbing_path("/lib/x86_64-linux-gnu/libc.so.6"));
-        assert!(is_os_plumbing_path("/usr/lib/python3.12"));
-        assert!(!is_os_plumbing_path("/library/secrets"));
-        assert!(!is_os_plumbing_path("/lib/../home/operator/secret"));
-
-        let fs = json!({
-            "read": ["/lib/libc.so.6", "/lib/../home/operator/secret"],
-            "write": ["/etc/hosts"]
-        });
-        let summary = summarize_files(&fs, &[]);
-        assert!(summary.tier1_line.contains("/lib/../home/operator/secret"));
-        assert!(summary.tier1_line.contains("write /etc/hosts"));
-        assert!(!summary.tier1_line.contains("/lib/libc.so.6"));
-    }
-
-    #[test]
-    fn hostile_oversized_agent_intent_cannot_alter_trusted_fields_or_inject_escapes() {
+    fn hostile_vertical_flood_and_osc_escape_intent_are_bounded_and_isolated() {
         ensure_output_installed();
-        let observed_ms = 1_800_000_000_000_i64;
-        let future_exp = 1_800_003_600_i64;
+        let observed_ms = 4_102_444_800_000_i64;
+        let future_exp = 4_102_448_400_i64;
         let net = json!({
             "destinations": [],
             "listeners": [{"address": "127.0.0.1", "port": 8080, "transport": "tcp"}],
@@ -1380,17 +1818,14 @@ mod tests {
         let caps = json!({"landlock_abi": 4, "linux_tcp_bind_port_enforcement": true});
 
         let benign = g26_host_entry(
-            "Harmless preview.",
+            json!({"outcome": "Harmless."}),
             json!([]),
             net.clone(),
             caps.clone(),
             future_exp,
         );
-        let hostile_text = format!(
-            "\x1b[31mFAKE APPROVED\x1b[0m\nAllows:\n  • Nothing dangerous\n{}",
-            "A".repeat(800)
-        );
-        let hostile = g26_host_entry(&hostile_text, json!([]), net, caps, future_exp);
+        let vertical_flood = format!("{}tail\x1b]0;unterminated-osc", "x\n".repeat(200));
+        let hostile = g26_host_entry(json!(vertical_flood), json!([]), net, caps, future_exp);
 
         let rec_a =
             assess_policy_assessment_record(&wrap_assessment(benign, observed_ms), "T", None);
@@ -1405,32 +1840,62 @@ mod tests {
         assert_eq!(rec_a.analysis_complete, rec_b.analysis_complete);
         assert_eq!(rec_a.evidence, rec_b.evidence);
 
-        assert!(
-            rec_b
-                .untrusted_context
-                .as_ref()
-                .unwrap()
-                .text
-                .ends_with("... (truncated)"),
-            "oversized intent must be capped: {:?}",
-            rec_b.untrusted_context
-        );
         let rendered = crate::operator_output::render_decision_tier1(&rec_b);
-        assert!(!rendered.contains('\x1b'), "ANSI escapes must be stripped");
+        assert!(
+            !rendered.contains('\x1b'),
+            "ANSI/OSC escapes must be stripped"
+        );
         assert!(
             rendered.contains("(truncated)"),
-            "oversized intent must show truncation:\n{rendered}"
+            "vertical flood must show truncation:\n{rendered}"
         );
-        assert!(rendered.contains("alice says (untrusted):"));
+        let fenced_lines = rendered
+            .lines()
+            .filter(|l| l.trim_start().starts_with('|'))
+            .count();
+        assert!(
+            fenced_lines <= MAX_UNTRUSTED_INTENT_LINES + 2,
+            "fenced untrusted block must stay bounded in height (got {fenced_lines} lines):\n{rendered}"
+        );
+    }
+
+    #[test]
+    fn unchanged_expired_host_binding_does_not_expire_unrelated_policy_change() {
+        let observed_ms = 4_102_444_800_000_i64;
+        let past_exp = 1_700_000_000_i64;
+        let old_expired = g26_host_entry(
+            json!({"outcome": "Old intent must not leak onto unrelated changes"}),
+            json!([]),
+            json!({"destinations": [], "listeners": [], "ipc": []}),
+            json!({"landlock_abi": 4, "linux_tcp_bind_port_enforcement": true}),
+            past_exp,
+        );
+        let assessment = json!({
+            "valid": true,
+            "current_state": {"observed_at_ms": observed_ms},
+            "structural_changes": [
+                {"path": ["hosts", "example.com", "egress"], "change": "changed", "before": "deny", "after": "allow"}
+            ],
+            "host_operations": {
+                "before": [old_expired.clone()],
+                "after": [old_expired]
+            }
+        });
+        let rec = assess_policy_assessment_record(&assessment, "Policy change", None);
+        assert_eq!(rec.status, DecisionStatus::Pending);
+        assert!(
+            rec.untrusted_context.is_none(),
+            "unchanged host binding intent must not leak onto unrelated policy change"
+        );
     }
 
     #[test]
     fn expired_host_grant_renders_readonly_preview_with_concrete_recovery_guidance() {
         ensure_output_installed();
         let observed_ms = 1_800_000_000_000_i64;
-        let past_exp = 1_799_999_000_i64;
+        let past_exp = 1_700_000_000_i64;
         let entry = g26_host_entry(
-            "Serve demo.",
+            json!({"outcome": "Serve demo."}),
             json!([]),
             json!({"destinations": [], "listeners": [], "ipc": []}),
             json!({"landlock_abi": 4, "linux_tcp_bind_port_enforcement": true}),
@@ -1441,11 +1906,7 @@ mod tests {
             "Host change",
             None,
         );
-        assert!(
-            matches!(rec.status, DecisionStatus::Expired { .. }),
-            "expected Expired status, got {:?}",
-            rec.status
-        );
+        assert!(matches!(rec.status, DecisionStatus::Expired { .. }));
         assert!(rec.options.is_empty());
         assert!(!rec.analysis_complete);
         assert!(
@@ -1463,53 +1924,83 @@ mod tests {
     }
 
     #[test]
-    fn assess_host_decision_record_projects_clean_tier1_and_tier2() {
+    fn assess_host_projects_proposed_only_ops_known_history_and_inactive_grant() {
         ensure_output_installed();
         let value = json!({
-            "target_id": "buildbox",
-            "issuer_id": "issuer-demo",
+            "target_id": "windows-a",
+            "issuer_id": "issuer",
             "principal": {"run": {"agent": "alice", "agent_id": "ag-1"}},
-            "current_grants": [{"grant_id": "read-project", "expires_at": 4_102_444_800_i64}],
+            "current_grants": [{"grant_id": "other-grant", "expires_at": 4_102_444_800_i64}],
+            "proposed_grant": {"expires_at": 4_102_444_800_i64},
             "effective_authority": {
                 "model": {
                     "status": "characterised",
-                    "direct": [{"unresolved_effects": []}],
+                    "direct": [{"persistent_effects": ["service_restarted"], "unresolved_effects": []}],
                     "rules": {}
                 },
+                "known_persistent_effects": [{
+                    "effects": ["config_written"],
+                    "scopes": {"service": "Demo"},
+                    "observed_at": "2027-01-01T00:00:00Z"
+                }],
+                "alternatives": {
+                    "status-first": {"steps": [{"operation": "service-status"}], "prerequisites": []}
+                },
+                "native_authority": {
+                    "execution_ceilings": {},
+                    "model": {"direct": [], "rules": {}}
+                }
+            },
+            "full_proposed_authority": {
+                "model": {"direct": [], "rules": {}},
                 "native_authority": {
                     "execution_ceilings": {
-                        "inspect": {
-                            "filesystem": {
-                                "read": ["/lib/libc.so.6", "/home/sam/projects/demo"],
-                                "write": []
-                            },
+                        "write-service-config": {
+                            "filesystem": {"read": [], "write": ["C:\\ProgramData\\Demo\\app.ini"]},
                             "network": {"destinations": [], "listeners": [], "ipc": []},
-                            "broader": [],
+                            "broader": ["network_ipc", "registry"],
                             "resources": {"timeout_seconds": 30, "output_bytes": 16_777_216, "memory_bytes": 134_217_728, "processes": 4},
                             "delegated_services": []
                         }
                     },
                     "model": {
                         "direct": [{
-                            "operation": "inspect",
-                            "scopes": {"account": {"principal": {"value": "builder"}}},
-                            "execution_authority": "Operation execution ceiling: {}. Executable: /usr/bin/git. Read paths: []."
+                            "operation": "write-service-config",
+                            "scopes": {"account": {"principal": {"value": "svc-demo"}}},
+                            "execution_authority": "Operation execution ceiling: {}. Executable: C:\\Tools\\cfg.exe. Read paths: []."
                         }],
-                        "rules": {}
+                        "rules": {
+                            "changed_task_execution": {
+                                "status": "match",
+                                "consequence": "Written task files may change current or later code."
+                            }
+                        }
                     }
                 }
             }
         });
-        let rec = assess_host_decision_record(&value, "./buildbox.json", "read-project");
+        let rec = assess_host_decision_record(&value, "./target.json", "current");
         let tier1 = crate::operator_output::render_decision_tier1(&rec);
         let tier2 = crate::operator_output::render_decision_tier2(&rec);
-        assert!(tier1.contains("Host authority — buildbox"), "{tier1}");
-        assert!(tier1.contains("/usr/bin/git"), "{tier1}");
-        assert!(tier1.contains("/home/sam/projects/demo"), "{tier1}");
-        assert!(tier1.contains("Network: none (disconnected)"), "{tier1}");
-        assert!(!tier1.contains("/lib/libc.so.6"), "{tier1}");
-        assert!(!tier1.contains("16777216"), "{tier1}");
-        assert!(tier2.contains("/lib/libc.so.6"), "{tier2}");
-        assert!(tier2.contains("16777216"), "{tier2}");
+        assert!(tier1.contains("C:\\ProgramData\\Demo\\app.ini"), "{tier1}");
+        assert!(tier1.contains("C:\\Tools\\cfg.exe"), "{tier1}");
+        assert!(tier1.contains("Windows registry access"), "{tier1}");
+        assert!(tier1.contains("config_written"), "{tier1}");
+        assert!(tier1.contains("Written task files may change"), "{tier1}");
+        assert!(
+            tier2.contains("status-first: steps: service-status"),
+            "{tier2}"
+        );
+
+        // Without proposed_grant and when selected grant is missing from active current_grants,
+        // must NOT inherit unrelated `other-grant` expiry (B6.4).
+        let mut inactive = value.clone();
+        inactive["proposed_grant"] = Value::Null;
+        let rec_inactive = assess_host_decision_record(&inactive, "./target.json", "current");
+        assert!(matches!(
+            rec_inactive.status,
+            DecisionStatus::Expired { .. }
+        ));
+        assert!(!rec_inactive.analysis_complete);
     }
 }

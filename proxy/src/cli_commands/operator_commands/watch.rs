@@ -64,6 +64,7 @@ enum ApprovalMode {
         option_id: Option<String>,
         label: String,
     },
+    ReadOnly,
 }
 
 fn active_work_items(view: &Value) -> Vec<safeyolo_proxy::coord_rooms::work::ActiveWorkItem> {
@@ -82,6 +83,13 @@ fn available_options(view: &Value) -> Vec<&Value> {
 }
 
 fn approval_mode(view: &Value, now_local: OffsetDateTime) -> ApprovalMode {
+    let record_status = extract_decision_record(view).status;
+    if !matches!(
+        record_status,
+        DecisionStatus::Pending | DecisionStatus::Challenged
+    ) {
+        return ApprovalMode::ReadOnly;
+    }
     let kind = view["action"]["kind"].as_str().unwrap_or("");
     let available = available_options(view);
     let active_work = active_work_items(view);
@@ -317,6 +325,9 @@ fn render_interactive_card(
             )
             .unwrap();
         }
+        ApprovalMode::ReadOnly => {
+            writeln!(output, "  [d] Details   [l] Later   [q] Quit").unwrap();
+        }
     }
     output.push_str(&message("choice_prompt", &[]));
     output
@@ -356,6 +367,7 @@ fn invalid_message(mode: &ApprovalMode) -> String {
             (true, true) => "1, 2, 3, a, w, b, t (or a duration like 2h/1d), r, d, l or q",
         },
         ApprovalMode::Fixed { .. } => "a, r, d, l or q",
+        ApprovalMode::ReadOnly => "d, l or q",
     };
     message("invalid", &[("choices", choices)])
 }
@@ -764,6 +776,7 @@ fn resolve_preset_decision(
             expires_at: None,
             work_id: None,
         })),
+        ApprovalMode::ReadOnly => Ok(None),
     }
 }
 
@@ -853,7 +866,7 @@ fn resolve_custom_decision(
                 work_id: None,
             }))
         }
-        ApprovalMode::Fixed { .. } => Ok(None),
+        ApprovalMode::Fixed { .. } | ApprovalMode::ReadOnly => Ok(None),
     }
 }
 
@@ -950,110 +963,111 @@ fn review(
             continue;
         }
 
-        let planned: Option<PlannedDecision> = if answer == "r" {
-            Some(PlannedDecision {
-                decision: "reject",
-                option: None,
-                expires_at: None,
-                work_id: None,
-            })
-        } else if answer == "b"
-            && matches!(
-                &mode,
-                ApprovalMode::TimedOrAlways {
-                    has_bind_only: true,
-                    ..
+        let planned: Option<PlannedDecision> =
+            if answer == "r" && !matches!(mode, ApprovalMode::ReadOnly) {
+                Some(PlannedDecision {
+                    decision: "reject",
+                    option: None,
+                    expires_at: None,
+                    work_id: None,
+                })
+            } else if answer == "b"
+                && matches!(
+                    &mode,
+                    ApprovalMode::TimedOrAlways {
+                        has_bind_only: true,
+                        ..
+                    }
+                )
+            {
+                Some(PlannedDecision {
+                    decision: "approve",
+                    option: Some("bind_only".into()),
+                    expires_at: None,
+                    work_id: None,
+                })
+            } else if answer == "w"
+                && match &mode {
+                    ApprovalMode::RiskyRoute { active_work, .. }
+                    | ApprovalMode::TimedOrAlways { active_work, .. } => !active_work.is_empty(),
+                    ApprovalMode::Fixed { .. } | ApprovalMode::ReadOnly => false,
                 }
-            )
-        {
-            Some(PlannedDecision {
-                decision: "approve",
-                option: Some("bind_only".into()),
-                expires_at: None,
-                work_id: None,
-            })
-        } else if answer == "w"
-            && match &mode {
-                ApprovalMode::RiskyRoute { active_work, .. }
-                | ApprovalMode::TimedOrAlways { active_work, .. } => !active_work.is_empty(),
-                ApprovalMode::Fixed { .. } => false,
-            }
-        {
-            match resolve_work_decision(&mode, editor)? {
-                Some(plan) => Some(plan),
-                None => {
-                    print!("{}", message("choice_prompt", &[]));
-                    std::io::stdout().flush()?;
-                    continue;
+            {
+                match resolve_work_decision(&mode, editor)? {
+                    Some(plan) => Some(plan),
+                    None => {
+                        print!("{}", message("choice_prompt", &[]));
+                        std::io::stdout().flush()?;
+                        continue;
+                    }
                 }
-            }
-        } else if answer == "t"
-            && matches!(
+            } else if answer == "t"
+                && matches!(
+                    mode,
+                    ApprovalMode::RiskyRoute { .. } | ApprovalMode::TimedOrAlways { .. }
+                )
+            {
+                match prompt_custom_expiry(editor, None)?
+                    .map(|parsed| resolve_custom_decision(&mode, parsed, editor))
+                    .transpose()?
+                    .flatten()
+                {
+                    Some(plan) => Some(plan),
+                    None => {
+                        print!("{}", message("choice_prompt", &[]));
+                        std::io::stdout().flush()?;
+                        continue;
+                    }
+                }
+            } else if let Some(preset) = match &mode {
+                ApprovalMode::RiskyRoute { presets, .. }
+                | ApprovalMode::TimedOrAlways { presets, .. } => {
+                    presets.iter().find(|p| p.key == answer).cloned()
+                }
+                ApprovalMode::Fixed { .. } | ApprovalMode::ReadOnly => None,
+            } {
+                match resolve_preset_decision(&mode, &preset, editor)? {
+                    Some(plan) => Some(plan),
+                    None => {
+                        print!("{}", message("choice_prompt", &[]));
+                        std::io::stdout().flush()?;
+                        continue;
+                    }
+                }
+            } else if answer == "a" && matches!(mode, ApprovalMode::Fixed { .. }) {
+                let ApprovalMode::Fixed { option_id, .. } = &mode else {
+                    unreachable!()
+                };
+                Some(PlannedDecision {
+                    decision: "approve",
+                    option: option_id.clone(),
+                    expires_at: None,
+                    work_id: None,
+                })
+            } else if matches!(
                 mode,
                 ApprovalMode::RiskyRoute { .. } | ApprovalMode::TimedOrAlways { .. }
-            )
-        {
-            match prompt_custom_expiry(editor, None)?
-                .map(|parsed| resolve_custom_decision(&mode, parsed, editor))
-                .transpose()?
-                .flatten()
+            ) && parse_duration_seconds(&answer).is_some()
             {
-                Some(plan) => Some(plan),
-                None => {
-                    print!("{}", message("choice_prompt", &[]));
-                    std::io::stdout().flush()?;
-                    continue;
+                // Direct human duration shorthand (e.g. `30m`, `6h`, `1d`, `7d`) from #2258.
+                match prompt_custom_expiry(editor, Some(&answer))?
+                    .map(|parsed| resolve_custom_decision(&mode, parsed, editor))
+                    .transpose()?
+                    .flatten()
+                {
+                    Some(plan) => Some(plan),
+                    None => {
+                        print!("{}", message("choice_prompt", &[]));
+                        std::io::stdout().flush()?;
+                        continue;
+                    }
                 }
-            }
-        } else if let Some(preset) = match &mode {
-            ApprovalMode::RiskyRoute { presets, .. }
-            | ApprovalMode::TimedOrAlways { presets, .. } => {
-                presets.iter().find(|p| p.key == answer).cloned()
-            }
-            ApprovalMode::Fixed { .. } => None,
-        } {
-            match resolve_preset_decision(&mode, &preset, editor)? {
-                Some(plan) => Some(plan),
-                None => {
-                    print!("{}", message("choice_prompt", &[]));
-                    std::io::stdout().flush()?;
-                    continue;
-                }
-            }
-        } else if answer == "a" && matches!(mode, ApprovalMode::Fixed { .. }) {
-            let ApprovalMode::Fixed { option_id, .. } = &mode else {
-                unreachable!()
+            } else {
+                println!("{}", invalid_message(&mode));
+                print!("{}", message("choice_prompt", &[]));
+                std::io::stdout().flush()?;
+                continue;
             };
-            Some(PlannedDecision {
-                decision: "approve",
-                option: option_id.clone(),
-                expires_at: None,
-                work_id: None,
-            })
-        } else if matches!(
-            mode,
-            ApprovalMode::RiskyRoute { .. } | ApprovalMode::TimedOrAlways { .. }
-        ) && parse_duration_seconds(&answer).is_some()
-        {
-            // Direct human duration shorthand (e.g. `30m`, `6h`, `1d`, `7d`) from #2258.
-            match prompt_custom_expiry(editor, Some(&answer))?
-                .map(|parsed| resolve_custom_decision(&mode, parsed, editor))
-                .transpose()?
-                .flatten()
-            {
-                Some(plan) => Some(plan),
-                None => {
-                    print!("{}", message("choice_prompt", &[]));
-                    std::io::stdout().flush()?;
-                    continue;
-                }
-            }
-        } else {
-            println!("{}", invalid_message(&mode));
-            print!("{}", message("choice_prompt", &[]));
-            std::io::stdout().flush()?;
-            continue;
-        };
 
         let Some(planned) = planned else {
             println!("{}", invalid_message(&mode));
@@ -1776,5 +1790,48 @@ mod tests {
             invalid_message(&approval_mode(&view, monday_morning())).contains("b,"),
             "invalid choices should advertise b when bind_only option exists"
         );
+    }
+
+    #[test]
+    fn watch_card_treats_expired_decision_record_as_readonly() {
+        ensure_output_installed();
+        let view = json!({
+            "approval_id": "apr-expired-host-1",
+            "status": "pending",
+            "agent": "alice",
+            "action": {"kind": "policy_change", "agent": "alice"},
+            "options": [{"id": "apply", "status": "available", "effect": "Adopt policy"}],
+            "decision_record": {
+                "decision_id": "dig-1",
+                "model_version": "safeyolo.decision-record/v1",
+                "evaluated_at_rfc3339": "2027-01-01T00:00:00Z",
+                "status": {"kind": "expired", "ended_at": "2026-12-31T23:00:00Z"},
+                "title": "Policy change",
+                "subject": {"kind": "policy_diff", "changed_sections": ["host operations"], "exact_diff_available": false},
+                "allows": ["Host binding added — demo-web"],
+                "consequences": [],
+                "conflicts": [],
+                "gaps": [],
+                "analysis_complete": false,
+                "options": [],
+                "acknowledgment": {},
+                "evidence": {
+                    "before_summary": "before",
+                    "after_summary": "after"
+                }
+            }
+        });
+        let mode = approval_mode(&view, monday_morning());
+        assert!(matches!(mode, ApprovalMode::ReadOnly), "{mode:?}");
+        let card = render_interactive_card(&view, Some(1), monday_morning());
+        assert!(
+            !card.contains("[a]"),
+            "expired card must not offer [a]:\n{card}"
+        );
+        assert!(
+            !card.contains("[r]"),
+            "expired card must not offer [r]:\n{card}"
+        );
+        assert!(card.contains("[d] Details"), "{card}");
     }
 }
