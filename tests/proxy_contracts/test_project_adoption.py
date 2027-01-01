@@ -244,7 +244,8 @@ def test_terminal_review_has_selected_scope_full_diff_and_no_permission_prompt(i
         output = until(b"Reject or defer through approvals.", timeout=30)
         assert process.wait(timeout=10) == 0
     assert b"Selected deployment" in output and b"alice" in output
-    assert b"inherited.test" in output and b"exact diff" in output
+    assert b"Policy candidate assessment" in output and b"project.test" in output
+    assert b"Changes:" in output and b"Allows:" in output
     assert instance.policy.read_text() == BASE
 
 

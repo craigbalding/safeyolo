@@ -821,7 +821,7 @@ class TestCliDiscovery:
         assert "-- COMMAND [ARGUMENTS...]" in run
         assert "Example\n  safeyolo instance run --ephemeral -- safeyolo status" in run
         approvals = " ".join(discovery_cli(absent, "approvals", "approve", "--help").split())
-        assert "--option ID" in approvals and "persistent credential approval changes shared policy" in approvals
+        assert "--option ID" in approvals and "--until TIME" in approvals and "--for-work WORK_ID" in approvals
         assert "Logs connection/request" not in approvals
 
     def test_forwarded_program_help_reaches_agent_lookup_instead_of_cli_help(self, tmp_path):
