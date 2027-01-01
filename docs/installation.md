@@ -325,8 +325,8 @@ Enter at the host controls returns to Claude. `q` exits the client and retains
 state. Stop agents separately when finished. See [agent launchers](agent-launchers.md)
 for other supported terminals and [the operator guide](operator-guide.md) for
 explicit inspection/recovery controls. Credential approval persistently allows
-the selected fingerprints to the displayed destination for all current and
-future agents in this instance, subject to network policy. The tested
+the selected fingerprints to the displayed destination for the requesting agent,
+subject to network policy. The tested
 destination was `api.anthropic.com`. Network approval instead grants reusable
 access for the selected agent to the displayed host and port. Reject or leave
 a request unchanged to keep it blocked.

@@ -56,7 +56,6 @@ enum ApprovalMode {
         presets: Vec<CalendarPreset>,
         base_option: Option<String>,
         credentials: Vec<String>,
-        always_scope_note: Option<String>,
     },
     Fixed {
         option_id: Option<String>,
@@ -90,7 +89,6 @@ fn approval_mode(view: &Value, now_local: OffsetDateTime) -> ApprovalMode {
                 presets: presets_for(now_local, false, WorkHours::default()),
                 base_option: Some("remembered".into()),
                 credentials: Vec::new(),
-                always_scope_note: None,
             };
         }
         if has_once {
@@ -121,13 +119,10 @@ fn approval_mode(view: &Value, now_local: OffsetDateTime) -> ApprovalMode {
                 .map(str::to_owned)
         };
         if base_option.is_some() || !credentials.is_empty() {
-            let always_scope_note = (kind == "credential_allow")
-                .then(|| "Applies to all agents on this instance".to_owned());
             return ApprovalMode::TimedOrAlways {
                 presets: presets_for(now_local, false, WorkHours::default()),
                 base_option,
                 credentials,
-                always_scope_note,
             };
         }
     }
@@ -249,20 +244,13 @@ fn render_interactive_card(
             )
             .unwrap();
         }
-        ApprovalMode::TimedOrAlways {
-            presets,
-            always_scope_note,
-            ..
-        } => {
+        ApprovalMode::TimedOrAlways { presets, .. } => {
             let line1 = presets
                 .iter()
                 .map(|p| format!("[{}] {}", p.key, p.label))
                 .collect::<Vec<_>>()
                 .join("   ");
             writeln!(output, "  {line1}").unwrap();
-            if let Some(note) = always_scope_note {
-                writeln!(output, "  Note: [a] Always — {note}").unwrap();
-            }
             writeln!(
                 output,
                 "  [t] Other...   [r] Reject   [d] Details   [l] Later   [q] Quit"
@@ -1373,18 +1361,17 @@ mod tests {
         let ApprovalMode::TimedOrAlways {
             presets,
             base_option,
-            always_scope_note,
             ..
         } = mode
         else {
             panic!("expected TimedOrAlways mode");
         };
         assert_eq!(base_option.as_deref(), Some("persistent"));
+        safeyolo_operator_output::install();
+        let card = render_interactive_card(&view, Some(1), monday_morning());
         assert!(
-            always_scope_note
-                .as_deref()
-                .unwrap_or("")
-                .contains("all agents")
+            !card.to_ascii_lowercase().contains("all agents"),
+            "per-agent credential_allow must not display an instance-wide scope warning:\n{card}"
         );
         let labels: Vec<&str> = presets.iter().map(|p| p.label.as_str()).collect();
         assert_eq!(

@@ -1142,7 +1142,8 @@ pub async fn bind_credentials(
     let action = json!({"kind":"credential_allow","agent":agent,"agent_id":agent_id,
         "run":run,"host":request.host,"credentials":credentials,"credential_observations":credential_observations});
     let effect = format!(
-        "Allow these credential fingerprints to {} for all agents in this instance, including future agents. This changes shared persistent policy until explicitly removed. Existing network rules still apply.",
+        "Allow {} to send these credential fingerprints to {} until explicitly removed. Existing network rules still apply.",
+        crate::network_guard::sanitize(agent),
         crate::network_guard::sanitize(request.host)
     );
     let authority = Authority {
@@ -1161,7 +1162,7 @@ pub async fn bind_credentials(
                 parameters: Value::Null,
             },
             run_option(
-                "Allow only the worker's current run to send these exact fingerprints to this destination. All ports, methods and paths at this host are included. Network and service controls remain. This does not change shared baseline credential approval.",
+                "Allow only the worker's current run to send these exact fingerprints to this destination. All ports, methods and paths at this host are included. Network and service controls remain. This does not change persistent per-agent credential policy.",
             ),
         ],
         expires_at: None,
@@ -1202,6 +1203,7 @@ pub fn correlate_credential(policy: &Policy, event: &mut Event) {
     let Some(host) = event.host.as_deref() else {
         return;
     };
+    let agent = event.agent.as_deref();
     if let crate::circuits::CircuitValue::Object(fields) = &mut event.details {
         let id = fields
             .get("fingerprint")
@@ -1209,7 +1211,7 @@ pub fn correlate_credential(policy: &Policy, event: &mut Event) {
             .and_then(|value| {
                 value
                     .as_str()
-                    .and_then(|fingerprint| policy.credential_approval(host, fingerprint))
+                    .and_then(|fingerprint| policy.credential_approval(agent, host, fingerprint))
                     .map(str::to_owned)
             });
         if let Some(id) = id {
@@ -2154,22 +2156,30 @@ fn resolve_as_with_expiry(
                 fields.insert("approval_id", toml_edit::value(&record.approval_id));
                 record.result["scope"] = json!(scope);
             } else if action["kind"] == "credential_allow" {
+                let agent = action["agent"]
+                    .as_str()
+                    .filter(|agent| !agent.is_empty())
+                    .ok_or_else(|| invalid("agent unavailable"))?;
                 let host = action["host"].as_str().ok_or_else(|| invalid("credential destination unavailable"))?;
                 let fingerprints: Vec<String> = serde_json::from_value(action["credentials"].clone()).map_err(unavailable)?;
                 if let Some(expires_str) = &timed_expiry_str {
-                    let agent = action["agent"].as_str().ok_or_else(|| invalid("agent unavailable"))?;
                     let issued = issue_standing_timed_access(&policy, record, expires_str.clone())?;
                     document["agents"][agent]["credential_grants"][&record.approval_id] =
                         toml_edit::value(serde_json::to_string(&issued).map_err(unavailable)?);
+                    record.result["agent"] = json!(agent);
                     record.result["issued_access"] = json!(issued);
                     record.result["fingerprints"] = json!(fingerprints);
                     record.result["host"] = json!(host);
                     record.result["permission_count"] = json!(fingerprints.len());
                 } else {
-                    let count = super::insert_credentials(&mut document, host, &fingerprints)?;
-                    for fingerprint in &fingerprints {
-                        document["hosts"][host]["credential_approval_ids"][fingerprint] = toml_edit::value(&record.approval_id);
-                    }
+                    let count = super::insert_credentials_for_agent(
+                        &mut document,
+                        host,
+                        Some(agent),
+                        &fingerprints,
+                        Some(&record.approval_id),
+                    )?;
+                    record.result["agent"] = json!(agent);
                     record.result["fingerprints"] = json!(fingerprints);
                     record.result["host"] = json!(host);
                     record.result["permission_count"] = json!(count);

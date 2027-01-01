@@ -75,7 +75,8 @@ headers=["authorization"]
             if kind == "network":
                 assert b"Network access" in output and b"[a] Always" in output
             else:
-                assert b"Credential use" in output and b"Applies to all agents on this instance" in output
+                assert b"Credential use" in output and b"[a] Always" in output
+                assert b"Applies to all agents" not in output
                 assert b"first-launch-key" not in output
             key = OPERATOR_CLI["decisions"]["watch"]["approve" if decision == "approve" else "reject"]
             os.write(master, key.encode() + b"\n")
@@ -88,8 +89,8 @@ headers=["authorization"]
         else:
             assert (status, body) == (200, b"hello")
             other_status, _, _ = request(instance.paths["bob"], target, headers=headers)
-            assert other_status == (428 if kind == "network" else 200)
-            assert origin.accepts == (1 if kind == "network" else 2)
+            assert other_status == 428
+            assert origin.accepts == 1
 
 
 def test_credential_picker_does_not_attribute_old_requests_to_a_recreated_name(tmp_path):
@@ -1286,7 +1287,7 @@ def test_credential_retry_keeps_the_inspected_action(tmp_path, surface, window, 
             if window == "detail":
                 os.write(master, b"b\n")
                 until(prompt("watch", "choice_prompt"))
-            assert b"Credential use" in output and b"Applies to all agents on this instance" in output
+            assert b"Credential use" in output and b"Applies to all agents" not in output
             key = OPERATOR_CLI["decisions"]["watch"]["approve" if decision == "approve" else "reject"]
             os.write(master, key.encode() + b"\n")
             if surface == "inspect":
@@ -1349,7 +1350,7 @@ def test_credential_selection_retains_its_authority_and_rechecks_policy(tmp_path
                 assert origin.accepts == 0
                 assert request(instance.paths["alice"], target, headers=headers)[0] == 200
                 if change == "other_agent":
-                    assert request(instance.paths["bob"], target, headers=headers)[0] == 200
+                    assert request(instance.paths["bob"], target, headers=headers)[0] == 428
                 else:
                     assert request(instance.paths["alice"], changed_target, headers=changed_headers)[0] == 428
                 return
