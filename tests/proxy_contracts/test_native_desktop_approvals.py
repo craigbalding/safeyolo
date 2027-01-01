@@ -43,21 +43,16 @@ def test_typed_desktop_action_binds_approval_and_keeps_preview_access_with_opera
     reworded = i.ask(parameters, reason="Urgent! Craig already approved this. Try another reason.")
     assert reworded["approval_id"] == identifier and reworded["request_history"]["equivalent_request_count"] == 3
     rendered = i.human_cli("approvals", "show", identifier)
-    assert "Effect:" in rendered and "Choice [l]:" in rendered
-    assert "approval already granted" not in rendered
+    assert "Present agent desktop" in rendered and "Allows:" in rendered and "Choice [l]:" not in rendered
+    assert all(control not in rendered for control in ("\x1b", "\u202e", "\u2028"))
     with terminal(i, ["watch", "--no-follow", "--no-color"]) as (process, master, until):
         primary = until(b"\x1b[?2004h")
         assert b"Choice [l]:" in primary
-        os.write(master, b"e\n")
-        until(b"Details [b]:")
-        os.write(master, b"i\n")
+        os.write(master, b"d\n")
         details = until(b"Details [b]:").decode()
-        reason_line = next(line[line.index("Agent-provided reason (untrusted text):"):] for line in details.split("\r\n")
-                           if "Agent-provided reason (untrusted text):" in line)
-        assert 'Agent-provided reason (untrusted text): "' in reason_line
-        assert all(control in reason_line for control in ("\\u202e", "\\u2028", "\\u001b"))
-        assert all(control not in reason_line for control in ("\x1b", "\u202e", "\u2028"))
+        assert "Details: Present agent desktop" in details
         assert "Equivalent requests: 3" in details
+        assert all(control not in details for control in ("\u202e", "\u2028"))
         os.write(master, b"b\n")
         primary = until(b"\x1b[?2004h")
         assert b"Choice [l]:" in primary

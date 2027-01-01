@@ -170,7 +170,7 @@ Each `scopes` entry uses one of these shapes:
 | Type | Fields and actual effect |
 |---|---|
 | `network_egress` | `host` is a supported destination pattern. `ports` and `all_ports` are required. Select either a nonempty port list with `all_ports: false`, or an empty list with `all_ports: true`. `actions` contains `request`, `connect`, or both. Each decision issues the canonical destination, port and action, rather than the whole envelope. Ordinary requests can reuse that permission across methods and paths. Existing budgets remain. |
-| `credential` | `host` is an exact destination. `fingerprints` contains exact `hmac:` fingerprints. Each decision permits those observed fingerprints only for the worker's current run. It covers all ports, methods and paths at that host. It does not change the shared baseline credential approval. Port, operation, family and once bounds are unsupported and rejected. Network and service controls still apply. |
+| `credential` | `host` is an exact destination. `fingerprints` contains exact `hmac:` fingerprints. Each decision permits those observed fingerprints only for the worker's current run. It covers all ports, methods and paths at that host. It does not change persistent per-agent credential policy. Port, operation, family and once bounds are unsupported and rejected. Network and service controls still apply. |
 | `service_authorization` | `service`, `capability`, `account`, `credential` and `resources` bound the envelope. The credential is an exact host-store reference, or an empty string for a credential-free service. Preview fills `credential_binding` with the current definition fingerprint. Each grant authorizes only the selected worker run and resource paths. Capability routes, network policy, credential resolution, contract binding and risky-route approval remain separate checks. |
 | `contract_binding` | `service`, `capability` and `template` are exact. `bound_values` maps each permitted binding field to a nonempty list of complete JSON choices. `grantable_operations` lists supported operation names. One scope must contain every submitted value and selected operation. Only the worker run receives the derived binding. Existing operator bindings and all other access checks remain. |
 | `gateway_route` | `service`, `capability`, `method`, `path` and optional `binding_id` bound the envelope. Supported method/path patterns can cover several routes. Each issued grant binds the canonical method and literal path, current service/capability/binding definitions and worker run. It does not bind an exact payload. Existing service authorization and contract checks remain. |
@@ -763,7 +763,7 @@ select Allow. Leave other cards and the later consumed-once request pending:
 | Request | Option | Effect to check |
 |---|---|---|
 | Network | `run` | Only this worker run, destination, selected port and request action. |
-| Credential | `run` | Only this worker run and the exact fingerprint at the destination; all ports, methods and paths at that host. Shared baseline credential approval stays unchanged. |
+| Credential | `run` | Only this worker run and the exact fingerprint at the destination; all ports, methods and paths at that host. Persistent per-agent credential policy stays unchanged. |
 | Gateway | `delegated_once` | One route grant for the exact method/path and current worker run, with the existing service and contract checks. The grant does not bind a payload. |
 
 These are explicit operator decisions on requests that have eligible delegated

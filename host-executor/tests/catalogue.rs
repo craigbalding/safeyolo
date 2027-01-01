@@ -1666,3 +1666,51 @@ fn standing_service_code_can_stage_without_a_listener_reservation() {
     rule.ceiling.execution.network.listener_handoff = None;
     assert!(!rule.allows_agent_code(&ceiling));
 }
+
+#[test]
+fn enforce_tcp_bind_ports_cannot_be_dropped_while_keeping_listeners_but_can_be_tightened_or_disconnected()
+ {
+    let (target, _, _) = fixture();
+    let mut ceiling = target.package.operations["restart"].clone();
+    ceiling.execution.network.listeners.push(NetworkListener {
+        address: "127.0.0.1".parse().unwrap(),
+        port: 18446,
+        transport: NetworkTransport::Tcp,
+    });
+    ceiling.execution.network.enforce_tcp_bind_ports = true;
+    ceiling.execution.broader.insert(BroaderBound::NetworkIpc);
+    let rule = UpdateRule {
+        ceiling: ceiling.clone(),
+        allow_narrower: true,
+        allow_implementation_updates: false,
+        allow_agent_code: true,
+        agent_dependency_bytes: 0,
+    };
+
+    // Dropping enforce_tcp_bind_ports while retaining a TCP listener widens authority -> rejected.
+    let mut weakened = ceiling.clone();
+    weakened.execution.network.enforce_tcp_bind_ports = false;
+    assert!(!rule.allows_agent_code(&weakened));
+
+    // Omitting listeners completely (disconnected staging) is strictly narrower -> allowed.
+    let mut disconnected = ceiling.clone();
+    disconnected.execution.network.listeners.clear();
+    disconnected.execution.network.enforce_tcp_bind_ports = false;
+    disconnected
+        .execution
+        .broader
+        .remove(&BroaderBound::NetworkIpc);
+    assert!(rule.allows_agent_code(&disconnected));
+
+    // Tightening a non-enforced ceiling to enforce_tcp_bind_ports = true is narrower -> allowed.
+    let mut unpinned_ceiling = ceiling.clone();
+    unpinned_ceiling.execution.network.enforce_tcp_bind_ports = false;
+    let unpinned_rule = UpdateRule {
+        ceiling: unpinned_ceiling,
+        allow_narrower: true,
+        allow_implementation_updates: false,
+        allow_agent_code: true,
+        agent_dependency_bytes: 0,
+    };
+    assert!(unpinned_rule.allows_agent_code(&ceiling));
+}

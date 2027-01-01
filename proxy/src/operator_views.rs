@@ -96,6 +96,30 @@ pub async fn resolve_preview(
     agent: Option<&str>,
     option: Option<&str>,
 ) -> Result<Value, Error> {
+    resolve_preview_with_expiry(root, inspected, decision, agent, option, None).await
+}
+
+pub async fn resolve_preview_with_expiry(
+    root: &Path,
+    inspected: &Value,
+    decision: &str,
+    agent: Option<&str>,
+    option: Option<&str>,
+    expires_at: Option<&str>,
+) -> Result<Value, Error> {
+    resolve_preview_with_lifetime(root, inspected, decision, agent, option, expires_at, None).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn resolve_preview_with_lifetime(
+    root: &Path,
+    inspected: &Value,
+    decision: &str,
+    agent: Option<&str>,
+    option: Option<&str>,
+    expires_at: Option<&str>,
+    work_id: Option<&str>,
+) -> Result<Value, Error> {
     let id = inspected
         .get("approval_id")
         .unwrap_or(&inspected["request_id"])
@@ -139,6 +163,12 @@ pub async fn resolve_preview(
     }
     if let Some(option) = option {
         input["option"] = json!(option);
+    }
+    if let Some(expires_at) = expires_at {
+        input["expires_at"] = json!(expires_at);
+    }
+    if let Some(work_id) = work_id {
+        input["work_id"] = json!(work_id);
     }
     let result = if inspected["action"]["kind"] == "operator_action" {
         native_client::admin(
@@ -223,37 +253,109 @@ pub fn show_evidence_fields(value: &Value, indent: usize) {
     }
 }
 
-/// Reuse the canonical approval renderer and its display-control escaping.
+/// Render a whole-policy assessment as a concise Tier-1 `DecisionRecord` card.
+/// Callers with interactive terminals or `--details`/`--diff` flags use
+/// [`present_policy_assessment`] to expand Tier-2 details and the exact redacted TOML diff.
 pub fn show_policy_assessment(view: &Value) {
-    println!("Trusted policy consequences:");
-    for key in [
-        "summary",
-        "assessment_id",
-        "base",
-        "current_state",
-        "consequences",
-        "effective",
-        "configured_agents",
-        "deployment",
-        "service_changes",
-        "authority",
-        "services",
-        "host_operations",
-        "network",
-        "alternatives",
-        "limitations",
-        "exact_diff",
-        "dependencies",
-        "input_identity",
-    ] {
-        if let Some(value) = view.get(key) {
-            println!("{}:", safe(&key.replace('_', " ")));
-            show_evidence_fields(value, 2);
+    let record = extract_policy_decision_record(view, "Policy candidate assessment", None);
+    crate::operator_output::decision_tier1(&record);
+}
+
+fn extract_policy_decision_record(
+    view: &Value,
+    title: &str,
+    status_override: Option<safeyolo_operator_cli::decision_record::DecisionStatus>,
+) -> safeyolo_operator_cli::decision_record::DecisionRecord {
+    let has_named_service_changes = view["service_changes"].as_array().is_some_and(|items| {
+        items
+            .iter()
+            .any(|item| item["service"].is_string() || item["name"].is_string())
+    });
+    if status_override.is_none()
+        && let Some(raw) = view.get("decision_record")
+        && let Ok(mut record) = serde_json::from_value::<
+            safeyolo_operator_cli::decision_record::DecisionRecord,
+        >(raw.clone())
+        && record.acknowledgment["assessment_id"] == view["assessment_id"]
+        && (!has_named_service_changes
+            || matches!(
+                &record.subject,
+                safeyolo_operator_cli::decision_record::DecisionSubject::PolicyDiff {
+                    changed_sections,
+                    ..
+                } if changed_sections.iter().any(|section| section == "services")
+            ))
+    {
+        if !title.is_empty() {
+            record.title = title.to_owned();
         }
+        return record;
     }
-    println!(
-        "Authored source and requester rationale are untrusted. Assessment grants no permission."
+    crate::decision_assessment::assess_policy_assessment_record(view, title, status_override)
+}
+
+/// Present a policy assessment (`policy assess` or `policy restore`) using
+/// Tier-1 `DecisionRecord`, optional Tier-2 details (`--details`), optional
+/// sanitized redacted TOML diff (`--diff`), or an interactive `d` Details &
+/// TOML diff prompt when attached to a terminal.
+pub fn present_policy_assessment(
+    view: &Value,
+    title: &str,
+    status_override: Option<safeyolo_operator_cli::decision_record::DecisionStatus>,
+    show_details: bool,
+    show_diff: bool,
+    interactive: bool,
+) -> Result<(), Error> {
+    let record = extract_policy_decision_record(view, title, status_override);
+    let exact_diff_available = matches!(
+        &record.subject,
+        safeyolo_operator_cli::decision_record::DecisionSubject::PolicyDiff {
+            exact_diff_available: true,
+            ..
+        }
     );
+    crate::operator_output::decision_tier1(&record);
+
+    if show_details || show_diff {
+        println!();
+        crate::operator_output::decision_tier2(&record);
+        if show_diff && let Some(diff) = crate::decision_assessment::render_redacted_toml_diff(view)
+        {
+            println!("\n{diff}");
+        }
+        return Ok(());
+    }
+
+    if interactive {
+        let prompt_text = if exact_diff_available {
+            "  [d] Details & TOML diff   [q] Done [q]: "
+        } else {
+            "  [d] Details   [q] Done [q]: "
+        };
+        loop {
+            let Some(answer) = crate::terminal_input::prompt(prompt_text)? else {
+                break;
+            };
+            match answer.trim().to_ascii_lowercase().as_str() {
+                "" | "q" => break,
+                "d" => {
+                    println!();
+                    crate::operator_output::decision_tier2(&record);
+                    if let Some(diff) = crate::decision_assessment::render_redacted_toml_diff(view)
+                    {
+                        println!("\n{diff}");
+                    }
+                    break;
+                }
+                _ => println!("  Choose d or q."),
+            }
+        }
+    } else if exact_diff_available {
+        println!("\n  Run with --details for breakdown or --diff for redacted TOML diff.");
+    } else {
+        println!("\n  Run with --details for breakdown.");
+    }
+    Ok(())
 }
 
 /// Values come only from the typed diagnostic projection.

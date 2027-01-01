@@ -453,6 +453,7 @@ impl Record {
             guest_port: None,
             audience: None,
             max_add_seconds: (limit - remaining).floor() as u32,
+            created_at: None,
             scope: Some(format!(
                 "declaration {}",
                 &self.id.simple().to_string()[..8]

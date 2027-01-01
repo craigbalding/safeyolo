@@ -878,6 +878,7 @@ fn fixture(jobs: u64, output_bytes: u64) -> Fixture {
                 },
                 network: Network {
                     listener_handoff: None,
+                    enforce_tcp_bind_ports: false,
                     listeners: Vec::new(),
                     destinations: vec![],
                     ipc: vec![],
@@ -1004,6 +1005,7 @@ fn fixture(jobs: u64, output_bytes: u64) -> Fixture {
             bubblewrap,
             cgroup: cgroup.clone(),
             executable_bytes: 32 * 1024 * 1024,
+            enforce_tcp_ports: false,
         }),
         #[cfg(target_os = "macos")]
         native: NativeRuntime::Macos(MacRuntime {

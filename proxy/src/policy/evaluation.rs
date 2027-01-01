@@ -127,7 +127,7 @@ enum RuleEffect {
 }
 
 /// Missing fields retain the defaults used by Condition.matches in Python.
-/// In particular credential evaluation has no agent and gateway has no path.
+/// Credential evaluation receives agent identity when present; gateway has no path.
 #[derive(Default)]
 struct Context<'a> {
     now_ms: f64,
@@ -793,6 +793,7 @@ impl Evaluation {
         now_ms: f64,
         task: Option<&Self>,
         recognized_credential: bool,
+        agent: Option<&str>,
         delegated: impl FnOnce() -> bool,
     ) -> Result<Decision> {
         self.evaluations.fetch_add(1, Ordering::Relaxed);
@@ -801,6 +802,7 @@ impl Evaluation {
         }
         let context = Context {
             now_ms,
+            agent,
             recognized_credential,
             credential_type: request.credential_type,
             credential_hmac: request.credential_hmac.unwrap_or(""),

@@ -58,16 +58,30 @@ fn view(grant: &IssuedAccess, kind: &str, policy: &Policy) -> Option<ExpiringAcc
             .as_deref()
             .and_then(parse_expiry)
             .map(|end| end.unix_timestamp()),
-        end_condition: Some("Current guest run ends or grant is revoked".into()),
+        end_condition: if let Some(binding) = &grant.work_binding {
+            Some(format!(
+                "Work {} completes or is cancelled",
+                binding.short_label()
+            ))
+        } else if grant.is_standing_timed() {
+            None
+        } else {
+            Some("Current guest run ends or grant is revoked".into())
+        },
         guest_port: None,
         audience: None,
-        max_add_seconds: grant
-            .expires_at
-            .as_deref()
-            .and_then(parse_expiry)
-            .map_or(0, |end| {
-                grant.max_extension(policy, end, OffsetDateTime::now_utc())
-            }),
+        max_add_seconds: if grant.work_binding.is_some() {
+            0
+        } else {
+            grant
+                .expires_at
+                .as_deref()
+                .and_then(parse_expiry)
+                .map_or(0, |end| {
+                    grant.max_extension(policy, end, OffsetDateTime::now_utc())
+                })
+        },
+        created_at: None,
         scope: Some(scope(grant)),
     })
 }

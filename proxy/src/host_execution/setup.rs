@@ -336,6 +336,7 @@ pub async fn submit(
         intent: Some(saved.request.plan.intent.clone()),
         target_enrolled_at: Some(enrolment.enrolled_at),
         target_network_enforcement: enrolment.network_enforcement.clone(),
+        target_platform_capabilities: enrolment.platform_capabilities.clone(),
         timeout_ms: 30000,
         request_bytes: 1024 * 1024,
         response_bytes: 2 * 1024 * 1024,

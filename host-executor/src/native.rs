@@ -25,6 +25,17 @@ pub enum NativeRuntime {
     Windows(crate::windows::WindowsRuntime),
 }
 impl NativeRuntime {
+    pub fn platform_capabilities(&self) -> crate::enrolment::PlatformCapabilities {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::Linux(_) => crate::linux::platform_capabilities(),
+            #[cfg(target_os = "macos")]
+            Self::Macos(_) => crate::enrolment::PlatformCapabilities::default(),
+            #[cfg(windows)]
+            Self::Windows(_) => crate::enrolment::PlatformCapabilities::default(),
+        }
+    }
+
     pub(crate) fn network_enforcement(&self, operation: &Operation) -> Vec<String> {
         #[cfg(unix)]
         if crate::endpoints::validate(operation).unwrap_or(false) {
@@ -32,7 +43,7 @@ impl NativeRuntime {
         }
         let mut facts = match self {
             #[cfg(target_os = "linux")]
-            Self::Linux(_) => crate::linux::network_enforcement(operation),
+            Self::Linux(runtime) => runtime.network_enforcement(operation),
             #[cfg(target_os = "macos")]
             Self::Macos(_) => crate::macos::network_enforcement(operation),
             #[cfg(windows)]

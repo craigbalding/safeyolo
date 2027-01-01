@@ -20,6 +20,8 @@ pub fn install() {
         work_timeline,
         decision_tier1: decision_card::print_tier1,
         decision_tier2: decision_card::print_tier2,
+        render_decision_tier1: decision_card::render_tier1_terminal,
+        render_decision_tier2: decision_card::render_tier2_terminal,
     });
 }
 
@@ -1058,11 +1060,19 @@ pub mod decision_card {
     }
 
     pub fn print_tier1(record: &DecisionRecord) {
-        print!("{}", render_tier1(record, terminal_columns()));
+        print!("{}", render_tier1_terminal(record));
     }
 
     pub fn print_tier2(record: &DecisionRecord) {
-        print!("{}", render_tier2(record, terminal_columns()));
+        print!("{}", render_tier2_terminal(record));
+    }
+
+    pub fn render_tier1_terminal(record: &DecisionRecord) -> String {
+        render_tier1(record, terminal_columns())
+    }
+
+    pub fn render_tier2_terminal(record: &DecisionRecord) -> String {
+        render_tier2(record, terminal_columns())
     }
 
     fn clean_inline(text: &str) -> String {
@@ -1275,18 +1285,53 @@ pub mod decision_card {
                 columns,
             );
         }
-        if let DecisionStatus::Expired { .. } = &record.status {
-            push_wrapped(
-                &mut out,
-                "  Status:      ",
-                "               ",
-                "Expired — can no longer be approved. Ask the agent to submit a fresh request.",
-                columns,
-            );
+        match &record.status {
+            DecisionStatus::Expired { .. } => {
+                push_wrapped(
+                    &mut out,
+                    "  Status:      ",
+                    "               ",
+                    "Expired — can no longer be approved. Ask the agent to submit a fresh request.",
+                    columns,
+                );
+            }
+            DecisionStatus::Approved => {
+                push_wrapped(
+                    &mut out,
+                    "  Status:      ",
+                    "               ",
+                    "Approved",
+                    columns,
+                );
+            }
+            DecisionStatus::Rejected => {
+                push_wrapped(
+                    &mut out,
+                    "  Status:      ",
+                    "               ",
+                    "Rejected",
+                    columns,
+                );
+            }
+            DecisionStatus::Superseded => {
+                push_wrapped(
+                    &mut out,
+                    "  Status:      ",
+                    "               ",
+                    "Superseded — can no longer be approved.",
+                    columns,
+                );
+            }
+            _ => {}
         }
 
         if !record.allows.is_empty() {
-            let heading = if matches!(record.status, DecisionStatus::Expired { .. }) {
+            let heading = if matches!(
+                record.status,
+                DecisionStatus::Expired { .. }
+                    | DecisionStatus::Rejected
+                    | DecisionStatus::Superseded
+            ) {
                 "Requested access"
             } else {
                 "Allows"

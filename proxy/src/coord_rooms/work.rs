@@ -15,11 +15,16 @@ pub mod context;
 pub mod continuation;
 pub mod factory_policy;
 pub mod github;
+pub mod grant_binding;
 pub mod outputs;
 pub mod reviews;
 pub mod subjects;
 pub mod timeline;
 pub mod watch;
+
+pub use grant_binding::{
+    ActiveWorkItem, WorkBinding, active_work_for_agent, bind_work_for_agent, short_work_label,
+};
 
 // Reuse the Coord message content bound for a complete work mutation.
 pub const MAX_REQUEST_BYTES: usize = 256 * 1024;

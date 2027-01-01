@@ -282,9 +282,9 @@ nodes:
         - path: proxy/Cargo.lock
           sha256: d50f1306d51926aaecbfaa6fe0a7dd47da80dd0a6ad34e7fb4ecc08cda9cb13f
         - path: proxy/src/lib.rs
-          sha256: b035704621c312af82a2680c0d1da6c4c5182462352a8249f8ba924f3832b57b
+          sha256: 922705d3f7199581ab34daac62330d0fe1b3eb13f8912aa6d00ac8068abdbf21
         - path: proxy/src/bin/safeyolo.rs
-          sha256: a6a31b408ed0817bfca04e293bcdea44f86406d68c1ff3d698791e0a94830ff6
+          sha256: d62c7663d4f3b309d5376f2f937a1997720c0eed97f7092f8648648b250eda2f
         - path: scripts/run_claude_blackbox.py
           sha256: b876d251146193e999b4a8d163ccfedab2e5cb295220e92f169c64674fc530d6
         - path: tests/blackbox/claude_smoke.py
@@ -391,9 +391,9 @@ nodes:
         - path: proxy/Cargo.lock
           sha256: d50f1306d51926aaecbfaa6fe0a7dd47da80dd0a6ad34e7fb4ecc08cda9cb13f
         - path: proxy/src/lib.rs
-          sha256: b035704621c312af82a2680c0d1da6c4c5182462352a8249f8ba924f3832b57b
+          sha256: 922705d3f7199581ab34daac62330d0fe1b3eb13f8912aa6d00ac8068abdbf21
         - path: proxy/src/bin/safeyolo.rs
-          sha256: a6a31b408ed0817bfca04e293bcdea44f86406d68c1ff3d698791e0a94830ff6
+          sha256: d62c7663d4f3b309d5376f2f937a1997720c0eed97f7092f8648648b250eda2f
         - path: proxy/src/jobs/vz-guest-init.sh
           sha256: 7fc4a7442ccf50eea20dad24b7bb5659f69875f7853f11da2bb96665fc25dc4b
         - path: proxy/src/jobs/vz-exec.sh
@@ -672,7 +672,7 @@ nodes:
         - path: proxy/src/peer_support/audit_delivery.rs
           sha256: efc36731cf0d1751e85534ac8a53f1b7fdd4ce97d4b23fb20a7e0ee794d402cf
         - path: proxy/src/peer_support/authority.rs
-          sha256: b432cf897d43e46da9aa495a576cf3d5cb857518e90cd813d2b8a9fb804ab49e
+          sha256: 6d68e20a0cced4e7d56523af0b08e762f4fc8713952843e37a5a19a024418ee1
         - path: proxy/src/peer_support/authority/collection.rs
           sha256: 3bf2a2bbd17bc15811299e94fd348b42f828d13b53b0cb629d69d55d77840f5f
         - path: proxy/src/peer_support/authority/graph.rs
@@ -680,7 +680,7 @@ nodes:
         - path: proxy/src/peer_support/authority/graph_tests.rs
           sha256: 7803851ecbfdbc4720f3e434d33ddd2395a0527a962e894a61d8c77ad18b06e8
         - path: proxy/src/policy/authority.rs
-          sha256: f2b98b1837de9872e8fe68fe447d98802052f6a7583f5305510358fde13b326a
+          sha256: 40c93e67e11f5088b477ace635e95ccc9d3aaf12ca529b2235a77ef18e6659ee
         - path: proxy/tests/native_coord/federation/support_authority.rs
           sha256: e6f3c33c56035f94025943e75d570a54bb06d18485529706c7c534172d0f3051
         - path: proxy/tests/native_coord/federation/support_audit.rs
@@ -718,11 +718,11 @@ nodes:
         - path: proxy/tests/native_coord/federation/guided.rs
           sha256: c5455947cec17a8fd0671444fb6106dbb6af397c7e7106670935c8619111dafc
         - path: proxy/tests/native_operator_cli/watch.rs
-          sha256: a3cd4c7f7dea6d061caed082fc1b8e8a0f98a33409faf504b44ad31b485be3ef
+          sha256: 536a0467c1e08b209aecd4fe9313a6264422518ded540c78be93c785913a2d1b
         - path: proxy/tests/support/operator_pty.rs
           sha256: 23f744ba76d7b23007d33fcdd43a2dddae772298a262b1a43345cc90e055219a
         - path: proxy/tests/native_operator_cli.rs
-          sha256: 874475e09cc2fa950751516e6bc2a005bdcdacc17e5bc575501c241eab72afc5
+          sha256: a77d577e09927f17a1c190b1d0b55fa8e8b04ad43aea74f65ca0605f8a0431d7
         - path: proxy/tests/native_coord/federation.rs
           sha256: 7bfc83e871c120479782f1e0d027a6346de321b819e823d7f985a4d4509edcb7
         - path: proxy/src/agent_api/coord.rs
@@ -770,7 +770,7 @@ nodes:
         - path: proxy/src/coord_rooms/work/attestation_tests.rs
           sha256: 4b8d33df9784a52df351592276e464387a1fa11ac91f189f13fd1b61968e8c27
         - path: proxy/src/coord_rooms/work.rs
-          sha256: 199eeb7c608302a6b707df5ba3fba4d86b8470cf42444982151bfa2ec8881443
+          sha256: 4bcfb45d868ebc30a6828b77ffd42d668d6a3b9c7ceb0a221122d5ba0b2ab095
         - path: proxy/src/factory/work.rs
           sha256: d93a7f65454a152e2e065b0252bbc54c4290e94dd5ec200f18aeff8333415201
         - path: proxy/src/coord_rooms/work/factory_policy.rs

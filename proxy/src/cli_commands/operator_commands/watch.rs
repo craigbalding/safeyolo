@@ -2,14 +2,32 @@
 use super::*;
 use crate::coord_operator::signals::{WatchUpdate, approval_snapshot, follow};
 use rustyline::{DefaultEditor, ExternalPrinter, error::ReadlineError};
+use safeyolo_proxy::{
+    calendar_time::{
+        CalendarPreset, ParsedTime, PresetKind, WorkHours, format_local_echo, format_rfc3339_utc,
+        local_now, parse_duration_seconds, parse_natural_time, presets_for,
+    },
+    decision_record::{
+        DecisionEvidence, DecisionRecord, DecisionStatus, DecisionSubject, MODEL_VERSION,
+        PrincipalRef,
+    },
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
     io::Write as _,
     sync::{Arc, Mutex},
 };
+use time::OffsetDateTime;
 
 mod expiry;
+
+#[derive(Clone)]
+struct PresentedApproval {
+    number: usize,
+    view: Value,
+    presented_at: OffsetDateTime,
+}
 
 #[derive(Default)]
 struct PendingRequests {
@@ -18,9 +36,9 @@ struct PendingRequests {
     next_number: usize,
     deferred: BTreeSet<usize>,
     current: bool,
-    // Freeze the displayed request while its input is being read. Subscriber
-    // updates may update inventory, but never the meaning of an entered key.
-    presented: Option<(usize, Value)>,
+    // Freeze the displayed request and preset clock while its input is being read.
+    // Subscriber updates may update inventory, but never the meaning of an entered key.
+    presented: Option<PresentedApproval>,
     listed: bool,
     waiting_count: usize,
 }
@@ -29,37 +47,285 @@ fn message(state: &str, fields: &[(&str, &str)]) -> String {
     safeyolo_proxy::cli_spec::template("watch", state, fields)
 }
 
-fn destination(view: &Value) -> String {
-    let host = safe(text(&view["approval"]["target"]));
-    if view["action"]["kind"] == "network_allow" {
-        let port = view["action"]["port"]
-            .as_u64()
-            .or(view["authority"]["port"].as_u64());
-        if let Some(port) = port {
-            return format!(
-                "{}:{port}",
-                if host.contains(':') && !host.starts_with('[') {
-                    format!("[{host}]")
-                } else {
-                    host
-                }
-            );
-        }
-    }
-    host
+#[derive(Clone, Debug)]
+enum ApprovalMode {
+    RiskyRoute {
+        presets: Vec<CalendarPreset>,
+        active_work: Vec<safeyolo_proxy::coord_rooms::work::ActiveWorkItem>,
+    },
+    TimedOrAlways {
+        presets: Vec<CalendarPreset>,
+        base_option: Option<String>,
+        credentials: Vec<String>,
+        active_work: Vec<safeyolo_proxy::coord_rooms::work::ActiveWorkItem>,
+    },
+    Fixed {
+        option_id: Option<String>,
+        label: String,
+    },
 }
 
-fn invalid(view: &Value) -> String {
-    let mut keys = choices(view)
+fn active_work_items(view: &Value) -> Vec<safeyolo_proxy::coord_rooms::work::ActiveWorkItem> {
+    view.get("active_work")
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+        .unwrap_or_default()
+}
+
+fn available_options(view: &Value) -> Vec<&Value> {
+    view["options"]
+        .as_array()
         .into_iter()
-        .map(|(key, _)| key)
-        .collect::<Vec<_>>();
-    keys.extend(["d", "l", "e", "q"]);
-    let last = keys.pop().unwrap();
-    message(
-        "invalid",
-        &[("choices", &format!("{} or {last}", keys.join(", ")))],
-    )
+        .flatten()
+        .filter(|option| option["status"] == "available")
+        .collect()
+}
+
+fn approval_mode(view: &Value, now_local: OffsetDateTime) -> ApprovalMode {
+    let kind = view["action"]["kind"].as_str().unwrap_or("");
+    let available = available_options(view);
+    let active_work = active_work_items(view);
+
+    if kind == "gateway_route" {
+        let has_once = available.iter().any(|opt| opt["id"] == "once");
+        let has_remembered = available.iter().any(|opt| opt["id"] == "remembered");
+        if has_once && has_remembered {
+            return ApprovalMode::RiskyRoute {
+                presets: presets_for(now_local, true, WorkHours::default()),
+                active_work,
+            };
+        }
+        if has_remembered {
+            return ApprovalMode::TimedOrAlways {
+                presets: presets_for(now_local, false, WorkHours::default()),
+                base_option: Some("remembered".into()),
+                credentials: Vec::new(),
+                active_work,
+            };
+        }
+        if has_once {
+            return ApprovalMode::Fixed {
+                option_id: Some("once".into()),
+                label: "Once".into(),
+            };
+        }
+    }
+
+    if matches!(
+        kind,
+        "network_allow" | "credential_allow" | "contract_binding" | "service_authorize"
+    ) {
+        let credentials: Vec<String> = available
+            .iter()
+            .filter_map(|opt| opt["id"].as_str())
+            .filter(|id| id.starts_with("credential:"))
+            .map(str::to_owned)
+            .collect();
+        let base_option = if !credentials.is_empty() {
+            (credentials.len() == 1).then(|| credentials[0].clone())
+        } else {
+            available
+                .iter()
+                .filter_map(|opt| opt["id"].as_str())
+                .find(|id| !matches!(*id, "run" | "delegated_once"))
+                .map(str::to_owned)
+        };
+        if base_option.is_some() || !credentials.is_empty() {
+            return ApprovalMode::TimedOrAlways {
+                presets: presets_for(now_local, false, WorkHours::default()),
+                base_option,
+                credentials,
+                active_work,
+            };
+        }
+    }
+
+    // Fixed-lifetime approvals (host_operation, operator_action, diagnostic_disclosure,
+    // coord_access, coord_collaboration, signal_response, policy_change, policy_snapshot).
+    let option_id = available
+        .iter()
+        .filter_map(|opt| opt["id"].as_str())
+        .find(|id| !matches!(*id, "run" | "delegated_once"))
+        .or_else(|| available.first().and_then(|opt| opt["id"].as_str()))
+        .map(str::to_owned);
+    let label = match view["action"]["parameters"]["ttl_seconds"].as_u64() {
+        Some(secs) if secs >= 3600 && secs % 3600 == 0 => format!("Approve ({}h)", secs / 3600),
+        Some(secs) if secs >= 60 && secs % 60 == 0 => format!("Approve ({}m)", secs / 60),
+        _ => "Approve".into(),
+    };
+    ApprovalMode::Fixed { option_id, label }
+}
+
+pub(super) fn extract_decision_record(view: &Value) -> DecisionRecord {
+    if let Some(record_val) = view.get("decision_record")
+        && let Ok(record) = serde_json::from_value::<DecisionRecord>(record_val.clone())
+    {
+        return record;
+    }
+    // Fallback for synthetic views without a server-projected decision_record.
+    let agent = view["agent"].as_str().unwrap_or("agent");
+    let target = view["approval"]["target"].as_str().unwrap_or("target");
+    let effect = view["effect"]
+        .as_str()
+        .or_else(|| view["summary"].as_str())
+        .unwrap_or("Approve requested access");
+    let status = match view["status"].as_str().unwrap_or("pending") {
+        "pending" => DecisionStatus::Pending,
+        "challenged" => DecisionStatus::Challenged,
+        "approved" => DecisionStatus::Approved,
+        "rejected" => DecisionStatus::Rejected,
+        "expired" => DecisionStatus::Expired {
+            ended_at: view["expires_at"]
+                .as_str()
+                .unwrap_or("unknown time")
+                .to_owned(),
+        },
+        "superseded" => DecisionStatus::Superseded,
+        other => DecisionStatus::Stale {
+            reason: other.replace('_', " "),
+        },
+    };
+    DecisionRecord {
+        decision_id: view["approval_id"].as_str().unwrap_or("approval").into(),
+        model_version: MODEL_VERSION.into(),
+        evaluated_at_rfc3339: String::new(),
+        status,
+        title: view["action"]["kind"]
+            .as_str()
+            .unwrap_or("Access request")
+            .replace('_', " "),
+        subject: DecisionSubject::SingleGrant {
+            actor: PrincipalRef::local(
+                agent,
+                view["action"]["agent_id"].as_str().unwrap_or(""),
+                "",
+            ),
+            target_label: target.to_owned(),
+            target_principal: None,
+            credential: None,
+            duration: String::new(),
+        },
+        allows: vec![effect.to_owned()],
+        replaces: None,
+        consequences: Vec::new(),
+        conflicts: Vec::new(),
+        gaps: Vec::new(),
+        analysis_complete: true,
+        options: Vec::new(),
+        untrusted_context: None,
+        acknowledgment: Value::Null,
+        evidence: DecisionEvidence {
+            before_summary: "Not currently granted".into(),
+            after_summary: effect.to_owned(),
+            ..DecisionEvidence::default()
+        },
+    }
+}
+
+/// Render a read-only Tier-1 `DecisionRecord` card (used by `approvals show`).
+pub(super) fn render_readonly_card(view: &Value) -> String {
+    let mut record = extract_decision_record(view);
+    record.options.clear();
+    safeyolo_proxy::operator_output::render_decision_tier1(&record)
+}
+
+fn work_action_label(
+    active_work: &[safeyolo_proxy::coord_rooms::work::ActiveWorkItem],
+) -> Option<String> {
+    match active_work {
+        [] => None,
+        [single] => Some(format!("[w] For work {}", safe(&single.short_label))),
+        many => Some(format!("[w] For work... ({} active)", many.len())),
+    }
+}
+
+fn render_interactive_card(
+    view: &Value,
+    number: Option<usize>,
+    now_local: OffsetDateTime,
+) -> String {
+    let mut record = extract_decision_record(view);
+    if let Some(num) = number {
+        record.title = format!("Approval #{num} — {}", record.title);
+    }
+    record.options.clear();
+    let mut output = safeyolo_proxy::operator_output::render_decision_tier1(&record);
+
+    let mode = approval_mode(view, now_local);
+    output.push('\n');
+    match &mode {
+        ApprovalMode::RiskyRoute {
+            presets,
+            active_work,
+        }
+        | ApprovalMode::TimedOrAlways {
+            presets,
+            active_work,
+            ..
+        } => {
+            let line1 = presets
+                .iter()
+                .map(|p| format!("[{}] {}", p.key, p.label))
+                .collect::<Vec<_>>()
+                .join("   ");
+            writeln!(output, "  {line1}").unwrap();
+            if let Some(work_label) = work_action_label(active_work) {
+                writeln!(output, "  {work_label}   [t] Other...").unwrap();
+                writeln!(output, "  [r] Reject   [d] Details   [l] Later   [q] Quit").unwrap();
+            } else {
+                writeln!(
+                    output,
+                    "  [t] Other...   [r] Reject   [d] Details   [l] Later   [q] Quit"
+                )
+                .unwrap();
+            }
+        }
+        ApprovalMode::Fixed { label, .. } => {
+            writeln!(
+                output,
+                "  [a] {label}   [r] Reject   [d] Details   [l] Later   [q] Quit"
+            )
+            .unwrap();
+        }
+    }
+    output.push_str(&message("choice_prompt", &[]));
+    output
+}
+
+fn queue_item_label(view: &Value) -> String {
+    let record = extract_decision_record(view);
+    match &record.subject {
+        DecisionSubject::SingleGrant { target_label, .. } => {
+            format!("{} -> {}", safe(&record.title), safe(target_label))
+        }
+        DecisionSubject::MultiParticipant { room, .. } => {
+            format!("{} -> {}", safe(&record.title), safe(room))
+        }
+        DecisionSubject::DiagnosticDisclosure { .. } => safe(&record.title),
+        DecisionSubject::PolicyDiff { .. } => safe(&record.title),
+    }
+}
+
+fn invalid_message(mode: &ApprovalMode) -> String {
+    let choices = match mode {
+        ApprovalMode::RiskyRoute { active_work, .. }
+        | ApprovalMode::TimedOrAlways { active_work, .. } => {
+            if active_work.is_empty() {
+                "1, 2, 3, a, t (or a duration like 2h/1d), r, d, l or q"
+            } else {
+                "1, 2, 3, a, w, t (or a duration like 2h/1d), r, d, l or q"
+            }
+        }
+        ApprovalMode::Fixed { .. } => "a, r, d, l or q",
+    };
+    message("invalid", &[("choices", choices)])
+}
+
+fn needs_policy_hydration(view: &Value) -> Option<String> {
+    if view["action"]["kind"] == "policy_change" && view.get("assessment").is_none() {
+        view["approval_id"].as_str().map(str::to_owned)
+    } else {
+        None
+    }
 }
 
 impl PendingRequests {
@@ -67,8 +333,28 @@ impl PendingRequests {
         if let Some(agent) = &self.agent {
             current.retain(|_, view| view["agent"] == *agent);
         }
+        let presented_number = self.presented.as_ref().map(|p| p.number);
         self.numbered.retain(|number, previous| {
-            if let Some(value) = current.remove(text(&previous["approval_id"])) {
+            if let Some(mut value) = current.remove(text(&previous["approval_id"])) {
+                if value["action"]["kind"] == "policy_change"
+                    && value.get("assessment").is_none()
+                    && previous.get("assessment").is_some()
+                    && value["authority_digest"] == previous["authority_digest"]
+                {
+                    if previous["status"] != "pending" {
+                        // Never resurrect a hydrated stale/resolved policy_change back to pending.
+                        return true;
+                    }
+                    if presented_number == Some(*number) {
+                        value["assessment"] = previous["assessment"].clone();
+                        if let Some(record) = previous.get("decision_record") {
+                            value["decision_record"] = record.clone();
+                        }
+                        if let Some(state) = previous.get("observed_policy_state") {
+                            value["observed_policy_state"] = state.clone();
+                        }
+                    }
+                }
                 *previous = value;
                 true
             } else {
@@ -83,6 +369,22 @@ impl PendingRequests {
         self.current = fresh;
     }
 
+    fn single_unhydrated_policy_change(&self) -> Option<(usize, String)> {
+        if self.presented.is_some() || self.listed || !self.current {
+            return None;
+        }
+        let ready = self
+            .numbered
+            .iter()
+            .filter(|(number, view)| !self.deferred.contains(number) && view["status"] == "pending")
+            .collect::<Vec<_>>();
+        if let [(number, view)] = ready.as_slice() {
+            needs_policy_hydration(view).map(|id| (**number, id))
+        } else {
+            None
+        }
+    }
+
     fn draw(&mut self) -> String {
         let ready = self
             .numbered
@@ -94,7 +396,7 @@ impl PendingRequests {
                 ready
                     .len()
                     .saturating_sub(usize::from(self.presented.as_ref().is_some_and(
-                        |(selected, _)| ready.iter().any(|(number, _)| **number == *selected),
+                        |selected| ready.iter().any(|(number, _)| **number == selected.number),
                     )));
             if count > self.waiting_count {
                 let additional = count - self.waiting_count;
@@ -111,41 +413,29 @@ impl PendingRequests {
         }
         self.waiting_count = ready.len().saturating_sub(usize::from(ready.len() == 1));
         if let [(number, view)] = ready.as_slice() {
-            self.presented = Some((**number, (*view).clone()));
-            return primary(view);
+            let presented_at = local_now();
+            self.presented = Some(PresentedApproval {
+                number: **number,
+                view: (*view).clone(),
+                presented_at,
+            });
+            return render_interactive_card(view, Some(**number), presented_at);
         }
         if ready.len() > 1 {
             self.listed = true;
             let mut output = format!("{}\n", message("list", &[]));
+            let width = self
+                .numbered
+                .values()
+                .map(|view| text(&view["agent"]).chars().count())
+                .max()
+                .unwrap_or(0);
             for (number, view) in ready {
                 let agent = safe(text(&view["agent"]));
-                let width = self
-                    .numbered
-                    .values()
-                    .map(|view| text(&view["agent"]).chars().count())
-                    .max()
-                    .unwrap_or(0);
-                if safeyolo_proxy::operator_actions::diagnostic_action(&view["action"]["action_id"])
-                {
-                    writeln!(
-                        output,
-                        "  {number}  {agent:<width$}  {}",
-                        safe(text(&view["summary"]))
-                    )
-                    .unwrap();
-                    continue;
-                }
                 writeln!(
                     output,
-                    "  {number}  {agent:<width$}  {} -> {}",
-                    if view["action"]["kind"] == "credential_allow" {
-                        "Credential"
-                    } else if view["action"]["kind"] == "network_allow" {
-                        "Network"
-                    } else {
-                        text(&view["action"]["kind"])
-                    },
-                    destination(view)
+                    "  {number}  {agent:<width$}  {}",
+                    queue_item_label(view)
                 )
                 .unwrap();
             }
@@ -154,342 +444,6 @@ impl PendingRequests {
         }
         String::new()
     }
-}
-
-fn choices(view: &Value) -> Vec<(&str, &str)> {
-    let available = view["options"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|option| option["status"] == "available")
-        .collect::<Vec<_>>();
-    available
-        .iter()
-        .filter_map(|option| {
-            let id = option["id"].as_str()?;
-            let key = match id {
-                _ if available.len() == 1 => safeyolo_proxy::cli_spec::watch_key("approve"),
-                "run" | "once" => safeyolo_proxy::cli_spec::watch_key("approve"),
-                "persistent" | "remembered" => safeyolo_proxy::cli_spec::watch_key("persistent"),
-                "session" => safeyolo_proxy::cli_spec::watch_key("session"),
-                _ => return None,
-            };
-            Some((key, id))
-        })
-        .collect()
-}
-
-fn scope_label(view: &Value, id: &str) -> String {
-    let agent = safe(text(&view["agent"]));
-    let state = match (view["action"]["kind"].as_str(), id) {
-        (Some("credential_allow"), "run") => "allow_credential_run",
-        (Some("credential_allow"), "persistent") => "allow_credential_persistent",
-        (_, "run") => "allow_run",
-        (_, "persistent") => "allow_persistent",
-        (_, "once") => "allow_once",
-        (_, "session") => "allow_session",
-        (_, "remembered") => "allow_remembered",
-        _ => {
-            return view["options"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|option| option["id"] == id)
-                .map(|option| safe(text(&option["effect"])))
-                .unwrap_or_else(|| "Permission unavailable".into());
-        }
-    };
-    message(state, &[("agent", &agent)])
-}
-
-fn display_value(value: &Value) -> String {
-    match value {
-        Value::Array(values) => values
-            .iter()
-            .map(display_value)
-            .collect::<Vec<_>>()
-            .join(", "),
-        Value::Object(_) => safe(&value.to_string()),
-        Value::Null => "unavailable".into(),
-        _ => safe(value.as_str().unwrap_or(&value.to_string())),
-    }
-}
-
-fn disclosure(view: &Value) -> String {
-    let grant = view["result"]
-        .get("diagnostic_selection")
-        .or_else(|| view["result"].get("disclosure"))
-        .unwrap_or(&view["action"]["grant"]);
-    let scope = grant.get("diagnostics").unwrap_or(grant);
-    let subjects = grant["targets"]
-        .as_array()
-        .map(|subjects| {
-            subjects
-                .iter()
-                .map(|subject| safe(text(&subject["name"])))
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
-        .unwrap_or_else(|| "unavailable".into());
-    let mut sources = Vec::new();
-    if scope["audit"] == true {
-        sources.push("retained audit events".to_owned());
-    }
-    if scope["runtime"] == true {
-        sources.push("current runtime observations".to_owned());
-    }
-    let traffic = &scope["traffic"];
-    let mut traffic_permissions = Vec::new();
-    if traffic["metadata"] == true {
-        traffic_permissions.push("enumerate retained HTTP metadata".to_owned());
-    }
-    if traffic["websocket"] == true {
-        traffic_permissions.push(
-            "WebSocket metadata and raw payloads in both directions (retained until eviction or proxy restart)"
-                .to_owned(),
-        );
-    }
-    if traffic["headers"] == true {
-        traffic_permissions
-            .push("read selected request and response headers by explicit request ID".to_owned());
-    }
-    if traffic["request_body"] == true {
-        traffic_permissions.push("read selected request bodies by explicit request ID".to_owned());
-    }
-    if traffic["response_body"] == true {
-        traffic_permissions.push("read selected response bodies by explicit request ID".to_owned());
-    }
-    sources.extend(traffic_permissions);
-    for category in scope["system_categories"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
-        sources.push(
-            match category {
-                "coord_health" => "Coord health",
-                "audit_health" => "audit health",
-                "resource_summary" => "instance resource summary",
-                "resource_detail" => "selected agents' retained resource details",
-                "resource_instance_detail" => "all instance agents' resource details",
-                "resource_events" => "historical resource conditions",
-                _ => category,
-            }
-            .into(),
-        );
-    }
-    for room in scope["rooms"].as_array().into_iter().flatten() {
-        let mut selected = Vec::new();
-        for key in ["history", "membership", "attention"] {
-            if room[key] == true {
-                selected.push(key);
-            }
-        }
-        sources.push(format!(
-            "room {}: {}",
-            display_value(&room["room_id"]),
-            selected.join(", ")
-        ));
-    }
-    let range = format!(
-        "{} to {}{}",
-        scope["history"]["since"]
-            .as_str()
-            .unwrap_or("retained beginning"),
-        scope["history"]["until"]
-            .as_str()
-            .unwrap_or("future records while access remains active"),
-        if scope["history"]["future"] == true {
-            "; includes selected future records"
-        } else {
-            "; fixed historical range"
-        }
-    );
-    message(
-        "disclosure",
-        &[
-            ("subjects", &subjects),
-            ("sources", &sources.join("; ")),
-            ("range", &range),
-            (
-                "lifetime",
-                grant["expires_at"].as_str().unwrap_or("until revoked"),
-            ),
-            (
-                "snapshot",
-                if scope["snapshot"] == true {
-                    "one bounded fixed collection; retained result expires after seven days"
-                } else {
-                    "each read rechecks current authority; previously disclosed bytes cannot be recalled"
-                },
-            ),
-        ],
-    )
-}
-
-pub(super) fn primary(view: &Value) -> String {
-    let agent = safe(text(&view["agent"]));
-    let target = destination(view);
-    let mut output = format!("{agent} -> {target}\n");
-    match view["action"]["kind"].as_str() {
-        Some("credential_allow") => {
-            let count = view["request_history"]["equivalent_request_count"]
-                .as_u64()
-                .unwrap_or(1);
-            let method = safe(text(&view["authority"]["method"]));
-            let port = display_value(&view["authority"]["port"]);
-            let path = view["request_history"]["path"]
-                .as_str()
-                .or(view["authority"]["path"].as_str());
-            writeln!(
-                output,
-                "{}",
-                message(
-                    "credential_observed",
-                    &[
-                        ("method", &method),
-                        (
-                            "path",
-                            &path
-                                .map(|path| format!(" {}", safe(path)))
-                                .unwrap_or_default()
-                        ),
-                        (
-                            "scheme",
-                            &safe(text(&view["authority"]["scheme"])).to_ascii_uppercase()
-                        ),
-                        ("port", &port),
-                        ("count", &count.to_string()),
-                        ("plural", if count == 1 { "" } else { "s" }),
-                        (
-                            "path_state",
-                            if path.is_none() {
-                                "; request path unavailable"
-                            } else {
-                                ""
-                            }
-                        )
-                    ]
-                )
-            )
-            .unwrap();
-            let observations = view["action"]["credential_observations"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|observation| {
-                    format!(
-                        "{} in {}",
-                        match observation["rule"].as_str() {
-                            Some("anthropic") => "Anthropic-pattern value".to_owned(),
-                            Some("unknown_secret") => "unknown_secret".to_owned(),
-                            _ => safe(text(&observation["credential_type"])),
-                        },
-                        safe(text(&observation["header"]))
-                    )
-                })
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect::<Vec<_>>()
-                .join(", ");
-            writeln!(
-                output,
-                "{}",
-                message(
-                    if view["action"]["credential_observations"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .any(|observation| observation["rule"] == "unknown_secret")
-                    {
-                        "credential_detection_unknown"
-                    } else {
-                        "credential_detection"
-                    },
-                    &[(
-                        "detection",
-                        if observations.is_empty() {
-                            "unidentified credential"
-                        } else {
-                            &observations
-                        }
-                    )]
-                )
-            )
-            .unwrap();
-            let credential_count = view["action"]["credentials"].as_array().map_or(0, Vec::len);
-            writeln!(
-                output,
-                "{}",
-                message(
-                    if credential_count > 1 {
-                        "permission_credentials"
-                    } else {
-                        "permission_credential"
-                    },
-                    &[("credential_count", &credential_count.to_string())]
-                )
-            )
-            .unwrap();
-            writeln!(
-                output,
-                "{}",
-                message(
-                    if count == 1 {
-                        "deny_credential"
-                    } else {
-                        "deny_credentials"
-                    },
-                    &[]
-                )
-            )
-            .unwrap();
-        }
-        Some("network_allow") => {
-            let count = view["request_history"]["equivalent_request_count"]
-                .as_u64()
-                .unwrap_or(1);
-            writeln!(
-                output,
-                "{}",
-                message(
-                    "network_observed",
-                    &[
-                        (
-                            "scheme",
-                            &safe(text(&view["authority"]["scheme"])).to_ascii_uppercase()
-                        ),
-                        ("count", &count.to_string()),
-                        ("plural", if count == 1 { "" } else { "s" })
-                    ]
-                )
-            )
-            .unwrap();
-            writeln!(
-                output,
-                "{}",
-                message("network_permission", &[("agent", &agent)])
-            )
-            .unwrap();
-            writeln!(output, "{}", message("deny_network", &[])).unwrap();
-        }
-        Some("diagnostic_disclosure") => {
-            writeln!(output, "{}", disclosure(view)).unwrap();
-            writeln!(output, "{}", message("deny_disclosure", &[])).unwrap();
-        }
-        _ => {
-            writeln!(output, "Effect: {}", safe(text(&view["effect"]))).unwrap();
-            writeln!(output, "{}", message("deny_other", &[])).unwrap();
-        }
-    }
-    for (key, id) in choices(view) {
-        writeln!(output, "  {key}  {}", scope_label(view, id)).unwrap();
-    }
-    output.push_str(&message("common_choices", &[]));
-    output.push('\n');
-    output.push_str(&message("choice_prompt", &[]));
-    output
 }
 
 fn line(editor: &mut DefaultEditor, prompt: &str) -> Result<Option<String>, Error> {
@@ -503,9 +457,84 @@ fn line(editor: &mut DefaultEditor, prompt: &str) -> Result<Option<String>, Erro
     }
 }
 
+fn pick_credential(
+    credentials: &[String],
+    editor: &mut DefaultEditor,
+) -> Result<Option<String>, Error> {
+    println!("Select credential to bind:");
+    for (idx, opt) in credentials.iter().enumerate() {
+        let name = opt.strip_prefix("credential:").unwrap_or(opt);
+        println!("  {}  {}", idx + 1, safe(name));
+    }
+    loop {
+        let Some(answer) = line(editor, "Credential [number, or Enter to cancel]: ")? else {
+            return Ok(None);
+        };
+        if answer.is_empty() || answer == "q" {
+            return Ok(None);
+        }
+        if let Ok(index) = answer.parse::<usize>()
+            && let Some(selected) = index.checked_sub(1).and_then(|i| credentials.get(i))
+        {
+            return Ok(Some(selected.clone()));
+        }
+        if let Some(selected) = credentials.iter().find(|c| {
+            c.strip_prefix("credential:")
+                .unwrap_or(c)
+                .eq_ignore_ascii_case(&answer)
+        }) {
+            return Ok(Some(selected.clone()));
+        }
+        println!("Enter a displayed credential number or name, or press Enter to cancel.");
+    }
+}
+
+fn prompt_custom_expiry(
+    editor: &mut DefaultEditor,
+    initial_input: Option<&str>,
+) -> Result<Option<ParsedTime>, Error> {
+    let now_local = local_now();
+    let input = match initial_input {
+        Some(raw) => raw.to_owned(),
+        None => {
+            let Some(ans) = line(
+                editor,
+                "Allow until (e.g. 30m, 2h, 3d, eod, fri 5pm, sunday night, mon 9am, or never): ",
+            )?
+            else {
+                return Ok(None);
+            };
+            if ans.is_empty() || ans == "q" {
+                return Ok(None);
+            }
+            ans
+        }
+    };
+    let parsed = match parse_natural_time(&input, now_local, WorkHours::default()) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            println!("{err}");
+            return Ok(None);
+        }
+    };
+    let confirm_prompt = match parsed {
+        ParsedTime::Never => "Allow permanently (until revoked)? [Y/n]: ".to_owned(),
+        ParsedTime::At(target) => format!(
+            "Allow until {}? [Y/n]: ",
+            format_local_echo(target, now_local)
+        ),
+    };
+    let confirm = line(editor, &confirm_prompt)?;
+    if matches!(confirm.as_deref(), Some("" | "y" | "yes")) {
+        Ok(Some(parsed))
+    } else {
+        Ok(None)
+    }
+}
+
 fn details(
     config: &Path,
-    number: usize,
+    _number: usize,
     view: &Value,
     editor: &mut DefaultEditor,
     handle: &tokio::runtime::Handle,
@@ -513,58 +542,22 @@ fn details(
     let id = view["approval_id"]
         .as_str()
         .ok_or("approval identity unavailable")?;
-    println!(
+    let record = extract_decision_record(view);
+    print!(
         "{}",
-        message(
-            "details",
-            &[
-                ("agent", text(&view["agent"])),
-                ("number", &number.to_string())
-            ]
-        )
+        safeyolo_proxy::operator_output::render_decision_tier2(&record)
     );
-    if view["action"]["kind"] == "credential_allow" {
-        let observations = view["action"]["credential_observations"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|observation| {
-                format!(
-                    "{} in {}",
-                    display_value(&observation["credential_type"]),
-                    display_value(&observation["header"])
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        println!(
-            "{}",
-            message(
-                "credential_details",
-                &[
-                    ("method", &display_value(&view["authority"]["method"])),
-                    ("scheme", &display_value(&view["authority"]["scheme"])),
-                    ("target", text(&view["approval"]["target"])),
-                    ("port", &display_value(&view["authority"]["port"])),
-                    (
-                        "path",
-                        view["request_history"]["path"]
-                            .as_str()
-                            .unwrap_or(" (request path unavailable)")
-                    ),
-                    ("detection", &observations)
-                ]
-            )
-        );
+    let toml_diff = if view["action"]["kind"] == "policy_change" {
+        safeyolo_proxy::decision_assessment::render_redacted_toml_diff(&view["assessment"])
     } else {
-        show_review_fact("  Effect", &view["effect"]);
+        None
+    };
+    if let Some(count) = view["request_history"]["equivalent_request_count"].as_u64()
+        && count > 1
+    {
+        println!("  Equivalent requests: {count}");
     }
-    for (key, id) in choices(view) {
-        println!("  {key}  {}", scope_label(view, id));
-    }
-    if view["action"]["kind"] == "diagnostic_disclosure" {
-        println!("{}", disclosure(view));
-    }
+
     let context = handle
         .block_on(approval_context(config, id, None, false))
         .ok();
@@ -574,14 +567,22 @@ fn details(
                 .as_str()
                 .is_some_and(|delivery| delivery != "unavailable")
     });
-    if usable {
-        println!("  c  Ask the agent for context");
+    match (toml_diff.is_some(), usable) {
+        (true, true) => {
+            println!("  [t] Redacted TOML diff   [c] Ask the agent for context   [b] Back");
+        }
+        (true, false) => println!("  [t] Redacted TOML diff   [b] Back"),
+        (false, true) => println!("  [c] Ask the agent for context   [b] Back"),
+        (false, false) => println!("{}", message("details_choices", &[])),
     }
-    println!("{}", message("details_choices", &[]));
     loop {
         match line(editor, &message("details_prompt", &[]))?.as_deref() {
             None | Some("" | "b") => return Ok(()),
-            Some("i") => show_approval_details(view)?,
+            Some("t") if toml_diff.is_some() => {
+                if let Some(diff) = &toml_diff {
+                    println!("\n{diff}");
+                }
+            }
             Some("c") if usable => match handle.block_on(approval_context(
                 config,
                 id,
@@ -594,24 +595,238 @@ fn details(
                 Ok(_) => println!("{}", message("context_requested", &[])),
                 Err(_) => println!("{}", message("context_unavailable", &[])),
             },
-            _ => println!("Choose i, b{}.", if usable { " or c" } else { "" }),
+            _ => {
+                let mut opts = vec!["b"];
+                if toml_diff.is_some() {
+                    opts.push("t");
+                }
+                if usable {
+                    opts.push("c");
+                }
+                println!("Choose {}.", opts.join(" or "));
+            }
         }
+    }
+}
+
+fn pick_work_item(
+    items: &[safeyolo_proxy::coord_rooms::work::ActiveWorkItem],
+    editor: &mut DefaultEditor,
+) -> Result<Option<String>, Error> {
+    if let [single] = items {
+        return Ok(Some(single.work_id.clone()));
+    }
+    println!("Select active Coord work item:");
+    for (idx, item) in items.iter().enumerate() {
+        println!(
+            "  {}  {} ({})  {}",
+            idx + 1,
+            safe(&item.short_label),
+            safe(&item.state),
+            safe(&item.title)
+        );
+    }
+    loop {
+        let Some(answer) = line(editor, "Work item [number, or Enter to cancel]: ")? else {
+            return Ok(None);
+        };
+        if answer.is_empty() || answer == "q" {
+            return Ok(None);
+        }
+        if let Ok(index) = answer.parse::<usize>()
+            && let Some(selected) = index.checked_sub(1).and_then(|i| items.get(i))
+        {
+            return Ok(Some(selected.work_id.clone()));
+        }
+        if let Some(selected) = items.iter().find(|item| {
+            item.work_id.eq_ignore_ascii_case(&answer)
+                || item.short_label.eq_ignore_ascii_case(&answer)
+                || item
+                    .short_label
+                    .trim_start_matches('#')
+                    .eq_ignore_ascii_case(&answer)
+        }) {
+            return Ok(Some(selected.work_id.clone()));
+        }
+        println!("Enter a displayed work item number or ID, or press Enter to cancel.");
+    }
+}
+
+struct PlannedDecision {
+    decision: &'static str,
+    option: Option<String>,
+    expires_at: Option<String>,
+    work_id: Option<String>,
+}
+
+fn resolve_preset_decision(
+    mode: &ApprovalMode,
+    preset: &CalendarPreset,
+    editor: &mut DefaultEditor,
+) -> Result<Option<PlannedDecision>, Error> {
+    match mode {
+        ApprovalMode::RiskyRoute { .. } => match preset.kind {
+            PresetKind::Once => Ok(Some(PlannedDecision {
+                decision: "approve",
+                option: Some("once".into()),
+                expires_at: None,
+                work_id: None,
+            })),
+            PresetKind::Until(target) => Ok(Some(PlannedDecision {
+                decision: "approve",
+                option: Some("remembered".into()),
+                expires_at: Some(format_rfc3339_utc(target).map_err(|e| -> Error { e.into() })?),
+                work_id: None,
+            })),
+            PresetKind::Always => Ok(Some(PlannedDecision {
+                decision: "approve",
+                option: Some("remembered".into()),
+                expires_at: Some("never".into()),
+                work_id: None,
+            })),
+        },
+        ApprovalMode::TimedOrAlways {
+            base_option,
+            credentials,
+            ..
+        } => {
+            let option = if let Some(opt) = base_option {
+                Some(opt.clone())
+            } else if credentials.len() > 1 {
+                match pick_credential(credentials, editor)? {
+                    Some(chosen) => Some(chosen),
+                    None => return Ok(None),
+                }
+            } else {
+                None
+            };
+            let expires_at = match preset.kind {
+                PresetKind::Until(target) => {
+                    Some(format_rfc3339_utc(target).map_err(|e| -> Error { e.into() })?)
+                }
+                PresetKind::Always => Some("never".into()),
+                PresetKind::Once => None,
+            };
+            Ok(Some(PlannedDecision {
+                decision: "approve",
+                option,
+                expires_at,
+                work_id: None,
+            }))
+        }
+        ApprovalMode::Fixed { option_id, .. } => Ok(Some(PlannedDecision {
+            decision: "approve",
+            option: option_id.clone(),
+            expires_at: None,
+            work_id: None,
+        })),
+    }
+}
+
+fn resolve_work_decision(
+    mode: &ApprovalMode,
+    editor: &mut DefaultEditor,
+) -> Result<Option<PlannedDecision>, Error> {
+    match mode {
+        ApprovalMode::RiskyRoute { active_work, .. } if !active_work.is_empty() => {
+            let Some(work_id) = pick_work_item(active_work, editor)? else {
+                return Ok(None);
+            };
+            Ok(Some(PlannedDecision {
+                decision: "approve",
+                option: Some("remembered".into()),
+                expires_at: None,
+                work_id: Some(work_id),
+            }))
+        }
+        ApprovalMode::TimedOrAlways {
+            base_option,
+            credentials,
+            active_work,
+            ..
+        } if !active_work.is_empty() => {
+            let Some(work_id) = pick_work_item(active_work, editor)? else {
+                return Ok(None);
+            };
+            let option = if let Some(opt) = base_option {
+                Some(opt.clone())
+            } else if credentials.len() > 1 {
+                match pick_credential(credentials, editor)? {
+                    Some(chosen) => Some(chosen),
+                    None => return Ok(None),
+                }
+            } else {
+                None
+            };
+            Ok(Some(PlannedDecision {
+                decision: "approve",
+                option,
+                expires_at: None,
+                work_id: Some(work_id),
+            }))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn resolve_custom_decision(
+    mode: &ApprovalMode,
+    parsed: ParsedTime,
+    editor: &mut DefaultEditor,
+) -> Result<Option<PlannedDecision>, Error> {
+    let expires_at = match parsed {
+        ParsedTime::Never => Some("never".into()),
+        ParsedTime::At(target) => {
+            Some(format_rfc3339_utc(target).map_err(|e| -> Error { e.into() })?)
+        }
+    };
+    match mode {
+        ApprovalMode::RiskyRoute { .. } => Ok(Some(PlannedDecision {
+            decision: "approve",
+            option: Some("remembered".into()),
+            expires_at,
+            work_id: None,
+        })),
+        ApprovalMode::TimedOrAlways {
+            base_option,
+            credentials,
+            ..
+        } => {
+            let option = if let Some(opt) = base_option {
+                Some(opt.clone())
+            } else if credentials.len() > 1 {
+                match pick_credential(credentials, editor)? {
+                    Some(chosen) => Some(chosen),
+                    None => return Ok(None),
+                }
+            } else {
+                None
+            };
+            Ok(Some(PlannedDecision {
+                decision: "approve",
+                option,
+                expires_at,
+                work_id: None,
+            }))
+        }
+        ApprovalMode::Fixed { .. } => Ok(None),
     }
 }
 
 fn review(
     config: &Path,
-    number: usize,
-    entry: &Value,
+    presented: &PresentedApproval,
     first: Option<String>,
     editor: &mut DefaultEditor,
     handle: &tokio::runtime::Handle,
     requests: &Mutex<PendingRequests>,
 ) -> Result<bool, Error> {
-    let id = entry["approval_id"]
+    let number = presented.number;
+    let id = presented.view["approval_id"]
         .as_str()
         .ok_or("approval identity unavailable")?;
-    let mut view = entry.clone();
+    let mut view = presented.view.clone();
+    let mut mode = approval_mode(&view, presented.presented_at);
     let mut first = first;
     let mut uncertain = false;
     let mut needs_review = false;
@@ -623,137 +838,236 @@ fn review(
         let Some(answer) = answer else {
             return Ok(false);
         };
-        match answer.as_str() {
-            "q" => return Ok(false),
-            "" | "l" => {
-                requests
-                    .lock()
-                    .map_err(|_| "pending view unavailable")?
-                    .deferred
-                    .insert(number);
-                println!("{}", message("deferred", &[]));
-                return Ok(true);
-            }
-            "e" if !uncertain && !needs_review => details(config, number, &view, editor, handle)?,
-            "r" if uncertain || needs_review => match handle.block_on(approval(config, id, None)) {
-                Ok(current)
-                    if matches!(current["status"].as_str(), Some("approved" | "rejected")) =>
-                {
-                    return Ok(true);
-                }
-                Ok(current) if current["status"] == "pending" => {
-                    if uncertain {
-                        println!("{}", message("not_applied", &[]));
+        if answer == "q" {
+            return Ok(false);
+        }
+        if answer.is_empty() || answer == "l" {
+            requests
+                .lock()
+                .map_err(|_| "pending view unavailable")?
+                .deferred
+                .insert(number);
+            println!("{}", message("deferred", &[]));
+            return Ok(true);
+        }
+        if uncertain || needs_review {
+            if answer == "r" {
+                match handle.block_on(approval(config, id, None)) {
+                    Ok(current)
+                        if matches!(current["status"].as_str(), Some("approved" | "rejected")) =>
+                    {
+                        return Ok(true);
                     }
-                    uncertain = false;
-                    needs_review = false;
-                    view = current;
-                    print!("{}", primary(&view));
+                    Ok(current) if current["status"] == "pending" => {
+                        if uncertain {
+                            println!("{}", message("not_applied", &[]));
+                        }
+                        uncertain = false;
+                        needs_review = false;
+                        view = current;
+                        let now_local = local_now();
+                        mode = approval_mode(&view, now_local);
+                        print!(
+                            "{}",
+                            render_interactive_card(&view, Some(number), now_local)
+                        );
+                        std::io::stdout().flush()?;
+                        continue;
+                    }
+                    _ => println!(
+                        "{}",
+                        message(
+                            if uncertain {
+                                "still_unknown"
+                            } else {
+                                "current_unavailable"
+                            },
+                            &[]
+                        )
+                    ),
+                }
+            } else {
+                println!("{}", message("recovery_invalid", &[]));
+            }
+            print!("{}", message("choice_prompt", &[]));
+            std::io::stdout().flush()?;
+            continue;
+        }
+
+        if answer == "d" {
+            details(config, number, &view, editor, handle)?;
+            let now_local = local_now();
+            mode = approval_mode(&view, now_local);
+            print!(
+                "{}",
+                render_interactive_card(&view, Some(number), now_local)
+            );
+            std::io::stdout().flush()?;
+            continue;
+        }
+
+        let planned: Option<PlannedDecision> = if answer == "r" {
+            Some(PlannedDecision {
+                decision: "reject",
+                option: None,
+                expires_at: None,
+                work_id: None,
+            })
+        } else if answer == "w"
+            && match &mode {
+                ApprovalMode::RiskyRoute { active_work, .. }
+                | ApprovalMode::TimedOrAlways { active_work, .. } => !active_work.is_empty(),
+                ApprovalMode::Fixed { .. } => false,
+            }
+        {
+            match resolve_work_decision(&mode, editor)? {
+                Some(plan) => Some(plan),
+                None => {
+                    print!("{}", message("choice_prompt", &[]));
                     std::io::stdout().flush()?;
                     continue;
                 }
-                _ => println!(
-                    "{}",
-                    message(
-                        if uncertain {
-                            "still_unknown"
-                        } else {
-                            "current_unavailable"
-                        },
-                        &[]
-                    )
-                ),
-            },
-            "a" | "p" | "s" | "d" if !uncertain && !needs_review => {
-                let selected = choices(&view)
-                    .into_iter()
-                    .find(|(key, _)| *key == answer)
-                    .map(|(_, id)| id);
-                if answer != "d" && selected.is_none() {
-                    println!("{}", invalid(&view));
-                } else {
-                    // Read current canonical content and effective option availability
-                    // before deciding. Subscriber inventory is not decision authority.
-                    let current = handle.block_on(approval(config, id, None));
-                    match current {
-                        Ok(current)
-                            if matches!(
-                                current["status"].as_str(),
-                                Some("approved" | "rejected")
-                            ) =>
-                        {
-                            println!(
-                                "{}",
-                                message("resolved", &[("number", &number.to_string())])
-                            );
-                            return Ok(true);
-                        }
-                        Ok(current)
-                            if current["status"] != "pending"
-                                || !same_approval_review(&current, &view)
-                                || current["options"] != view["options"] =>
-                        {
-                            needs_review = true;
-                            println!("{}", message("stale", &[("number", &number.to_string())]));
-                        }
-                        Err(_) => {
-                            needs_review = true;
-                            println!("{}", message("current_unavailable", &[]));
-                        }
-                        Ok(_) => match handle.block_on(resolve_preview(
-                            config,
-                            &view,
-                            if answer == "d" { "reject" } else { "approve" },
-                            None,
-                            selected,
-                        )) {
-                            Ok(outcome)
-                                if matches!(
-                                    outcome["status"].as_str(),
-                                    Some("stale" | "pending")
-                                ) =>
-                            {
-                                needs_review = true;
-                                println!(
-                                    "{}",
-                                    message("stale", &[("number", &number.to_string())])
-                                );
-                            }
-                            Ok(outcome) => {
-                                if outcome["result"]["applied"] == false
-                                    || outcome["result"]["status"] == "failed"
-                                {
-                                    println!("{}", message("inactive", &[]));
-                                    show_review_fact("Recovery", &outcome["result"]["recovery"]);
-                                } else if answer == "d" && outcome["status"] == "rejected" {
-                                    println!("{}", message("denied", &[]));
-                                }
-                                return Ok(true);
-                            }
-                            Err(error) if error.downcast_ref::<DecisionUnconfirmed>().is_some() => {
-                                uncertain = true;
-                                println!(
-                                    "{}\n{}",
-                                    message("unknown", &[]),
-                                    message("still_unknown", &[])
-                                );
-                            }
-                            Err(_) => {
-                                needs_review = true;
-                                println!("{}", message("current_unavailable", &[]));
-                            }
-                        },
-                    }
+            }
+        } else if answer == "t"
+            && matches!(
+                mode,
+                ApprovalMode::RiskyRoute { .. } | ApprovalMode::TimedOrAlways { .. }
+            )
+        {
+            match prompt_custom_expiry(editor, None)?
+                .map(|parsed| resolve_custom_decision(&mode, parsed, editor))
+                .transpose()?
+                .flatten()
+            {
+                Some(plan) => Some(plan),
+                None => {
+                    print!("{}", message("choice_prompt", &[]));
+                    std::io::stdout().flush()?;
+                    continue;
                 }
             }
-            _ => println!(
-                "{}",
-                if uncertain || needs_review {
-                    message("recovery_invalid", &[])
-                } else {
-                    invalid(&view)
+        } else if let Some(preset) = match &mode {
+            ApprovalMode::RiskyRoute { presets, .. }
+            | ApprovalMode::TimedOrAlways { presets, .. } => {
+                presets.iter().find(|p| p.key == answer).cloned()
+            }
+            ApprovalMode::Fixed { .. } => None,
+        } {
+            match resolve_preset_decision(&mode, &preset, editor)? {
+                Some(plan) => Some(plan),
+                None => {
+                    print!("{}", message("choice_prompt", &[]));
+                    std::io::stdout().flush()?;
+                    continue;
                 }
-            ),
+            }
+        } else if answer == "a" && matches!(mode, ApprovalMode::Fixed { .. }) {
+            let ApprovalMode::Fixed { option_id, .. } = &mode else {
+                unreachable!()
+            };
+            Some(PlannedDecision {
+                decision: "approve",
+                option: option_id.clone(),
+                expires_at: None,
+                work_id: None,
+            })
+        } else if matches!(
+            mode,
+            ApprovalMode::RiskyRoute { .. } | ApprovalMode::TimedOrAlways { .. }
+        ) && parse_duration_seconds(&answer).is_some()
+        {
+            // Direct human duration shorthand (e.g. `30m`, `6h`, `1d`, `7d`) from #2258.
+            match prompt_custom_expiry(editor, Some(&answer))?
+                .map(|parsed| resolve_custom_decision(&mode, parsed, editor))
+                .transpose()?
+                .flatten()
+            {
+                Some(plan) => Some(plan),
+                None => {
+                    print!("{}", message("choice_prompt", &[]));
+                    std::io::stdout().flush()?;
+                    continue;
+                }
+            }
+        } else {
+            println!("{}", invalid_message(&mode));
+            print!("{}", message("choice_prompt", &[]));
+            std::io::stdout().flush()?;
+            continue;
+        };
+
+        let Some(planned) = planned else {
+            println!("{}", invalid_message(&mode));
+            print!("{}", message("choice_prompt", &[]));
+            std::io::stdout().flush()?;
+            continue;
+        };
+
+        // Read current canonical content and effective option availability
+        // before deciding. Subscriber inventory is not decision authority.
+        let current = handle.block_on(approval(config, id, None));
+        match current {
+            Ok(current) if matches!(current["status"].as_str(), Some("approved" | "rejected")) => {
+                println!(
+                    "{}",
+                    message("resolved", &[("number", &number.to_string())])
+                );
+                return Ok(true);
+            }
+            Ok(current)
+                if current["status"] != "pending"
+                    || !same_approval_review(&current, &view)
+                    || current["options"] != view["options"]
+                    || planned.work_id.as_deref().is_some_and(|wid| {
+                        !active_work_items(&current)
+                            .iter()
+                            .any(|item| item.work_id == wid)
+                    }) =>
+            {
+                needs_review = true;
+                println!("{}", message("stale", &[("number", &number.to_string())]));
+            }
+            Err(_) => {
+                needs_review = true;
+                println!("{}", message("current_unavailable", &[]));
+            }
+            Ok(_) => match handle.block_on(resolve_preview_with_lifetime(
+                config,
+                &view,
+                planned.decision,
+                None,
+                planned.option.as_deref(),
+                planned.expires_at.as_deref(),
+                planned.work_id.as_deref(),
+            )) {
+                Ok(outcome) if matches!(outcome["status"].as_str(), Some("stale" | "pending")) => {
+                    needs_review = true;
+                    println!("{}", message("stale", &[("number", &number.to_string())]));
+                }
+                Ok(outcome) => {
+                    if outcome["result"]["applied"] == false
+                        || outcome["result"]["status"] == "failed"
+                    {
+                        println!("{}", message("inactive", &[]));
+                        show_review_fact("Recovery", &outcome["result"]["recovery"]);
+                    } else if planned.decision == "reject" && outcome["status"] == "rejected" {
+                        println!("{}", message("denied", &[]));
+                    }
+                    return Ok(true);
+                }
+                Err(error) if error.downcast_ref::<DecisionUnconfirmed>().is_some() => {
+                    uncertain = true;
+                    println!(
+                        "{}\n{}",
+                        message("unknown", &[]),
+                        message("still_unknown", &[])
+                    );
+                }
+                Err(_) => {
+                    needs_review = true;
+                    println!("{}", message("current_unavailable", &[]));
+                }
+            },
         }
         print!("{}", message("choice_prompt", &[]));
         std::io::stdout().flush()?;
@@ -819,9 +1133,25 @@ pub(super) async fn run_scoped(
                 ..PendingRequests::default()
             }));
             if let Some(snapshot) = snapshot {
-                let mut pending = requests.lock().map_err(|_| "pending view unavailable")?;
-                pending.replace(snapshot, true);
-                let output = pending.draw();
+                let hydrate_target = {
+                    let mut pending = requests.lock().map_err(|_| "pending view unavailable")?;
+                    pending.replace(snapshot, true);
+                    pending.single_unhydrated_policy_change()
+                };
+                if let Some((num, id)) = hydrate_target
+                    && let Ok(full) = handle.block_on(approval(&config, &id, None))
+                {
+                    let mut pending = requests.lock().map_err(|_| "pending view unavailable")?;
+                    if let Some(slot) = pending.numbered.get_mut(&num)
+                        && slot["approval_id"] == full["approval_id"]
+                    {
+                        *slot = full;
+                    }
+                }
+                let output = {
+                    let mut pending = requests.lock().map_err(|_| "pending view unavailable")?;
+                    pending.draw()
+                };
                 if output.is_empty() {
                     println!("{}", message(if once { "empty" } else { "idle" }, &[]));
                 }
@@ -845,11 +1175,36 @@ pub(super) async fn run_scoped(
             } else {
                 None
             };
-            let receiver = if !once {
+            let (hydrator, receiver) = if !once {
+                let (hydrate_tx, mut hydrate_rx) =
+                    tokio::sync::mpsc::unbounded_channel::<(usize, String)>();
+                let mut hydrate_printer = editor.create_external_printer()?;
+                let hydrate_requests = requests.clone();
+                let hydrate_source = config.clone();
+                let hydrator = handle.spawn(async move {
+                    while let Some((num, id)) = hydrate_rx.recv().await {
+                        let fetched = approval(&hydrate_source, &id, None).await.ok();
+                        let output = {
+                            let Ok(mut pending) = hydrate_requests.lock() else {
+                                break;
+                            };
+                            if let Some(full) = fetched
+                                && let Some(slot) = pending.numbered.get_mut(&num)
+                                && slot["approval_id"] == full["approval_id"]
+                            {
+                                *slot = full;
+                            }
+                            pending.draw()
+                        };
+                        if !output.is_empty() {
+                            let _ = hydrate_printer.print(output);
+                        }
+                    }
+                });
                 let mut printer = editor.create_external_printer()?;
                 let received = requests.clone();
                 let source = config.clone();
-                Some(handle.spawn(async move {
+                let receiver = handle.spawn(async move {
                     // Approval and stream recovery can follow the same fresh snapshot.
                     let mut empty_announced = false;
                     follow(&source, false, |update| {
@@ -862,7 +1217,13 @@ pub(super) async fn run_scoped(
                                     if !pending.numbered.is_empty() {
                                         empty_announced = false;
                                     }
-                                    pending.draw()
+                                    if let Some(target) = pending.single_unhydrated_policy_change()
+                                    {
+                                        let _ = hydrate_tx.send(target);
+                                        String::new()
+                                    } else {
+                                        pending.draw()
+                                    }
                                 }
                                 WatchUpdate::Display(output) => output,
                                 WatchUpdate::StreamUnavailable(notice) => {
@@ -882,10 +1243,13 @@ pub(super) async fn run_scoped(
                                     empty_announced = false;
                                     format!("{notice}\nPending requests are unknown.\n")
                                 }
-                                WatchUpdate::StreamRecovered(notice) |
-                                WatchUpdate::ApprovalsRecovered(notice) => {
+                                WatchUpdate::StreamRecovered(notice)
+                                | WatchUpdate::ApprovalsRecovered(notice) => {
                                     let mut output = format!("{notice}\n");
-                                    if pending.current && pending.numbered.is_empty() && !empty_announced {
+                                    if pending.current
+                                        && pending.numbered.is_empty()
+                                        && !empty_announced
+                                    {
                                         empty_announced = true;
                                         writeln!(output, "{}", message("empty", &[]))?;
                                     }
@@ -900,19 +1264,18 @@ pub(super) async fn run_scoped(
                         Ok(())
                     })
                     .await
-                }))
+                });
+                (Some(hydrator), Some(receiver))
             } else {
-                None
+                (None, None)
             };
             let result = (|| -> Result<(), Error> {
                 loop {
                     if once {
                         let pending = requests.lock().map_err(|_| "pending view unavailable")?;
-                        if pending
-                            .numbered
-                            .keys()
-                            .all(|number| pending.deferred.contains(number))
-                        {
+                        if pending.numbered.iter().all(|(number, view)| {
+                            pending.deferred.contains(number) || view["status"] != "pending"
+                        }) {
                             break;
                         }
                     }
@@ -932,11 +1295,13 @@ pub(super) async fn run_scoped(
                         let mut pending =
                             requests.lock().map_err(|_| "pending view unavailable")?;
                         if !pending.current && answer != "q" {
-                            eprintln!("Pending requests are unknown. Wait for refresh or press q to leave.");
+                            eprintln!(
+                                "Pending requests are unknown. Wait for refresh or press q to leave."
+                            );
                             continue;
                         }
-                        if let Some((number, view)) = pending.presented.clone() {
-                            Some((number, view, Some(answer.clone())))
+                        if let Some(presented) = pending.presented.clone() {
+                            Some((presented, Some(answer.clone())))
                         } else if answer == "l" || answer.is_empty() {
                             let numbers = pending.numbered.keys().copied().collect::<Vec<_>>();
                             pending.deferred.extend(numbers);
@@ -946,13 +1311,65 @@ pub(super) async fn run_scoped(
                         } else if answer == "q" {
                             None
                         } else if let Ok(number) = answer.parse::<usize>() {
-                            pending.numbered.get(&number).cloned().map(|view| {
-                                pending.presented = Some((number, view.clone()));
+                            if let Some(initial_view) = pending.numbered.get(&number).cloned() {
+                                let hydrate_id = if initial_view["action"]["kind"]
+                                    == "policy_change"
+                                {
+                                    initial_view["approval_id"].as_str().map(str::to_owned)
+                                } else {
+                                    None
+                                };
+                                drop(pending);
+                                let view = if let Some(id) = hydrate_id
+                                    && let Ok(full) = handle.block_on(approval(&config, &id, None))
+                                {
+                                    full
+                                } else {
+                                    initial_view
+                                };
+                                let mut pending =
+                                    requests.lock().map_err(|_| "pending view unavailable")?;
+                                let still_present = pending
+                                    .numbered
+                                    .get_mut(&number)
+                                    .filter(|slot| slot["approval_id"] == view["approval_id"]);
+                                let Some(slot) = still_present else {
+                                    println!(
+                                        "{}",
+                                        message("resolved", &[("number", &number.to_string())])
+                                    );
+                                    continue;
+                                };
+                                *slot = view.clone();
+                                if view["status"] != "pending" {
+                                    let status_str =
+                                        safe(view["status"].as_str().unwrap_or("unavailable"));
+                                    println!(
+                                        "Request #{number} is no longer pending ({status_str})."
+                                    );
+                                    continue;
+                                }
+                                let presented_at = local_now();
+                                let presented = PresentedApproval {
+                                    number,
+                                    view,
+                                    presented_at,
+                                };
+                                pending.presented = Some(presented.clone());
                                 pending.waiting_count = pending.numbered.len().saturating_sub(1);
-                                print!("{}", primary(&view));
+                                print!(
+                                    "{}",
+                                    render_interactive_card(
+                                        &presented.view,
+                                        Some(number),
+                                        presented_at
+                                    )
+                                );
                                 let _ = std::io::stdout().flush();
-                                (number, view, None)
-                            })
+                                Some((presented, None))
+                            } else {
+                                None
+                            }
                         } else {
                             None
                         }
@@ -960,11 +1377,10 @@ pub(super) async fn run_scoped(
                     if answer == "q" && selected.is_none() {
                         break;
                     }
-                    if let Some((number, view, first)) = selected {
+                    if let Some((presented, first)) = selected {
                         if !review(
                             &config,
-                            number,
-                            &view,
+                            &presented,
                             first,
                             &mut editor,
                             &handle,
@@ -973,27 +1389,42 @@ pub(super) async fn run_scoped(
                             break;
                         }
                         let snapshot = handle.block_on(approval_snapshot(&config))?;
-                        let mut pending =
-                            requests.lock().map_err(|_| "pending view unavailable")?;
-                        pending.presented = None;
-                        pending.listed = false;
-                        pending.replace(snapshot, true);
-                        print!("{}", pending.draw());
-                    } else {
-                        if once {
-                            eprintln!("Choose a displayed request number, l or q.");
-                        } else {
-                            eprintln!("Choose a displayed request number, expiry, l or q.");
+                        let hydrate_target = {
+                            let mut pending =
+                                requests.lock().map_err(|_| "pending view unavailable")?;
+                            pending.presented = None;
+                            pending.listed = false;
+                            pending.replace(snapshot, true);
+                            pending.single_unhydrated_policy_change()
+                        };
+                        if let Some((num, id)) = hydrate_target
+                            && let Ok(full) = handle.block_on(approval(&config, &id, None))
+                        {
+                            let mut pending =
+                                requests.lock().map_err(|_| "pending view unavailable")?;
+                            if let Some(slot) = pending.numbered.get_mut(&num)
+                                && slot["approval_id"] == full["approval_id"]
+                            {
+                                *slot = full;
+                            }
                         }
+                        let output = {
+                            let mut pending =
+                                requests.lock().map_err(|_| "pending view unavailable")?;
+                            pending.draw()
+                        };
+                        print!("{output}");
+                    } else if once {
+                        eprintln!("Choose a displayed request number, l or q.");
+                    } else {
+                        eprintln!("Choose a displayed request number, expiry, l or q.");
                     }
                     std::io::stdout().flush()?;
                     if once {
                         let pending = requests.lock().map_err(|_| "pending view unavailable")?;
-                        if pending
-                            .numbered
-                            .keys()
-                            .all(|number| pending.deferred.contains(number))
-                        {
+                        if pending.numbered.iter().all(|(number, view)| {
+                            pending.deferred.contains(number) || view["status"] != "pending"
+                        }) {
                             break;
                         }
                     }
@@ -1002,6 +1433,9 @@ pub(super) async fn run_scoped(
             })();
             if let Some(notices) = expiry_notices {
                 notices.abort();
+            }
+            if let Some(hydrator) = hydrator {
+                hydrator.abort();
             }
             if let Some(receiver) = receiver {
                 receiver.abort();
@@ -1021,62 +1455,238 @@ pub(super) async fn run_scoped(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use time::{Date, Month, Time, UtcOffset};
 
-    fn view(grant: Value) -> Value {
-        json!({"agent":"agent-a","approval":{"target":"local"},
-            "action":{"kind":"diagnostic_disclosure","grant":grant},
-            "options":[], "result":{}})
+    fn monday_morning() -> OffsetDateTime {
+        Date::from_calendar_date(2026, Month::December, 28)
+            .unwrap()
+            .with_time(Time::from_hms(8, 51, 0).unwrap())
+            .assume_offset(UtcOffset::UTC)
     }
 
     #[test]
-    fn review_displays_the_exact_selected_diagnostic_permissions() {
-        let view = view(
-            json!({"targets":[{"name":"agent-a"}],"expires_at":"2027-01-01T00:00:00Z",
-            "diagnostics":{"audit":true,"runtime":false,"traffic":{"websocket":true,"request_body":true},
-                "system_categories":["coord_health"],"rooms":[],"history":{"since":null,"until":null,"future":true},"snapshot":false}}),
-        );
-        let shown = disclosure(&view);
-        assert!(shown.contains("agent-a"));
-        assert!(shown.contains("retained audit events"));
-        assert!(shown.contains("WebSocket metadata and raw payloads"));
-        assert!(shown.contains("read selected request bodies"));
-        assert!(shown.contains("Coord health"));
-        assert!(shown.contains("2027-01-01T00:00:00Z"));
-        assert!(!shown.contains("current runtime observations"));
-        assert!(!shown.contains("enumerate retained HTTP metadata"));
-        assert!(!shown.contains("read selected response bodies"));
-    }
-
-    #[test]
-    fn review_uses_the_narrowed_selection() {
-        let mut approval = view(
-            json!({"diagnostics":{"traffic":{"websocket":true,"request_body":true,"metadata":true,"headers":true,"response_body":true}}}),
-        );
-        approval["result"]["diagnostic_selection"] = json!({
-            "targets":[{"name":"producer"}],
-            "diagnostics":{"audit":false,"runtime":false,"rooms":[],"system_categories":[],
-               "traffic":{"metadata":true,"headers":true,"response_body":true},
-               "history":{"since":null,"until":null,"future":true},"snapshot":false}
+    fn gateway_route_leads_with_once_and_drops_run_and_duplicate_hotkeys() {
+        let view = json!({
+            "approval_id": "apr-1",
+            "status": "pending",
+            "agent": "dron",
+            "approval": {"target": "github-git"},
+            "action": {"kind": "gateway_route", "service": "github-git", "method": "POST", "path": "/owner/repo.git/git-receive-pack"},
+            "options": [
+                {"id": "once", "status": "available", "effect": "once"},
+                {"id": "session", "status": "available", "effect": "session"},
+                {"id": "remembered", "status": "available", "effect": "remembered"},
+                {"id": "run", "status": "available", "effect": "run"}
+            ]
         });
-        let shown = disclosure(&approval);
-        assert!(shown.contains("enumerate retained HTTP metadata"));
-        assert!(shown.contains("selected request and response headers"));
-        assert!(shown.contains("selected response bodies"));
-        assert!(!shown.contains("WebSocket metadata"));
-        assert!(!shown.contains("selected request bodies"));
+        let mode = approval_mode(&view, monday_morning());
+        let ApprovalMode::RiskyRoute { presets, .. } = mode else {
+            panic!("expected RiskyRoute mode");
+        };
+        let keys: Vec<&str> = presets.iter().map(|p| p.key).collect();
+        assert_eq!(keys, vec!["1", "2", "3", "a"]);
+        assert_eq!(presets[0].kind, PresetKind::Once);
+        assert_eq!(presets[0].label, "Once");
+        assert_eq!(presets[1].label, "1 hour (09:51)");
+        assert_eq!(presets[2].label, "Today (18:00)");
+        assert_eq!(presets[3].kind, PresetKind::Always);
     }
 
     #[test]
-    fn review_of_legacy_scope_does_not_invent_traffic_permissions() {
-        let view = view(json!({"targets":[{"name":"agent-a"}],"expires_at":null,
-            "diagnostics":{"audit":true,"runtime":false,"system_categories":[],"rooms":[],
-                "history":{"since":null,"until":null,"future":false},"snapshot":false}}));
-        let shown = disclosure(&view);
-        assert!(shown.contains("retained audit events"));
-        assert!(!shown.contains("enumerate retained HTTP metadata"));
-        assert!(!shown.contains("WebSocket metadata"));
-        assert!(!shown.contains("selected request and response headers"));
-        assert!(!shown.contains("selected request bodies"));
-        assert!(!shown.contains("selected response bodies"));
+    fn network_and_credential_approvals_use_calendar_presets_without_run() {
+        let view = json!({
+            "approval_id": "apr-2",
+            "status": "pending",
+            "agent": "alice",
+            "approval": {"target": "example.com"},
+            "action": {"kind": "credential_allow", "host": "example.com"},
+            "options": [
+                {"id": "persistent", "status": "available", "effect": "persistent"},
+                {"id": "run", "status": "available", "effect": "run"}
+            ]
+        });
+        let mode = approval_mode(&view, monday_morning());
+        let ApprovalMode::TimedOrAlways {
+            presets,
+            base_option,
+            ..
+        } = mode
+        else {
+            panic!("expected TimedOrAlways mode");
+        };
+        assert_eq!(base_option.as_deref(), Some("persistent"));
+        ensure_output_installed();
+        let card = render_interactive_card(&view, Some(1), monday_morning());
+        assert!(
+            !card.to_ascii_lowercase().contains("all agents"),
+            "per-agent credential_allow must not display an instance-wide scope warning:\n{card}"
+        );
+        let labels: Vec<&str> = presets.iter().map(|p| p.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            vec![
+                "1 hour (09:51)",
+                "Today (18:00)",
+                "This week (Fri 18:00)",
+                "Always"
+            ]
+        );
+    }
+
+    #[test]
+    fn fixed_lifetime_approval_uses_single_approve_key() {
+        let view = json!({
+            "approval_id": "apr-3",
+            "status": "pending",
+            "agent": "worker",
+            "approval": {"target": "buildbox"},
+            "action": {"kind": "host_operation", "parameters": {"ttl_seconds": 3600}},
+            "options": [{"id": "exact", "status": "available", "effect": "exact"}]
+        });
+        let mode = approval_mode(&view, monday_morning());
+        let ApprovalMode::Fixed { option_id, label } = mode else {
+            panic!("expected Fixed mode");
+        };
+        assert_eq!(option_id.as_deref(), Some("exact"));
+        assert_eq!(label, "Approve (1h)");
+    }
+
+    #[test]
+    fn gateway_route_single_option_variants_never_offer_unavailable_option() {
+        let once_only = json!({
+            "approval_id": "apr-once-only",
+            "status": "pending",
+            "agent": "dron",
+            "action": {"kind": "gateway_route", "service": "github", "method": "POST", "path": "/x"},
+            "options": [{"id": "once", "status": "available", "effect": "Allow once"}]
+        });
+        assert!(matches!(
+            approval_mode(&once_only, monday_morning()),
+            ApprovalMode::Fixed { option_id: Some(ref id), .. } if id == "once"
+        ));
+
+        let rem_only = json!({
+            "approval_id": "apr-rem-only",
+            "status": "pending",
+            "agent": "dron",
+            "action": {"kind": "gateway_route", "service": "github", "method": "POST", "path": "/x"},
+            "options": [{"id": "remembered", "status": "available", "effect": "Allow"}]
+        });
+        assert!(matches!(
+            approval_mode(&rem_only, monday_morning()),
+            ApprovalMode::TimedOrAlways { base_option: Some(ref id), .. } if id == "remembered"
+        ));
+    }
+
+    #[test]
+    fn replace_never_resurrects_hydrated_stale_policy_change() {
+        let mut pending = PendingRequests::default();
+        let summary = json!({
+            "approval_id": "apr-stale-pc",
+            "authority_digest": "dig-1",
+            "status": "pending",
+            "agent": "worker",
+            "action": {"kind": "policy_change", "agent": "worker"},
+            "options": [{"id": "apply", "status": "available", "effect": "Apply"}]
+        });
+        let mut initial = BTreeMap::new();
+        initial.insert("apr-stale-pc".into(), summary.clone());
+        pending.replace(initial, true);
+        assert_eq!(
+            pending.single_unhydrated_policy_change(),
+            Some((1, "apr-stale-pc".into()))
+        );
+
+        // Hydrate slot 1 as stale.
+        let hydrated_stale = json!({
+            "approval_id": "apr-stale-pc",
+            "authority_digest": "dig-1",
+            "status": "stale",
+            "agent": "worker",
+            "action": {"kind": "policy_change", "agent": "worker"},
+            "assessment": {"valid": true},
+            "options": [{"id": "apply", "status": "stale", "effect": "Apply"}]
+        });
+        pending.numbered.insert(1, hydrated_stale);
+        assert!(pending.draw().is_empty());
+
+        // Subsequent summary snapshot from GET /admin/approvals still says pending.
+        let mut refresh = BTreeMap::new();
+        refresh.insert("apr-stale-pc".into(), summary);
+        pending.replace(refresh, true);
+        assert_eq!(pending.numbered[&1]["status"], "stale");
+        assert!(pending.single_unhydrated_policy_change().is_none());
+        assert!(pending.draw().is_empty());
+    }
+
+    fn ensure_output_installed() {
+        static INIT: std::sync::Once = std::sync::Once::new();
+        INIT.call_once(|| {
+            safeyolo_operator_output::install();
+        });
+    }
+
+    #[test]
+    fn watch_card_surfaces_work_option_only_when_agent_has_active_work() {
+        ensure_output_installed();
+        let base_view = json!({
+            "approval_id": "apr-work-1",
+            "status": "pending",
+            "agent": "alice",
+            "approval": {"target": "example.com"},
+            "action": {"kind": "network_allow", "host": "example.com", "port": 443, "network_action": "connect"},
+            "options": [
+                {"id": "persistent", "status": "available", "effect": "Allow"},
+                {"id": "run", "status": "available", "effect": "Run"}
+            ]
+        });
+        let without_work = render_interactive_card(&base_view, Some(1), monday_morning());
+        assert!(!without_work.contains("[w]"), "{without_work}");
+        assert!(
+            !invalid_message(&approval_mode(&base_view, monday_morning())).contains(" w,"),
+            "invalid choices should omit w when no active work exists"
+        );
+
+        let mut single_work = base_view.clone();
+        single_work["active_work"] = json!([{
+            "work_id": "work-0123456789abcdef0123456789abcdef",
+            "room_id": "rm-1",
+            "title": "Fix login redirect",
+            "external_ref": "https://github.com/craigbalding/safeyolo/issues/42",
+            "state": "claimed",
+            "claim_generation": 1,
+            "short_label": "#42"
+        }]);
+        let with_one = render_interactive_card(&single_work, Some(1), monday_morning());
+        assert!(
+            with_one.contains("[w] For work #42"),
+            "expected [w] For work #42 in:\n{with_one}"
+        );
+        assert!(
+            !with_one.contains("work-0123456789abcdef0123456789abcdef"),
+            "Tier-1 card must not leak raw 32-char work UUID:\n{with_one}"
+        );
+        assert!(
+            invalid_message(&approval_mode(&single_work, monday_morning())).contains("w,"),
+            "invalid choices should advertise w when active work exists"
+        );
+
+        let mut two_works = single_work.clone();
+        two_works["active_work"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "work_id": "work-fedcba9876543210fedcba9876543210",
+                "room_id": "rm-1",
+                "title": "Write tests",
+                "state": "open",
+                "claim_generation": 0,
+                "short_label": "#fedcba98"
+            }));
+        let with_two = render_interactive_card(&two_works, Some(1), monday_morning());
+        assert!(
+            with_two.contains("[w] For work... (2 active)"),
+            "expected multi-work picker label in:\n{with_two}"
+        );
     }
 }

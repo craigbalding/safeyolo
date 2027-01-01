@@ -732,6 +732,7 @@ impl Policy {
                         host_centric,
                         registry,
                         timestamps,
+                        list_base_dir,
                     )
                     .map_err(|_| invalid("gateway snapshot failed to load"))?,
                 ),
@@ -1231,7 +1232,10 @@ impl Policy {
             consume,
             self.task_evaluation(),
             unavailable,
-            |request| run.is_some_and(|run| self.delegated_network(run, request)),
+            |request| {
+                run.is_some_and(|run| self.delegated_network(run, request))
+                    || self.standing_work_network(request)
+            },
         )
     }
 
@@ -1240,21 +1244,27 @@ impl Policy {
         request: CredentialRequest<'_>,
         now_ms: f64,
     ) -> Result<Decision> {
-        self.evaluate_credential_for_run(request, now_ms, false, None)
+        self.evaluate_credential_for_run(request, now_ms, false, None, None)
     }
     pub(crate) fn evaluate_credential_for_run(
         &self,
         request: CredentialRequest<'_>,
         now_ms: f64,
         recognized_credential: bool,
+        agent: Option<&str>,
         run: Option<&crate::host_runs::AgentRun>,
     ) -> Result<Decision> {
+        let effective_agent = agent.or_else(|| run.map(|r| r.agent.as_str()));
         self.evaluation.evaluate_credential_with(
             request,
             now_ms,
             self.task_evaluation(),
             recognized_credential,
-            || run.is_some_and(|run| self.delegated_credential(run, request)),
+            effective_agent,
+            || {
+                run.is_some_and(|run| self.delegated_credential(run, request))
+                    || self.standing_credential(effective_agent, request)
+            },
         )
     }
     pub fn evaluate_risky_route(&self, request: RiskyRouteRequest<'_>) -> Decision {
@@ -2734,5 +2744,95 @@ enabled=false
                 );
             }
         }
+    }
+
+    #[test]
+    fn per_agent_credential_allow_isolates_peers_while_global_hosts_remain_compatible() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("policy.toml");
+        let source = r#"
+[hosts]
+"*" = { egress = "allow", unknown_creds = "prompt" }
+"shared.example.com" = { allow = ["hmac:shared-fp"] }
+
+[agents.alice]
+agent_id = "ag-11111111111111111111111111111111"
+
+[agents.alice.hosts]
+"scoped.example.com" = { allow = ["hmac:scoped-fp"] }
+"shared.example.com" = { allow = ["hmac:alice-only-fp"] }
+
+[agents.bob]
+agent_id = "ag-22222222222222222222222222222222"
+"#;
+        let policy = Policy::native_source(source, &path, None, 0.0).unwrap();
+
+        let scoped_req = CredentialRequest {
+            credential_type: "synthetic",
+            destination: "scoped.example.com",
+            path: "/v1/data",
+            credential_hmac: Some("scoped-fp"),
+        };
+        assert_eq!(
+            policy
+                .evaluate_credential_for_run(scoped_req, 0.0, false, Some("alice"), None)
+                .unwrap()
+                .effect,
+            Effect::Allow
+        );
+        assert_eq!(
+            policy
+                .evaluate_credential_for_run(scoped_req, 0.0, false, Some("bob"), None)
+                .unwrap()
+                .effect,
+            Effect::Prompt
+        );
+        assert_eq!(
+            policy
+                .evaluate_credential_for_run(scoped_req, 0.0, false, None, None)
+                .unwrap()
+                .effect,
+            Effect::Prompt
+        );
+
+        let shared_req = CredentialRequest {
+            credential_type: "synthetic",
+            destination: "shared.example.com",
+            path: "/v1/data",
+            credential_hmac: Some("shared-fp"),
+        };
+        for agent in [Some("alice"), Some("bob"), None] {
+            assert_eq!(
+                policy
+                    .evaluate_credential_for_run(shared_req, 0.0, false, agent, None)
+                    .unwrap()
+                    .effect,
+                Effect::Allow,
+                "manually authored top-level [hosts] entry must remain backward-compatible for {agent:?}"
+            );
+        }
+
+        // Same host with both per-agent and global allow entries: alice matches
+        // her own allow and still falls back to the global allow; bob only matches global.
+        let alice_shared_req = CredentialRequest {
+            credential_type: "synthetic",
+            destination: "shared.example.com",
+            path: "/v1/data",
+            credential_hmac: Some("alice-only-fp"),
+        };
+        assert_eq!(
+            policy
+                .evaluate_credential_for_run(alice_shared_req, 0.0, false, Some("alice"), None)
+                .unwrap()
+                .effect,
+            Effect::Allow
+        );
+        assert_eq!(
+            policy
+                .evaluate_credential_for_run(alice_shared_req, 0.0, false, Some("bob"), None)
+                .unwrap()
+                .effect,
+            Effect::Prompt
+        );
     }
 }

@@ -1526,7 +1526,7 @@ async fn pending_credential_approval_binds_the_whole_request_and_preserves_share
     let explanation = explained_unchanged(&fixture, id, None).await;
     answered_context_unchanged(&fixture, id).await;
     assert!(explanation["selected_option"].is_null());
-    for (id, effect) in [("persistent", "all agents"), ("run", "run")] {
+    for (id, effect) in [("persistent", "worker"), ("run", "run")] {
         let option = explanation["options"]
             .as_array()
             .unwrap()
@@ -1557,24 +1557,17 @@ async fn pending_credential_approval_binds_the_whole_request_and_preserves_share
         operator_pty::Terminal::start(fixture.root.path(), &["watch", "--no-follow", "--no-color"]);
     let human = terminal.until(0, "Choice [l]:").await;
     assert!(
-        human.contains(
-            "Credential: unknown_secret in Authorization; account, type and origin unknown"
-        ) && human.to_ascii_lowercase().contains("authorization"),
-        "{human}"
-    );
-    assert!(
-        human.contains("Allow for all current and future agents until removed")
-            && human.contains("Deny: the failed request stays blocked"),
+        human.contains("Credential use")
+            && human.to_ascii_lowercase().contains("authorization")
+            && !human.contains("Applies to all agents")
+            && human.contains("[r] Reject"),
         "{human}"
     );
     assert!(!human.contains(token));
-    terminal.send("e\n");
-    terminal.until(0, "Details [b]:").await;
-    let after_details = terminal.mark();
-    terminal.send("i\n");
-    let details = terminal.until(after_details, "Details [b]:").await;
+    terminal.send("d\n");
+    let details = terminal.until(0, "Details [b]:").await;
     assert!(
-        details.contains("run (superseded)") && details.contains("persistent (available)"),
+        details.contains("Details: Credential use") && !details.contains(token),
         "{details}"
     );
     let after_details = terminal.mark();
@@ -1694,6 +1687,30 @@ async fn pending_credential_approval_binds_the_whole_request_and_preserves_share
         .await["status"],
         "approved"
     );
+    // Persistent credential_allow must write under [agents.worker.hosts], not top-level [hosts].
+    let host = fresh["action"]["host"].as_str().unwrap();
+    let saved_doc: toml::Value = toml::from_str(&fixture.source()).unwrap();
+    assert!(
+        saved_doc["agents"]["worker"]["hosts"][host]["allow"]
+            .as_array()
+            .is_some_and(|arr| !arr.is_empty()),
+        "expected per-agent allow under [agents.worker.hosts.{host}]: {}",
+        fixture.source()
+    );
+    assert!(
+        saved_doc["hosts"].get(host).is_none(),
+        "persistent credential_allow must not write instance-wide [hosts.\"{host}\"]: {}",
+        fixture.source()
+    );
+    // Another agent (peer) must remain blocked when worker receives a persistent credential_allow.
+    let peer_blocked = fixture
+        .request("peer", fixture.address, "GET", "/marker", &header)
+        .await;
+    assert_eq!(
+        peer_blocked.status, 428,
+        "peer must stay blocked after worker receives persistent credential_allow: {}",
+        peer_blocked.head
+    );
     let origin = fixture.origin.clone();
     let witness = tokio::spawn(async move {
         let (mut stream, _) = timeout(LIMIT, origin.accept()).await.unwrap().unwrap();
@@ -1704,7 +1721,30 @@ async fn pending_credential_approval_binds_the_whole_request_and_preserves_share
             .await
             .unwrap();
     });
-    // The existing credential permission is shared by all agents at this host.
+    assert_eq!(
+        fixture
+            .request("worker", fixture.address, "GET", "/marker", &header)
+            .await
+            .status,
+        200
+    );
+    witness.await.unwrap();
+    assert!(!fixture.source().contains(token));
+    // Manually authored instance-wide [hosts.<host>] entries remain valid and backward-compatible.
+    let fp = fresh["action"]["credentials"][0].as_str().unwrap();
+    let mut manual = fixture.source().parse::<toml_edit::DocumentMut>().unwrap();
+    safeyolo_proxy::approvals::insert_credentials(&mut manual, host, &[fp.to_owned()]).unwrap();
+    fixture.apply(&manual.to_string()).await;
+    let origin = fixture.origin.clone();
+    let peer_witness = tokio::spawn(async move {
+        let (mut stream, _) = timeout(LIMIT, origin.accept()).await.unwrap().unwrap();
+        let bytes = read_http_head(&mut stream).await;
+        assert!(String::from_utf8(bytes).unwrap().contains(token));
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nmarker")
+            .await
+            .unwrap();
+    });
     assert_eq!(
         fixture
             .request("peer", fixture.address, "GET", "/marker", &header)
@@ -1712,8 +1752,7 @@ async fn pending_credential_approval_binds_the_whole_request_and_preserves_share
             .status,
         200
     );
-    witness.await.unwrap();
-    assert!(!fixture.source().contains(token));
+    peer_witness.await.unwrap();
     let database =
         rusqlite::Connection::open(fixture.root.path().join("data/approvals.sqlite3")).unwrap();
     let mut statement = database.prepare("SELECT record FROM approvals").unwrap();
@@ -1728,6 +1767,7 @@ async fn pending_credential_approval_binds_the_whole_request_and_preserves_share
         events
             .iter()
             .any(|event| event["event"] == "security.credential_guard"
+                && event["agent"] == "worker"
                 && event["decision"] == "allow"
                 && event["details"]["approval_id"] == fresh_id)
     );
@@ -2662,13 +2702,16 @@ async fn native_helper_reads_prepares_and_human_resolves_without_evidence_copyin
     assert!(!logs.to_string().contains(&foreign));
     let mut review =
         operator_pty::Terminal::start(root, &["approvals", "review", "--agent", "worker"]);
-    review.until(0, "Choice [l]:").await;
-    review.send("e\n");
-    review.until(0, "Details [b]:").await;
-    let after_details = review.mark();
-    review.send("i\n");
-    let shown = review.until(after_details, "Details [b]:").await;
-    assert!(shown.contains("Helper reason (untrusted text): \""));
+    let primary = review.until(0, "Choice [l]:").await;
+    assert!(primary.contains("says (untrusted):"), "{primary}");
+    assert!(
+        !primary.contains("\u{1b}[31m")
+            && !primary.contains("\u{1b}]52;")
+            && !primary.contains("\n# APPROVED"),
+        "{primary}"
+    );
+    review.send("d\n");
+    let shown = review.until(0, "Details [b]:").await;
     assert!(
         !shown.contains("\u{1b}[31m") && !shown.contains("\n# APPROVED"),
         "{shown}"
@@ -3405,8 +3448,8 @@ async fn trusted_explanation_without_tracing_preserves_pending_authority_then_al
     let plain = cli(fixture.root.path(), &["approvals", "explain", &id]).await;
     assert!(plain.status.success());
     let plain = String::from_utf8(plain.stdout).unwrap();
-    assert!(plain.contains("Observed by SafeYolo:"));
-    assert!(plain.contains("Interpretation:"));
+    assert!(plain.contains("Details:"));
+    assert!(plain.contains("Before:"));
     assert!(plain.contains("Unknown or omitted:"));
     assert!(!plain.contains(SECRET));
     assert!(!fixture.root.path().join("flows.sqlite3").exists());
@@ -3456,9 +3499,9 @@ async fn interactive_explain_keeps_the_selected_request_open_for_the_same_decisi
     );
     terminal.until(0, "Choice [l]:").await;
     assert!(
-        terminal
-            .output()
-            .contains("  a  Allow for worker until removed")
+        terminal.output().contains("[a] Always") && terminal.output().contains("Network access"),
+        "{}",
+        terminal.output()
     );
     assert_eq!(
         success(
@@ -3468,7 +3511,7 @@ async fn interactive_explain_keeps_the_selected_request_open_for_the_same_decisi
         .await["status"],
         "pending"
     );
-    terminal.send("e\n");
+    terminal.send("d\n");
     terminal.until(0, "Details [b]:").await;
     assert_eq!(
         success(
@@ -3622,6 +3665,653 @@ async fn service_explanation_requires_an_offered_credential_and_keeps_upstream_v
     let authorized = success(fixture.root.path(), &["services", "authorized", "worker"]).await;
     assert!(!authorized.to_string().contains(SECRET));
     assert!(authorized["services"]["pending_fixture"]["token"].is_string());
+    fixture.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn approvals_decision_record_and_until_lifetimes_end_to_end() {
+    let fixture = Fixture::new().await;
+    configure(&fixture);
+
+    // 1. Network approval: show/explain render DecisionRecord cards and --until writes real expiry.
+    let blocked = fixture.network("worker", fixture.address).await;
+    assert_eq!(blocked.status, 428);
+    let shown_json = success(
+        fixture.root.path(),
+        &["approvals", "show", &blocked.id(), "--json"],
+    )
+    .await;
+    assert_eq!(shown_json["decision_record"]["title"], "Network access");
+    let shown_human = cli(fixture.root.path(), &["approvals", "show", &blocked.id()]).await;
+    assert!(shown_human.status.success());
+    let shown_text = String::from_utf8(shown_human.stdout).unwrap();
+    assert!(shown_text.contains("Network access"), "{shown_text}");
+    assert!(shown_text.contains("Allows:"), "{shown_text}");
+    assert!(!shown_text.contains("Choice [l]:"), "{shown_text}");
+    let explain_human = cli(
+        fixture.root.path(),
+        &["approvals", "explain", &blocked.id()],
+    )
+    .await;
+    assert!(explain_human.status.success());
+    let explain_text = String::from_utf8(explain_human.stdout).unwrap();
+    assert!(
+        explain_text.contains("Details: Network access"),
+        "{explain_text}"
+    );
+    assert!(
+        !explain_text.contains("SafeYolo assessment (includes request data)"),
+        "{explain_text}"
+    );
+
+    let approved_human = cli(
+        fixture.root.path(),
+        &["approvals", "approve", &blocked.id(), "--until", "3h"],
+    )
+    .await;
+    assert!(
+        approved_human.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&approved_human.stderr)
+    );
+    let approved_text = String::from_utf8(approved_human.stdout).unwrap();
+    assert!(approved_text.contains("Expires:"), "{approved_text}");
+    let origin = fixture.origin.clone();
+    let witness = tokio::spawn(async move {
+        let (mut stream, _) = timeout(LIMIT, origin.accept()).await.unwrap().unwrap();
+        let _ = read_http_head(&mut stream).await;
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .await
+            .unwrap();
+    });
+    let after_net = fixture
+        .request("worker", fixture.address, "GET", "/timed-net", "")
+        .await;
+    assert_eq!(after_net.status, 200);
+    witness.await.unwrap();
+    let saved_policy: Value = toml::from_str(&fixture.source()).unwrap();
+    let host_key = format!("{}:{}", fixture.address.ip(), fixture.address.port());
+    assert!(
+        saved_policy["agents"]["worker"]["hosts"][&host_key]["expires"].is_string(),
+        "expected finite expires on timed network grant: {}",
+        fixture.source()
+    );
+
+    // 2. Standing timed credential_allow (--until 2h) persists per-agent and survives restart.
+    let creds_enabled = fixture.source().replace(
+        "[controls.credentials]\nenabled=false",
+        "[controls.credentials]\nenabled=true",
+    );
+    fs::write(fixture.root.path().join("policy.toml"), creds_enabled).unwrap();
+    let fixture = restart(fixture).await;
+    let secret_header =
+        "Authorization: Bearer sk-ant-api03-timed-credential-e2e-test-1234567890\r\n";
+    let cred_blocked = fixture
+        .request(
+            "worker",
+            fixture.address,
+            "GET",
+            "/timed-cred",
+            secret_header,
+        )
+        .await;
+    assert_eq!(cred_blocked.status, 428);
+    let cred_approved = success(
+        fixture.root.path(),
+        &[
+            "approvals",
+            "approve",
+            &cred_blocked.id(),
+            "--until",
+            "2h",
+            "--json",
+        ],
+    )
+    .await;
+    assert_eq!(cred_approved["status"], "approved");
+    assert_eq!(cred_approved["result"]["lifetime"], "timed");
+    let origin = fixture.origin.clone();
+    let witness = tokio::spawn(async move {
+        let (mut stream, _) = timeout(LIMIT, origin.accept()).await.unwrap().unwrap();
+        let _ = read_http_head(&mut stream).await;
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .await
+            .unwrap();
+    });
+    assert_eq!(
+        fixture
+            .request(
+                "worker",
+                fixture.address,
+                "GET",
+                "/timed-cred",
+                secret_header
+            )
+            .await
+            .status,
+        200
+    );
+    witness.await.unwrap();
+
+    // 3. Gateway risky route: remembered without expiry persists "never" (fixing #2258),
+    // --until "3d" persists an exact finite RFC 3339 expiry, and --option once --until fails closed.
+    fs::write(
+        fixture.root.path().join("data/credentials.key"),
+        "synthetic-e2e-vault-key",
+    )
+    .unwrap();
+    let vault = safeyolo_proxy::credentials::Vault::unlock(
+        fixture.root.path().join("data/credentials.enc"),
+        &safeyolo_proxy::credentials::Secret::new("synthetic-e2e-vault-key"),
+    )
+    .unwrap();
+    vault
+        .store(safeyolo_proxy::credentials::Credential::new(
+            "fixture",
+            "bearer",
+            safeyolo_proxy::credentials::Secret::new("synthetic-e2e-secret-value"),
+        ))
+        .unwrap();
+    let service = PENDING_SERVICE
+        .replace("127.0.0.1", &fixture.address.ip().to_string())
+        .replace(
+            "capabilities:",
+            "auth:\n  type: bearer\n  header: Authorization\n  scheme: Bearer\n  allow_http: true\ncapabilities:",
+        );
+    fs::write(fixture.root.path().join("services/pending.yaml"), service).unwrap();
+    let service_source = format!(
+        "{}\n[hosts.'{}']\nservice='pending_fixture'\n[agents.worker.services.pending_fixture]\ncapability='operate'\ntoken='fixture'\naccount='agent'\n[[risk]]\nagent='worker'\nservice='pending_fixture'\ntactics=['impact']\ndecision='require_approval'\n",
+        fixture.source(),
+        fixture.address.ip()
+    );
+    fs::write(fixture.root.path().join("policy.toml"), service_source).unwrap();
+    let fixture = restart(fixture).await;
+    // Standing timed credential_allow still authorizes worker after proxy/agent restart,
+    // while another agent (`peer`) remains blocked (per-agent isolation).
+    let origin = fixture.origin.clone();
+    let witness = tokio::spawn(async move {
+        let (mut stream, _) = timeout(LIMIT, origin.accept()).await.unwrap().unwrap();
+        let _ = read_http_head(&mut stream).await;
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .await
+            .unwrap();
+    });
+    assert_eq!(
+        fixture
+            .request(
+                "worker",
+                fixture.address,
+                "GET",
+                "/timed-cred",
+                secret_header
+            )
+            .await
+            .status,
+        200
+    );
+    witness.await.unwrap();
+    assert_eq!(
+        fixture
+            .request("peer", fixture.address, "GET", "/timed-cred", secret_header)
+            .await
+            .status,
+        428
+    );
+    let authorized = success(fixture.root.path(), &["services", "authorized", "worker"]).await;
+    let token = authorized["services"]["pending_fixture"]["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let header = format!("Authorization: Bearer {token}\r\n");
+
+    let route1 = fixture
+        .request("worker", fixture.address, "POST", "/v1/perm", &header)
+        .await;
+    assert_eq!(route1.status, 428, "{}", route1.json());
+    let perm_approved = success(
+        fixture.root.path(),
+        &[
+            "approvals",
+            "approve",
+            &route1.id(),
+            "--option",
+            "remembered",
+            "--json",
+        ],
+    )
+    .await;
+    assert_eq!(perm_approved["status"], "approved");
+    assert_eq!(perm_approved["result"]["expires"], "never");
+
+    let route2 = fixture
+        .request("worker", fixture.address, "POST", "/v1/timed", &header)
+        .await;
+    assert_eq!(route2.status, 428, "{}", route2.json());
+    // Reject custom expiry when combined with --option once (fail closed).
+    let bad_once = cli(
+        fixture.root.path(),
+        &[
+            "approvals",
+            "approve",
+            &route2.id(),
+            "--option",
+            "once",
+            "--until",
+            "3d",
+        ],
+    )
+    .await;
+    assert!(!bad_once.status.success());
+    let timed_approved = success(
+        fixture.root.path(),
+        &[
+            "approvals",
+            "approve",
+            &route2.id(),
+            "--until",
+            "3d",
+            "--json",
+        ],
+    )
+    .await;
+    assert_eq!(timed_approved["status"], "approved");
+    assert_eq!(timed_approved["result"]["scope"], "remembered");
+    let timed_exp = timed_approved["result"]["expires"].as_str().unwrap();
+    assert_ne!(timed_exp, "never");
+    assert!(timed_exp.ends_with('Z'), "{timed_exp}");
+
+    // Permanent ("never") remembered route grant is omitted from /admin/expiring-access,
+    // while the timed 3d route grant appears.
+    let expiring = fixture
+        .admin("GET", "/admin/expiring-access", None)
+        .await
+        .json();
+    let scopes: Vec<&str> = expiring["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item["scope"].as_str())
+        .collect();
+    assert!(
+        scopes.iter().any(|s| s.contains("/v1/timed")),
+        "expected timed route in expiring-access: {expiring}"
+    );
+    assert!(
+        !scopes.iter().any(|s| s.contains("/v1/perm")),
+        "permanent remembered route must be omitted from expiring-access: {expiring}"
+    );
+
+    // 4. Permanent remembered route grant survives proxy restart and allows live traffic,
+    // while an expired standing timed credential_allow denies worker at decision time.
+    let cred_exp = cred_approved["result"]["expires_at"].as_str().unwrap();
+    let expired_cred_source = fixture.source().replace(cred_exp, "2020-01-01T00:00:00Z");
+    assert_ne!(expired_cred_source, fixture.source());
+    fs::write(fixture.root.path().join("policy.toml"), expired_cred_source).unwrap();
+    let fixture = restart(fixture).await;
+    assert_eq!(
+        fixture
+            .request(
+                "worker",
+                fixture.address,
+                "GET",
+                "/timed-cred",
+                secret_header
+            )
+            .await
+            .status,
+        428,
+        "expired timed credential_allow must fail closed"
+    );
+    let creds_off = fixture.source().replace(
+        "[controls.credentials]\nenabled=true",
+        "[controls.credentials]\nenabled=false",
+    );
+    fs::write(fixture.root.path().join("policy.toml"), creds_off).unwrap();
+    let fixture = restart(fixture).await;
+    let authorized_after =
+        success(fixture.root.path(), &["services", "authorized", "worker"]).await;
+    let token_after = authorized_after["services"]["pending_fixture"]["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let header_after = format!("Authorization: Bearer {token_after}\r\n");
+    let origin = fixture.origin.clone();
+    let witness = tokio::spawn(async move {
+        let (mut stream, _) = timeout(LIMIT, origin.accept()).await.unwrap().unwrap();
+        let _ = read_http_head(&mut stream).await;
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .await
+            .unwrap();
+    });
+    let perm_reply = fixture
+        .request("worker", fixture.address, "POST", "/v1/perm", &header_after)
+        .await;
+    assert_eq!(
+        perm_reply.status,
+        200,
+        "permanent remembered route grant must survive restart; reply={}",
+        String::from_utf8_lossy(&perm_reply.body),
+    );
+    witness.await.unwrap();
+
+    // 5. Expired [agents.worker.services.pending_fixture].expires_at disappears from
+    // `services authorized worker`.
+    let expired_service = fixture.source().replace(
+        "capability='operate'\ntoken='fixture'\naccount='agent'",
+        "capability='operate'\ntoken='fixture'\naccount='agent'\nexpires_at='2020-01-01T00:00:00Z'",
+    );
+    fs::write(fixture.root.path().join("policy.toml"), expired_service).unwrap();
+    let fixture = restart(fixture).await;
+    let after_expired_list =
+        success(fixture.root.path(), &["services", "authorized", "worker"]).await;
+    assert!(
+        after_expired_list["services"]["pending_fixture"].is_null(),
+        "expired service should be omitted from authorized list: {after_expired_list}"
+    );
+
+    fixture.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn timed_service_authorize_and_contract_binding_end_to_end() {
+    let fixture = Fixture::new().await;
+    configure(&fixture);
+    fs::write(
+        fixture.root.path().join("data/credentials.key"),
+        "synthetic-timed-svc-vault-key",
+    )
+    .unwrap();
+    let vault = safeyolo_proxy::credentials::Vault::unlock(
+        fixture.root.path().join("data/credentials.enc"),
+        &safeyolo_proxy::credentials::Secret::new("synthetic-timed-svc-vault-key"),
+    )
+    .unwrap();
+    for name in ["first", "second"] {
+        vault
+            .store(safeyolo_proxy::credentials::Credential::new(
+                name,
+                "bearer",
+                safeyolo_proxy::credentials::Secret::new(format!("secret-val-{name}")),
+            ))
+            .unwrap();
+    }
+    let plain_service = format!(
+        r#"
+schema_version: 1
+name: pending_fixture
+default_host: {}
+auth:
+  type: bearer
+  header: Authorization
+  scheme: Bearer
+  allow_http: true
+capabilities:
+  read_only:
+    routes:
+      - methods: [GET]
+        path: /v1/items/*
+"#,
+        fixture.address.ip()
+    );
+    let contract_service = format!(
+        r#"
+schema_version: 1
+name: pending_contract
+default_host: {}
+capabilities:
+  operate:
+    routes:
+      - methods: [GET]
+        path: /v1/projects/*
+    contract:
+      template: pending.projects.v1
+      bindings:
+        project:
+          type: enum
+          options: [alpha, beta]
+      operations:
+        - name: read
+          request:
+            method: GET
+            path: /v1/projects/{{project}}
+            path_params:
+              project:
+                equals_var: project
+      enforcement:
+        request_shape: enforced
+"#,
+        fixture.address.ip()
+    );
+    fs::write(
+        fixture.root.path().join("services/pending.yaml"),
+        plain_service,
+    )
+    .unwrap();
+    fs::write(
+        fixture.root.path().join("services/pending_contract.yaml"),
+        contract_service,
+    )
+    .unwrap();
+    let initial_policy = format!(
+        "{}\n[hosts.'{}']\nservice='pending_fixture'\n",
+        fixture
+            .source()
+            .replace("egress='prompt'", "egress='allow'"),
+        fixture.address.ip()
+    );
+    fs::write(fixture.root.path().join("policy.toml"), initial_policy).unwrap();
+    let fixture = restart(fixture).await;
+
+    // 1. Multi-credential service_authorize: --until without --option must fail closed (B1),
+    // and --option credential:second --until 2h writes real expires_at.
+    let requested = fixture
+        .agent(
+            "worker",
+            "POST",
+            "/gateway/request-access",
+            Some(json!({"service": "pending_fixture", "capability": "read_only"})),
+        )
+        .await;
+    assert_eq!(requested.status, 202, "{}", requested.json());
+    let missing_option = cli(
+        fixture.root.path(),
+        &["approvals", "approve", &requested.id(), "--until", "2h"],
+    )
+    .await;
+    assert!(
+        !missing_option.status.success(),
+        "multi-credential service_authorize --until without --option must fail closed"
+    );
+    let svc_approved = success(
+        fixture.root.path(),
+        &[
+            "approvals",
+            "approve",
+            &requested.id(),
+            "--option",
+            "credential:second",
+            "--until",
+            "2h",
+            "--json",
+        ],
+    )
+    .await;
+    assert_eq!(svc_approved["status"], "approved");
+    assert_eq!(svc_approved["result"]["lifetime"], "timed");
+    let svc_exp = svc_approved["result"]["expires_at"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let saved_policy: Value = toml::from_str(&fixture.source()).unwrap();
+    assert_eq!(
+        saved_policy["agents"]["worker"]["services"]["pending_fixture"]["expires_at"],
+        svc_exp
+    );
+
+    // 2. Live gateway 403 SERVICE_AUTHORIZATION_EXPIRED_OR_OUT_OF_SCOPE when
+    // service_authorize expires_at passes while the minted token is presented.
+    let target_expiry = (time::OffsetDateTime::now_utc() + time::Duration::seconds(6))
+        .replace_nanosecond(0)
+        .unwrap();
+    let now_plus_6s = target_expiry
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap();
+    let short_svc = fixture.source().replace(&svc_exp, &now_plus_6s);
+    assert_ne!(short_svc, fixture.source());
+    fs::write(fixture.root.path().join("policy.toml"), short_svc).unwrap();
+    let fixture = restart(fixture).await;
+    let authorized = success(fixture.root.path(), &["services", "authorized", "worker"]).await;
+    let live_token = authorized["services"]["pending_fixture"]["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let live_header = format!("Authorization: Bearer {live_token}\r\n");
+    let wait_until = target_expiry + time::Duration::seconds(1);
+    while time::OffsetDateTime::now_utc() < wait_until {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let expired_svc_reply = fixture
+        .request(
+            "worker",
+            fixture.address,
+            "GET",
+            "/v1/items/one",
+            &live_header,
+        )
+        .await;
+    assert_eq!(expired_svc_reply.status, 403);
+    let body_text = String::from_utf8_lossy(&expired_svc_reply.body);
+    assert!(
+        body_text.contains("SERVICE_AUTHORIZATION_EXPIRED_OR_OUT_OF_SCOPE"),
+        "expected exact expiry denial code, got: {body_text}"
+    );
+
+    // 3. Timed contract_binding (--until 2h): persists binding_grants, survives restart,
+    // allows matching requests before expiry, redacts binding value on /explain (B2),
+    // and denies once expired.
+    let contract_policy = fixture
+        .source()
+        .replace("service='pending_fixture'", "service='pending_contract'");
+    fs::write(fixture.root.path().join("policy.toml"), contract_policy).unwrap();
+    let fixture = restart(fixture).await;
+    success(
+        fixture.root.path(),
+        &[
+            "services",
+            "authorize",
+            "worker",
+            "pending_contract",
+            "--capability",
+            "operate",
+        ],
+    )
+    .await;
+    let binding_req = fixture
+        .agent(
+            "worker",
+            "POST",
+            "/gateway/submit-binding",
+            Some(json!({
+                "service": "pending_contract",
+                "capability": "operate",
+                "bindings": {"project": "alpha"}
+            })),
+        )
+        .await;
+    assert_eq!(binding_req.status, 202, "{}", binding_req.json());
+    // Verify /explain redacts raw contract binding value from decision_record too (B2).
+    let explained = explained_unchanged(&fixture, &binding_req.id(), None).await;
+    assert!(
+        !explained["decision_record"].to_string().contains("alpha"),
+        "raw binding value leaked into /explain decision_record: {}",
+        explained["decision_record"]
+    );
+    let binding_approved = success(
+        fixture.root.path(),
+        &[
+            "approvals",
+            "approve",
+            &binding_req.id(),
+            "--until",
+            "2h",
+            "--json",
+        ],
+    )
+    .await;
+    assert_eq!(binding_approved["status"], "approved");
+    assert_eq!(binding_approved["result"]["lifetime"], "timed");
+    let binding_exp = binding_approved["result"]["expires_at"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Restart to prove timed binding_grants survives agent/proxy restart.
+    let fixture = restart(fixture).await;
+    let authorized = success(fixture.root.path(), &["services", "authorized", "worker"]).await;
+    let token = authorized["services"]["pending_contract"]["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let header = format!("Authorization: Bearer {token}\r\n");
+
+    let origin = fixture.origin.clone();
+    let witness = tokio::spawn(async move {
+        let (mut stream, _) = timeout(LIMIT, origin.accept()).await.unwrap().unwrap();
+        let _ = read_http_head(&mut stream).await;
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .await
+            .unwrap();
+    });
+    assert_eq!(
+        fixture
+            .request(
+                "worker",
+                fixture.address,
+                "GET",
+                "/v1/projects/alpha",
+                &header
+            )
+            .await
+            .status,
+        200,
+        "timed contract_binding must allow matching request after restart"
+    );
+    witness.await.unwrap();
+
+    // Expire the contract_binding grant and verify decision-time denial.
+    let expired_binding = fixture
+        .source()
+        .replace(&binding_exp, "2020-01-01T00:00:00Z");
+    assert_ne!(expired_binding, fixture.source());
+    fs::write(fixture.root.path().join("policy.toml"), expired_binding).unwrap();
+    let fixture = restart(fixture).await;
+    let authorized = success(fixture.root.path(), &["services", "authorized", "worker"]).await;
+    let token = authorized["services"]["pending_contract"]["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let header = format!("Authorization: Bearer {token}\r\n");
+    let after_binding_expiry = fixture
+        .request(
+            "worker",
+            fixture.address,
+            "GET",
+            "/v1/projects/alpha",
+            &header,
+        )
+        .await;
+    assert_eq!(
+        after_binding_expiry.status,
+        403,
+        "expired timed contract_binding must fail closed: {}",
+        String::from_utf8_lossy(&after_binding_expiry.body)
+    );
+
     fixture.stop().await;
 }
 

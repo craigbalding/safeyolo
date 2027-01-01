@@ -361,10 +361,13 @@ No system certificate or trust store is changed.
 
 `prepare` saves a candidate configuration and reports `activated: false`.
 `check` validates all adopted implementations and native dependencies without
-launching them. For Linux TCP operations, it also prints the selected directions
-and broader address/port exposure. For Unix listener handoffs, it prints the
-authorised alternatives, descriptor convention and observation limits. These
-come from the same target-generated disclosure
+launching them. For Linux TCP operations, it also prints the attested Landlock
+ABI v4+ TCP bind port capability (filtering declared TCP ports only; bind IP
+address pinning still requires `listener_handoff`), the selected directions, and
+any remaining broader address/port exposure, failing closed when Landlock v4+
+port enforcement is required but unavailable. For Unix listener handoffs, it
+prints the authorised alternatives, descriptor convention and observation
+limits. These come from the same target-generated disclosure
 used by discovery and proposals. `serve` prints the selected target and ready listener only after
 validation, ledger reconciliation and binding. A saved file is not evidence of
 running-target readiness.

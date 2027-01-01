@@ -556,6 +556,7 @@ impl Ledger {
             Action::Discover => {
                 let mut discovery = target.discover(&auth)?;
                 if let Some(runtime) = runtime {
+                    discovery.platform_capabilities = Some(runtime.platform_capabilities());
                     for operation in &mut discovery.operations {
                         operation.network_enforcement =
                             runtime.network_enforcement(&operation.definition);

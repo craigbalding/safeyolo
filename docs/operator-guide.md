@@ -852,7 +852,7 @@ For numbered selection, type `review`, choose a request, then type `e` to
 explain it. You can still approve or reject that same request. For gateway
 routes, `explain remembered` selects and explains that offered option; a later
 `approve` uses the selected option. The default route option is `once`.
-Credential grants change persistent policy shared by all agents in the instance.
+Credential grants change persistent policy for the requesting agent and do not authorize other agents in the instance.
 Service access can require a displayed credential option.
 
 In a host shell, `safeyolo approvals explain REQUEST_ID --option OPTION_ID`
@@ -1532,8 +1532,8 @@ retrying an uncertain write. Ordinary approval controls remain available.
 
 Read the stated effect before deciding. Network approval changes the existing
 agent-specific host/port policy until removed. Credential approval changes the
-existing shared fingerprint/destination policy for all current and future
-agents in the instance. Rejection changes neither policy. Gateway route
+requesting agent's fingerprint/destination policy until removed and does not
+authorize other agents on the instance. Rejection changes neither policy. Gateway route
 approval uses the exact method and path, including case and literal wildcard
 characters. Approval defaults to the existing `once` grant. Use
 `--option session` or `--option remembered` only when the approval offers that

@@ -153,5 +153,18 @@ pub(super) fn operator_materialized(
     if materialized.is_none() {
         result["authorized_projection"] = authorized_projection(retained, input)?;
     }
+    attach_decision_record(&mut result);
     Ok(result)
+}
+
+pub(super) fn attach_decision_record(result: &mut Value) {
+    if let Ok(record_json) =
+        serde_json::to_value(crate::decision_assessment::assess_policy_assessment_record(
+            result,
+            "Policy candidate assessment",
+            None,
+        ))
+    {
+        result["decision_record"] = record_json;
+    }
 }

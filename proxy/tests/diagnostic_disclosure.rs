@@ -356,16 +356,19 @@ async fn resource_diagnosis_uses_the_operator_and_scoped_disclosure_boundaries()
     })
     .await
     .unwrap();
+    let collapse = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let shown_flat = collapse(&shown);
     assert!(
-        shown.contains("all instance agents' resource details"),
+        shown_flat.contains("all agents' resource details in this instance")
+            && shown_flat.contains("peers outside the selected agents"),
         "{shown}"
     );
-    let explanation = explained;
+    let explanation_flat = collapse(&explained);
     assert!(
-        explanation.contains("All agents in this instance"),
-        "{explanation}"
+        explanation_flat.contains("all agents' resource details in this instance")
+            && explanation_flat.contains("peers outside the selected agents"),
+        "{explained}"
     );
-    assert!(explanation.contains("peers outside the selected agents"));
     assert_eq!(
         f.admin(
             "POST",
@@ -538,17 +541,18 @@ async fn diagnostic_primary_review_shows_selected_scope_and_details_never_denies
     let mut terminal = operator_pty::Terminal::start(f.root.path(), &["watch", "--no-follow"]);
     let primary = terminal.until(0, "Choice [l]:").await;
     for expected in [
-        "Subjects: worker",
-        "Evidence sources: retained audit events; current runtime observations",
-        "Historical range: 2026-01-01T00:00:00Z to ",
-        "Access lifetime: until revoked",
-        "Snapshot: one bounded fixed collection",
-        "  d  Deny",
-        "  e  Details",
+        "Diagnostic access",
+        "Reader:",
+        "helper -> worker",
+        "Read retained audit events",
+        "Read current runtime observations",
+        "2026-01-01T00:00:00Z to ",
+        "[r] Reject",
+        "[d] Details",
     ] {
         assert!(primary.contains(expected), "{expected}: {primary}");
     }
-    terminal.send("e\r");
+    terminal.send("d\r");
     terminal.until(0, "Details [b]:").await;
     let view = f
         .admin("GET", &format!("/admin/approvals/{id}"), None)
@@ -557,8 +561,8 @@ async fn diagnostic_primary_review_shows_selected_scope_and_details_never_denies
     let after = terminal.mark();
     terminal.send("b\r");
     terminal.until(after, "Choice [l]:").await;
-    terminal.send("d\r");
-    terminal.until(after, "Denied.").await;
+    terminal.send("r\r");
+    terminal.until(after, "Rejected.").await;
     terminal.wait_success().await;
     assert_eq!(
         f.admin("GET", &format!("/admin/approvals/{id}"), None)
@@ -613,8 +617,8 @@ async fn diagnostic_changed_selection_requires_fresh_terminal_review_and_revisio
     assert_eq!(worker.status, 200, "{}", worker.json());
     let mut terminal = operator_pty::Terminal::start(f.root.path(), &["watch", "--no-follow"]);
     let primary = terminal.until(0, "Choice [l]:").await;
-    assert!(primary.contains("Subjects: worker"), "{primary}");
-    assert!(!primary.contains("Subjects: helper"), "{primary}");
+    assert!(primary.contains("helper -> worker"), "{primary}");
+    assert!(!primary.contains("helper -> helper"), "{primary}");
     let helper = f
         .admin(
             "POST",
@@ -663,7 +667,7 @@ async fn diagnostic_changed_selection_requires_fresh_terminal_review_and_revisio
     terminal.send("r\r");
     let refreshed = terminal.until(after, "Choice [l]:").await;
     assert!(
-        refreshed[after..].contains("Subjects: helper"),
+        refreshed[after..].contains("helper -> helper"),
         "{refreshed}"
     );
     terminal.send("a\r");
@@ -1324,7 +1328,8 @@ async fn diagnostic_permission_review_requires_a_decision_and_respects_revocatio
     // Exercise grant state only. No traffic source or reader is involved.
     fn assert_metadata_only_effect(shown: &str) {
         assert!(
-            shown.contains("enumerate retained HTTP metadata"),
+            shown.contains("enumerate retained HTTP metadata")
+                || shown.contains("Enumerate retained HTTP metadata"),
             "{shown}"
         );
         for unselected in [
@@ -1435,10 +1440,10 @@ async fn diagnostic_permission_review_requires_a_decision_and_respects_revocatio
     }
     let mut terminal = operator_pty::Terminal::start(f.root.path(), &["watch", "--no-follow"]);
     let primary = terminal.until(0, "Choice [l]:").await;
-    assert!(primary.contains("Subjects: worker"), "{primary}");
+    assert!(primary.contains("helper -> worker"), "{primary}");
     assert_metadata_only_effect(&primary);
     let after = terminal.mark();
-    terminal.send("e\r");
+    terminal.send("d\r");
     let details = terminal.until(after, "Details [b]:").await;
     assert_metadata_only_effect(&details[after..]);
     let after = terminal.mark();

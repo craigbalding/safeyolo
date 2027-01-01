@@ -531,6 +531,7 @@ impl Preview {
                 .into(),
             ),
             max_add_seconds,
+            created_at: None,
             scope: None,
         }
     }

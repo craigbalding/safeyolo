@@ -91,6 +91,7 @@ pub fn grant(
                 path,
             },
             time::OffsetDateTime::now_utc(),
+            Some(policy),
             Some((
                 policy,
                 run,

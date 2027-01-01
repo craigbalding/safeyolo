@@ -127,6 +127,7 @@ pub(crate) fn inspection_operation(
         destinations: Vec::new(),
         listeners: Vec::new(),
         listener_handoff: None,
+        enforce_tcp_bind_ports: false,
         ipc: Vec::new(),
     };
     e.delegated_services.clear();

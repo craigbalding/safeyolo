@@ -60,12 +60,13 @@ def test_guest_web_publication_preserves_http_and_owns_only_its_run_port_and_lif
     assert pending["result"] is None or pending["result"].get("url") is None
     identifier = pending["approval_id"]
     with terminal(i, ["approvals", "review", "--agent", "alice"]) as (process, master, until):
-        until(b"Choice [l]:")
-        os.write(master, b"e\n")
-        until(b"Details [b]:")
-        os.write(master, b"i\n")
+        primary = until(b"Choice [l]:").decode()
+        for expected in ("Publish agent web port", "3000", "local", "3 seconds"):
+            assert expected in primary, primary
+        assert "Present agent desktop" not in primary and "Presentation: unavailable" not in primary
+        os.write(master, b"d\n")
         preview = until(b"Details [b]:").decode()
-        for expected in (f"Approval: {identifier}", "Publish agent web port", "Guest port: 3000", "Audience: local", "Preview lifetime: 3 seconds", "No desktop starts"):
+        for expected in ("Details: Publish agent web port", f"Approval ID: {identifier}"):
             assert expected in preview, preview
         assert "Present agent desktop" not in preview and "Presentation: unavailable" not in preview
         os.write(master, b"b\n")

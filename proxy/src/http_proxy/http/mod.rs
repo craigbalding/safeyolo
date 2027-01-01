@@ -1915,9 +1915,13 @@ async fn decide(
         // traffic.flow records the request completion; detailed guard evaluation
         // is emitted on non-allow outcomes, pending approvals, trace requests, or
         // when audit_log_request_start is enabled.
+        let network_approval = (outcome.kind == OutcomeKind::Allowed)
+            .then(|| policy.network_approval(identity.request_agent(), request.host, request.port))
+            .flatten();
         if outcome.kind != OutcomeKind::Allowed
             || request.trace_requested
             || pending.is_some()
+            || network_approval.is_some()
             || runtime.config.audit_log_request_start
         {
             let mut event = identity.request_event(
@@ -1935,8 +1939,7 @@ async fn decide(
                 "trace_requested": request.trace_requested,
                 "metadata": outcome.metadata,
                 "pdp": outcome.pdp,
-                "approval_id": (outcome.kind == OutcomeKind::Allowed).then(||
-                    policy.network_approval(identity.request_agent(), request.host, request.port)).flatten()
+                "approval_id": network_approval
                 }),
             );
             if let Some(events) = runtime.connection_events() {
@@ -3797,6 +3800,7 @@ where
                                     path: risky_path,
                                 },
                                 time::OffsetDateTime::now_utc(),
+                                Some(policy),
                                 identity.current_agent_run().map(|run| {
                                     (
                                         policy,

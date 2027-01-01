@@ -6976,7 +6976,7 @@
     },
     {
       "path": "approvals approve",
-      "args": "ID [--option ID] [--agent NAME] [--json]",
+      "args": "ID [--option ID] [--until TIME | --for-work WORK_ID] [--agent NAME] [--json]",
       "purpose": "Approve a pending request.",
       "options": [
         [
@@ -6988,6 +6988,20 @@
         ],
         [
           [
+            "--until"
+          ],
+          "TIME",
+          "Allow until a duration or local time (for example 30m, 2h, 3d, eod, fri 5pm, sunday night, mon 9am, or never)."
+        ],
+        [
+          [
+            "--for-work"
+          ],
+          "WORK_ID",
+          "Bind the grant to an active native Coord Work item assigned to the agent; ends automatically when that work completes or is cancelled."
+        ],
+        [
+          [
             "--agent",
             "-a"
           ],
@@ -6996,7 +7010,7 @@
         ]
       ],
       "aliases": [],
-      "effects": "Get the ID from approvals list. Run approvals show ID to review the requested permission and the choices offered.\n\nA persistent network approval applies to the selected agent, host and port. A persistent credential approval changes shared policy. A run approval lasts for the current agent run. Gateway risk approval defaults to one use. A missing-route challenge offers a time-limited run exception only after escalation. A service request can require a credential choice. An approval that was already resolved cannot grant access again.",
+      "effects": "Get the ID from approvals list. Run approvals show ID to review the requested permission and consequences.\n\nUse --until TIME to set a finite local expiry (for example 2h, eod, fri 5pm, or sunday night), --until never for standing access, or --for-work WORK_ID to tie the grant to an active assigned Coord Work item.",
       "example": "approvals approve APPROVAL_ID --agent work",
       "json": true,
       "handler": "ApprovalsApprove",
@@ -8366,10 +8380,33 @@
     },
     {
       "path": "policy assess",
-      "args": "SNAPSHOT_REQUEST_ID FILE [--json]",
+      "args": "SNAPSHOT_REQUEST_ID FILE [--details] [--diff] [--json]",
       "purpose": "Assess a candidate against a retained policy snapshot.",
       "aliases": [],
-      "options": [],
+      "options": [
+        [
+          [
+            "--details"
+          ],
+          null,
+          "Show Tier-2 assessment details.",
+          {
+            "required": false,
+            "repeatable": false
+          }
+        ],
+        [
+          [
+            "--diff"
+          ],
+          null,
+          "Show Tier-2 details and the exact redacted TOML diff.",
+          {
+            "required": false,
+            "repeatable": false
+          }
+        ]
+      ],
       "example": "policy assess SNAPSHOT_REQUEST_ID selection.json",
       "effects": "Compares FILE with the selected retained policy snapshot. Use the result to review the candidate before activation.",
       "json": true,
@@ -8381,7 +8418,7 @@
     },
     {
       "path": "policy restore",
-      "args": "APPROVAL_ID --operation-id req-ID [--json]",
+      "args": "APPROVAL_ID --operation-id req-ID [--details] [--diff] [--json]",
       "purpose": "Prepare a policy snapshot restore for review.",
       "aliases": [],
       "options": [
@@ -8393,6 +8430,28 @@
           "If you lose the reply, retry with this ID and the original inputs.",
           {
             "required": true,
+            "repeatable": false
+          }
+        ],
+        [
+          [
+            "--details"
+          ],
+          null,
+          "Show Tier-2 assessment details.",
+          {
+            "required": false,
+            "repeatable": false
+          }
+        ],
+        [
+          [
+            "--diff"
+          ],
+          null,
+          "Show Tier-2 details and the exact redacted TOML diff.",
+          {
+            "required": false,
             "repeatable": false
           }
         ]
@@ -10609,7 +10668,7 @@
       "review_prompt": "Review [number/l/q]: ",
       "choice_prompt": "Choice [l]: ",
       "details_prompt": "Details [b]: ",
-      "denied": "Denied.",
+      "denied": "Rejected.",
       "deferred": "Left pending.",
       "new_arrival": "{count} more request waiting.",
       "stale": "Request #{number} changed since review. No decision was applied.\n  r  Review its current permission\n  l  Leave pending\n  q  Quit",
@@ -10627,7 +10686,7 @@
       "inactive": "Decision saved; permission not active.",
       "disclosure": "Diagnostic disclosure\n  Subjects: {subjects}\n  Evidence sources: {sources}\n  Historical range: {range}\n  Access lifetime: {lifetime}\n  Snapshot: {snapshot}",
       "allow_credential_run": "Allow for {agent}'s current run",
-      "allow_credential_persistent": "Allow for all current and future agents until removed",
+      "allow_credential_persistent": "Allow for {agent} until removed",
       "allow_run": "Allow for the current run",
       "allow_persistent": "Allow for {agent} until removed",
       "allow_once": "Allow once",
@@ -10637,10 +10696,10 @@
       "network_permission": "Permission: {agent} may connect to this host and port.",
       "deny_disclosure": "Deny: this diagnostic access stays blocked; already disclosed bytes cannot be recalled.",
       "deny_other": "Deny: the requested action stays blocked; denial does not undo earlier changes.",
-      "common_choices": "  d  Deny this request\n  l  Later\n  e  Details\n  q  Quit",
+      "common_choices": "  [r] Reject   [d] Details   [l] Later   [q] Quit",
       "invalid": "Choose {choices}.",
       "details": "Request #{number} - {agent}",
-      "details_choices": "  i  Show identifiers and retained evidence\n  b  Back",
+      "details_choices": "  [b] Back",
       "credential_observed": "Observed: {method}{path}, {scheme} port {port}; {count} blocked request{plural}{path_state}",
       "credential_detection": "Credential: {detection}; account and origin unknown",
       "deny_credentials": "Deny: the failed requests stay blocked; their effect on the coding task is unknown.",
@@ -11320,15 +11379,13 @@
     },
     "watch": {
       "approve": "a",
-      "reject": "d",
+      "reject": "r",
       "later": "l",
       "quit": "q",
-      "details": "e",
-      "persistent": "p",
-      "session": "s",
+      "details": "d",
+      "other": "t",
       "context": "c",
       "back": "b",
-      "identifiers": "i",
       "refresh": "r"
     },
     "launch": {

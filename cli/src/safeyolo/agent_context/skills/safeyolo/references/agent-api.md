@@ -380,7 +380,7 @@ Read the canonical request and its `choices`. Resolve only an offered
 `delegation` and `option`, with `decision` set to `approve`, `reject` or `defer`.
 Do not replace host, identity, credential, service or policy fields. Network and
 credential run access is reusable within its declared scope. Credential
-approval does not limit an API operation or change shared baseline approval.
+approval does not limit an API operation or change persistent per-agent credential policy.
 A gateway route grant is not an approval of an exact payload.
 
 For `desktop.present`, the worker uses the typed request described in

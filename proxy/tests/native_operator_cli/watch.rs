@@ -33,16 +33,18 @@ async fn native_watch_no_follow_restores_inline_approve_and_deny() {
     terminal.until(0, "Choice [l]:").await;
     let output = terminal.output();
     assert!(
-        output.contains("worker -> ")
-            && output.contains("Permission: worker may connect to this host and port."),
+        output.contains("Network access")
+            && output.contains("worker -> ")
+            && output.contains("Allows:")
+            && output.contains("Connect to "),
         "{output}"
     );
     assert!(
         !output.contains("Requests\n") && !output.contains("CANONICAL OUTCOME"),
         "{output}"
     );
-    terminal.send("d\n");
-    terminal.until(0, "Denied.").await;
+    terminal.send("r\n");
+    terminal.until(0, "Rejected.").await;
     terminal.wait_success().await;
     assert_eq!(shown(&fixture, &pending.id()).await["status"], "rejected");
     let pending = fixture.network("helper", fixture.address).await;
@@ -50,12 +52,8 @@ async fn native_watch_no_follow_restores_inline_approve_and_deny() {
     let mut terminal =
         Terminal::start(fixture.root.path(), &["watch", "--no-follow", "--no-color"]);
     terminal.until(0, "Choice [l]:").await;
-    // There is no verified current run in this fixture: one available
-    // persistent option is displayed explicitly and uses the ordinary a key.
     assert!(
-        terminal
-            .output()
-            .contains("  a  Allow for helper until removed"),
+        terminal.output().contains("[a] Always") && terminal.output().contains("[1] 1 hour"),
         "{}",
         terminal.output()
     );
@@ -93,7 +91,12 @@ async fn native_watch_keeps_selected_input_arrivals_deferral_and_concurrent_outc
     terminal.until(0, "Choice [l]:").await;
     let invalid = terminal.mark();
     terminal.send("z\n");
-    terminal.until(invalid, "Choose a, d, l, e or q.").await;
+    terminal
+        .until(
+            invalid,
+            "Choose 1, 2, 3, a, t (or a duration like 2h/1d), r, d, l or q.",
+        )
+        .await;
     assert_eq!(shown(&fixture, &worker.id()).await["status"], "pending");
     // An entered decision belongs to the displayed immutable request even
     // when subscriber attention arrives before its Return key.
@@ -198,5 +201,161 @@ async fn native_watch_idle_waits_and_once_reads_without_deciding() {
     terminal.until(0, "Choice [l]:").await;
     terminal.finish().await;
     assert_eq!(shown(&fixture, &pending.id()).await["status"], "pending");
+    fixture.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_watch_surfaces_work_option_and_binds_grant_to_active_coord_work() {
+    use safeyolo_proxy::coord_rooms::{
+        self,
+        work::{Actor, Mutation, mutate, subjects::Principal},
+    };
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let fixture = Fixture::new().await;
+    configure(&fixture);
+    coord_rooms::bootstrap(fixture.root.path()).unwrap();
+    let mut conn = coord_rooms::open(fixture.root.path()).unwrap();
+    conn.execute("INSERT INTO rooms VALUES('rm-dev','dev',0)", [])
+        .unwrap();
+    for agent_id in [WORKER_ID, HELPER_ID] {
+        conn.execute(
+            "INSERT INTO memberships(room_id,principal_kind,principal_id,permissions,granted_at) VALUES('rm-dev','agent',?1,'send,receive',1)",
+            [agent_id],
+        )
+        .unwrap();
+    }
+    let created = mutate(
+        None,
+        &mut conn,
+        "dev",
+        Actor::Operator,
+        Mutation::Create {
+            title: "Ship feature #42".into(),
+            external_ref: Some("https://github.com/craigbalding/safeyolo/issues/42".into()),
+            assignee: Some(Principal {
+                kind: "agent".into(),
+                id: WORKER_ID.into(),
+            }),
+            factory: None,
+        },
+        None,
+    )
+    .unwrap()["work"]
+        .clone();
+    let claimed = mutate(
+        None,
+        &mut conn,
+        "dev",
+        Actor::Agent(WORKER_ID),
+        serde_json::from_value(json!({
+            "action": "claim",
+            "work_id": created["work_id"],
+            "expected_version": created["version"],
+            "expected_generation": created["claim_generation"],
+        }))
+        .unwrap(),
+        None,
+    )
+    .unwrap()["work"]
+        .clone();
+    let work_id = claimed["work_id"].as_str().unwrap().to_owned();
+
+    let pending = fixture.network("worker", fixture.address).await;
+    assert_eq!(pending.status, 428);
+
+    // Interactive PTY watch surfaces [w] For work #42 and approves on a single keypress.
+    let mut terminal =
+        Terminal::start(fixture.root.path(), &["watch", "--no-follow", "--no-color"]);
+    terminal.until(0, "Choice [l]:").await;
+    let output = terminal.output();
+    assert!(
+        output.contains("[w] For work #42"),
+        "expected [w] For work #42 in watch prompt:\n{output}"
+    );
+    terminal.send("w\n");
+    terminal.wait_success().await;
+
+    let approved = shown(&fixture, &pending.id()).await;
+    assert_eq!(approved["status"], "approved");
+    assert_eq!(approved["result"]["lifetime"], "work");
+    assert_eq!(approved["result"]["work_binding"]["work_id"], work_id);
+    assert_eq!(approved["grant_active"], true);
+
+    // Active use succeeds while work #42 is claimed.
+    let origin = fixture.origin.clone();
+    let responder = tokio::spawn(async move {
+        let (mut stream, _) = origin.accept().await.unwrap();
+        let mut buf = [0u8; 512];
+        let _ = stream.read(&mut buf).await;
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .await
+            .unwrap();
+    });
+    assert_eq!(fixture.network("worker", fixture.address).await.status, 200);
+    responder.await.unwrap();
+
+    // Completing work #42 immediately ends future authority.
+    mutate(
+        None,
+        &mut conn,
+        "dev",
+        Actor::Agent(WORKER_ID),
+        serde_json::from_value(json!({
+            "action": "complete",
+            "work_id": work_id,
+            "expected_version": claimed["version"],
+            "expected_generation": claimed["claim_generation"],
+            "short_result": "done",
+        }))
+        .unwrap(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(fixture.network("worker", fixture.address).await.status, 428);
+
+    // Noninteractive CLI parity: `approvals approve <id> --for-work <work_id> --json`.
+    let helper_work = mutate(
+        None,
+        &mut conn,
+        "dev",
+        Actor::Operator,
+        Mutation::Create {
+            title: "Helper task".into(),
+            external_ref: Some("#77".into()),
+            assignee: Some(Principal {
+                kind: "agent".into(),
+                id: HELPER_ID.into(),
+            }),
+            factory: None,
+        },
+        None,
+    )
+    .unwrap()["work"]
+        .clone();
+    let helper_wid = helper_work["work_id"].as_str().unwrap().to_owned();
+    let helper_pending = fixture.network("helper", fixture.address).await;
+    assert_eq!(helper_pending.status, 428);
+    let helper_approved = success(
+        fixture.root.path(),
+        &[
+            "approvals",
+            "approve",
+            &helper_pending.id(),
+            "--for-work",
+            &helper_wid,
+            "--json",
+        ],
+    )
+    .await;
+    assert_eq!(helper_approved["status"], "approved");
+    assert_eq!(helper_approved["result"]["lifetime"], "work");
+    assert_eq!(
+        helper_approved["result"]["work_binding"]["work_id"],
+        helper_wid
+    );
+    assert_eq!(helper_approved["grant_active"], true);
+
     fixture.stop().await;
 }

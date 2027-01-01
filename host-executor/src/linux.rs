@@ -20,8 +20,18 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub mod landlock;
 mod runtime_files;
 mod writes;
+
+pub fn platform_capabilities() -> crate::enrolment::PlatformCapabilities {
+    let landlock_abi = landlock::probe_abi().ok();
+    let linux_tcp_bind_port_enforcement = landlock::probe_tcp_port_enforcement().is_ok();
+    crate::enrolment::PlatformCapabilities {
+        landlock_abi,
+        linux_tcp_bind_port_enforcement,
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 struct TcpAccess {
@@ -48,7 +58,10 @@ impl TcpAccess {
     }
 }
 
-pub(crate) fn network_enforcement(operation: &Operation) -> Vec<String> {
+pub(crate) fn network_enforcement_with_port_filter(
+    operation: &Operation,
+    enforce_tcp_ports: bool,
+) -> Vec<String> {
     let tcp = TcpAccess::selected(operation);
     if !tcp.enabled() {
         return vec![if operation.execution.delegated_services.is_empty() {
@@ -65,6 +78,19 @@ pub(crate) fn network_enforcement(operation: &Operation) -> Vec<String> {
         return vec![
             "TCP, UDP and ping · Any reachable destination".into(),
             "Shares the host network namespace, including host-local services. No TCP listen or accept, raw sockets or Unix sockets. UDP clients can receive datagrams on their automatically assigned local port.".into(),
+        ];
+    }
+    if enforce_tcp_ports {
+        let ports = landlock::TcpBindPorts::from_listeners(&operation.execution.network.listeners);
+        return vec![
+            format!(
+                "TCP connect={}, listen/accept={}; IPv4/IPv6 stream sockets only. Linux Landlock ABI v4+ enforces TCP bind ports [{}]; outbound connect is denied by seccomp and Landlock.",
+                tcp.connect,
+                tcp.listen,
+                ports.describe()
+            ),
+            "EXPLICIT BROADER NETWORK/IPC: the workload shares the target executor's network namespace. Landlock ABI v4+ enforces the declared TCP bind ports (failing closed at launch if Landlock v4 is unavailable), not bind IP addresses or network interfaces — a workload may bind those ports on any interface accessible to the target account. Exact IP+port pinning requires listener_handoff. Other socket families, UDP and raw sockets remain denied.".into(),
+            "Target routing, firewall, VPN, proxy and service permissions remain effective. The executor does not mediate workload TCP through the issuing instance's proxy, infer application authentication/TLS, or prove binding, readiness, publication or audience reachability. Program behavior and unobserved forwarding remain unknown.".into(),
         ];
     }
     vec![
@@ -97,6 +123,12 @@ pub struct LinuxRuntime {
     /// A dedicated, operator-delegated cgroup v2 subtree for this target.
     pub cgroup: PathBuf,
     pub executable_bytes: u64,
+    /// Require Linux Landlock ABI v4+ exact TCP bind port enforcement for
+    /// self-bound TCP listeners. Set automatically during enrolment when the
+    /// target kernel attests Landlock ABI v4+, or configured explicitly. Fails
+    /// closed at validation and launch if Landlock v4 is unavailable.
+    #[serde(default)]
+    pub enforce_tcp_ports: bool,
 }
 
 fn unavailable(error: impl std::fmt::Display) -> Refusal {
@@ -209,6 +241,17 @@ fn dependency_snapshot(
 }
 
 impl LinuxRuntime {
+    pub fn enforces_tcp_bind_ports(&self, operation: &Operation) -> bool {
+        let tcp = TcpAccess::selected(operation);
+        tcp.listen
+            && !tcp.ordinary_outbound
+            && (self.enforce_tcp_ports || operation.execution.network.enforce_tcp_bind_ports)
+    }
+
+    pub(crate) fn network_enforcement(&self, operation: &Operation) -> Vec<String> {
+        network_enforcement_with_port_filter(operation, self.enforces_tcp_bind_ports(operation))
+    }
+
     fn write_mounts(
         &self,
         paths: &[String],
@@ -332,8 +375,15 @@ impl LinuxRuntime {
         require(
             !tcp.enabled() || execution.broader.contains(&BroaderBound::NetworkIpc),
             RefusalCode::Unavailable,
-            "Linux TCP requires explicit broader network_ipc authority: direction is enforced, declared address/port restrictions are not; adopt matching issuer and target scopes or retain disconnected execution",
+            "Linux TCP requires explicit broader network_ipc authority: bind IP address/interface restrictions are not enforced by self-bound TCP (use listener_handoff for exact IP+port pinning); adopt matching issuer and target scopes or retain disconnected execution",
         )?;
+        if execution.network.enforce_tcp_bind_ports {
+            require(
+                !execution.network.listeners.is_empty() && !tcp.ordinary_outbound,
+                RefusalCode::Unavailable,
+                "exact TCP bind port enforcement requires declared self-bound TCP listeners and is separate from ordinary outbound",
+            )?;
+        }
         require(
             execution
                 .network
@@ -348,6 +398,13 @@ impl LinuxRuntime {
             RefusalCode::Unavailable,
             "Linux destination entries support TCP/UDP; self-bound listeners use TCP",
         )?;
+        if self.enforces_tcp_bind_ports(operation) {
+            landlock::probe_tcp_port_enforcement().map_err(|reason| {
+                unavailable(format!(
+                    "exact TCP bind port enforcement requires Linux Landlock ABI v4+ (no silent downgrade to unrestricted TCP): {reason}"
+                ))
+            })?;
+        }
         require(
             execution.network.destinations.is_empty() || tcp.ordinary_outbound,
             RefusalCode::Unavailable,
@@ -598,6 +655,14 @@ impl LinuxRuntime {
                     .contains(&BroaderBound::ProcessVisibility);
             let host_processes = service || background;
             let tcp = TcpAccess::selected(operation);
+            let enforce_tcp_bind_ports = self.enforces_tcp_bind_ports(operation);
+            let landlock_ruleset = if enforce_tcp_bind_ports {
+                let ports =
+                    landlock::TcpBindPorts::from_listeners(&operation.execution.network.listeners);
+                Some(landlock::create_tcp_bind_ruleset(&ports)?)
+            } else {
+                None
+            };
             let seccomp =
                 socket_filter(service, tcp, endpoint, listener.is_some(), host_processes)?;
             let command = operation.command(&receipt.prepared.invocation.arguments)?;
@@ -711,8 +776,9 @@ impl LinuxRuntime {
                 .collect();
             let attach_fd = attach.as_raw_fd();
             let listener_fd = listener.as_ref().map(AsRawFd::as_raw_fd);
+            let landlock_fd = landlock_ruleset.as_ref().map(AsRawFd::as_raw_fd);
             require(
-                listener_fd.is_none() || !fds.contains(&3),
+                listener_fd.is_none() || (!fds.contains(&3) && landlock_fd != Some(3)),
                 RefusalCode::Unavailable,
                 "listener descriptor conflicts with a native launch input",
             )?;
@@ -748,6 +814,9 @@ impl LinuxRuntime {
                     {
                         return Err(std::io::Error::last_os_error());
                     }
+                    if let Some(ruleset_fd) = landlock_fd {
+                        landlock::restrict_self(ruleset_fd)?;
+                    }
                     Ok(())
                 });
             }
@@ -759,6 +828,7 @@ impl LinuxRuntime {
                 binary,
                 helper,
                 seccomp,
+                landlock_ruleset,
                 reads,
                 writes,
                 attach,
@@ -918,11 +988,30 @@ impl LinuxRuntime {
                 result.dependencies.push(crate::unix_services::disclosure());
             }
             if tcp.ordinary_outbound {
-                result.enforcement[1] = network_enforcement(operation).join(". ");
-                result.dependencies.extend(network_enforcement(operation));
+                result.enforcement[1] = self.network_enforcement(operation).join(". ");
+                result
+                    .dependencies
+                    .extend(self.network_enforcement(operation));
             } else if tcp.enabled() {
-                result.enforcement[1] = "separate user/PID/IPC/UTS namespaces; shared target network namespace; seccomp permits TCP IPv4/IPv6 with separately declared connect and listen/accept directions; no other sockets or nested namespaces".into();
-                result.dependencies.extend(network_enforcement(operation));
+                result.enforcement[1] = if enforce_tcp_bind_ports {
+                    let ports = landlock::TcpBindPorts::from_listeners(
+                        &operation.execution.network.listeners,
+                    );
+                    format!(
+                        "separate user/PID/IPC/UTS namespaces; shared target network namespace; seccomp permits TCP IPv4/IPv6 listen/accept and denies connect; Linux Landlock ABI v4+ enforces TCP bind ports [{}] (port-only; bind IP requires listener_handoff); no other sockets or nested namespaces",
+                        ports.describe()
+                    )
+                } else {
+                    "separate user/PID/IPC/UTS namespaces; shared target network namespace; seccomp permits TCP IPv4/IPv6 with separately declared connect and listen/accept directions; no other sockets or nested namespaces".into()
+                };
+                if enforce_tcp_bind_ports {
+                    result
+                        .dependencies
+                        .push("Linux Landlock ABI v4+ TCP bind port ruleset".into());
+                }
+                result
+                    .dependencies
+                    .extend(self.network_enforcement(operation));
             }
             if operation.execution.network.listener_handoff.is_some() {
                 if !tcp.enabled() {
@@ -935,6 +1024,14 @@ impl LinuxRuntime {
             if host_processes && !service {
                 result.enforcement[1] = if tcp.ordinary_outbound {
                     "Shared host PID and network namespaces; TCP, UDP and ping to any reachable destination; host process control is denied".into()
+                } else if enforce_tcp_bind_ports {
+                    let ports = landlock::TcpBindPorts::from_listeners(
+                        &operation.execution.network.listeners,
+                    );
+                    format!(
+                        "separate user/IPC/UTS namespaces; shared host PID and network namespaces; Linux Landlock ABI v4+ enforces TCP bind ports [{}] (port-only; bind IP requires listener_handoff); outbound connect, other sockets, host process control and nested namespaces are denied",
+                        ports.describe()
+                    )
                 } else if tcp.enabled() {
                     "separate user/IPC/UTS namespaces; shared host PID and network namespaces; TCP directions are enforced; other sockets, host process control and nested namespaces are denied".into()
                 } else {
@@ -1684,5 +1781,109 @@ mod tests {
         }
         assert!(validate_read_mounts(Path::new("/usr"), &protected, &mounts).is_ok());
         assert!(validate_read_mounts(Path::new("/etc/hostname"), &protected, &mounts).is_ok());
+    }
+
+    #[test]
+    fn network_enforcement_distinguishes_landlock_v4_port_filtering_port_zero_and_direction_only() {
+        let mut op: Operation = serde_json::from_value(
+            serde_json::from_str::<Value>(include_str!(
+                "../../proxy/tests/fixtures/host_execution/package.json"
+            ))
+            .unwrap()["operations"]["restart"]
+                .clone(),
+        )
+        .unwrap();
+        op.execution.broader.insert(BroaderBound::NetworkIpc);
+        op.execution.network.listeners = vec![
+            NetworkListener {
+                address: "127.0.0.1".parse().unwrap(),
+                port: 18446,
+                transport: NetworkTransport::Tcp,
+            },
+            NetworkListener {
+                address: "127.0.0.1".parse().unwrap(),
+                port: 18448,
+                transport: NetworkTransport::Tcp,
+            },
+        ];
+
+        let enforced = network_enforcement_with_port_filter(&op, true);
+        let joined = enforced.join("\n");
+        assert!(
+            joined.contains("Landlock ABI v4+ enforces TCP bind ports [18446, 18448]"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("not bind IP addresses or network interfaces"),
+            "{joined}"
+        );
+        assert!(joined.contains("listener_handoff"), "{joined}");
+
+        let fallback = network_enforcement_with_port_filter(&op, false);
+        let fallback_joined = fallback.join("\n");
+        assert!(
+            fallback_joined.contains("does not enforce those address or port restrictions"),
+            "{fallback_joined}"
+        );
+
+        op.execution.network.listeners = vec![NetworkListener {
+            address: "127.0.0.1".parse().unwrap(),
+            port: 0,
+            transport: NetworkTransport::Tcp,
+        }];
+        let ephemeral = network_enforcement_with_port_filter(&op, true).join("\n");
+        assert!(
+            ephemeral.contains("0 (kernel-allocated ephemeral port range)"),
+            "{ephemeral}"
+        );
+    }
+
+    #[test]
+    fn validate_operation_fails_closed_when_tcp_port_enforcement_lacks_landlock_v4_or_listeners() {
+        let mut op: Operation = serde_json::from_value(
+            serde_json::from_str::<Value>(include_str!(
+                "../../proxy/tests/fixtures/host_execution/package.json"
+            ))
+            .unwrap()["operations"]["restart"]
+                .clone(),
+        )
+        .unwrap();
+        let runtime = LinuxRuntime {
+            bubblewrap: PathBuf::from("/usr/bin/bwrap"),
+            bubblewrap_sha256: "0".repeat(64),
+            cgroup: PathBuf::from("/sys/fs/cgroup/test"),
+            executable_bytes: 1024 * 1024,
+            enforce_tcp_ports: true,
+        };
+
+        // enforce_tcp_bind_ports without any declared listeners fails closed.
+        op.execution.network.enforce_tcp_bind_ports = true;
+        op.execution.network.listeners.clear();
+        let err = runtime.validate_operation(&op, &[]).unwrap_err();
+        assert_eq!(err.code, RefusalCode::Unavailable);
+        assert!(
+            err.message.contains("declared self-bound TCP listeners"),
+            "{}",
+            err.message
+        );
+
+        // With declared listeners, if this host lacks Landlock ABI v4+,
+        // validate_operation must fail closed (never silently downgrade).
+        op.execution.broader.insert(BroaderBound::NetworkIpc);
+        op.execution.network.listeners.push(NetworkListener {
+            address: "127.0.0.1".parse().unwrap(),
+            port: 18446,
+            transport: NetworkTransport::Tcp,
+        });
+        assert!(runtime.enforces_tcp_bind_ports(&op));
+        if landlock::probe_tcp_port_enforcement().is_err() {
+            let err = runtime.validate_operation(&op, &[]).unwrap_err();
+            assert_eq!(err.code, RefusalCode::Unavailable);
+            assert!(
+                err.message.contains("Landlock ABI v4+"),
+                "expected fail-closed Landlock refusal: {}",
+                err.message
+            );
+        }
     }
 }

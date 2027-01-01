@@ -369,7 +369,7 @@ def test_removed_service_keeps_old_challenge_readable_and_new_requests_visible(t
                    "approvals", "show", challenge["challenge_id"]]
         redirected = subprocess.run(command, capture_output=True, text=True, timeout=10)
         assert redirected.returncode == 0, redirected.stderr
-        assert "superseded" in redirected.stdout
+        assert "superseded" in redirected.stdout.lower()
         assert "Current assessment is unavailable" in redirected.stdout
         assert not redirected.stdout.lstrip().startswith("{")
         machine = subprocess.run([*command, "--json"], capture_output=True, text=True, timeout=10)
@@ -379,7 +379,7 @@ def test_removed_service_keeps_old_challenge_readable_and_new_requests_visible(t
         with terminal(terminal_instance, command=command) as (process, master, _):
             output = bytearray()
             assert wait_terminal_exit(process, master, output, timeout=10) == 0
-            assert b"Current assessment is unavailable" in output and b"superseded" in output
+            assert b"Current assessment is unavailable" in output and b"superseded" in output.lower()
         assert _decide(fixture, challenge, status=200 if phase == "challenged" else 409)["status"] == "superseded"
         assert _admin(fixture, "GET", "/admin/approvals")["approvals"] == []
 

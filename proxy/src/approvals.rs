@@ -331,10 +331,25 @@ pub fn allow_credentials(
     credentials: &[String],
     activate: impl FnMut(&str) -> std::result::Result<(), String>,
 ) -> Result<usize> {
+    allow_credentials_for_agent(path, destination, None, credentials, None, activate)
+}
+
+/// Add several credential identifiers to either an agent-scoped host entry
+/// (`[agents.<agent>.hosts.<host>]`) or top-level `[hosts.<host>]`.
+pub fn allow_credentials_for_agent(
+    path: &Path,
+    destination: &str,
+    agent: Option<&str>,
+    credentials: &[String],
+    approval_id: Option<&str>,
+    activate: impl FnMut(&str) -> std::result::Result<(), String>,
+) -> Result<usize> {
     update_policy(
         path,
         false,
-        |document, _| insert_credentials(document, destination, credentials),
+        |document, _| {
+            insert_credentials_for_agent(document, destination, agent, credentials, approval_id)
+        },
         activate,
     )
 }
@@ -345,7 +360,24 @@ pub fn insert_credentials(
     destination: &str,
     credentials: &[String],
 ) -> Result<usize> {
-    let scope = NetworkScope::new(destination, None, None)?;
+    insert_credentials_for_agent(document, destination, None, credentials, None)
+}
+
+/// Insert credential identifiers into `[agents.<agent>.hosts.<host>]` when
+/// `agent` is `Some`, or top-level `[hosts.<host>]` when `agent` is `None`.
+/// Optionally records `credential_approval_ids` for each fingerprint without
+/// corrupting inline tables.
+pub fn insert_credentials_for_agent(
+    document: &mut DocumentMut,
+    destination: &str,
+    agent: Option<&str>,
+    credentials: &[String],
+    approval_id: Option<&str>,
+) -> Result<usize> {
+    if agent == Some("") {
+        return Err(invalid("agent must be non-empty"));
+    }
+    let scope = NetworkScope::new(destination, agent, None)?;
     if credentials.is_empty() || credentials.iter().any(String::is_empty) {
         return Err(invalid("credential identifier must be non-empty"));
     }
@@ -353,6 +385,7 @@ pub fn insert_credentials(
     let item = hosts
         .entry(&scope.destination())
         .or_insert(Item::Value(Value::InlineTable(InlineTable::new())));
+    let is_inline = item.is_inline_table();
     let table = item
         .as_table_like_mut()
         .ok_or_else(|| invalid("host entry must be a table"))?;
@@ -375,7 +408,25 @@ pub fn insert_credentials(
             allow.push(credential);
         }
     }
-    Ok(allow.len())
+    let count = allow.len();
+    if let Some(approval_id) = approval_id {
+        if !table.contains_key("credential_approval_ids") {
+            let ids_item = if is_inline {
+                Item::Value(Value::InlineTable(InlineTable::new()))
+            } else {
+                Item::Table(Table::new())
+            };
+            table.insert("credential_approval_ids", ids_item);
+        }
+        let ids = table
+            .get_mut("credential_approval_ids")
+            .and_then(Item::as_table_like_mut)
+            .ok_or_else(|| invalid("credential_approval_ids must be a table"))?;
+        for credential in credentials {
+            ids.insert(credential, toml_edit::value(approval_id));
+        }
+    }
+    Ok(count)
 }
 
 /// Update only a host's rate field, retaining all other operator policy data.
@@ -774,4 +825,102 @@ pub fn operator_denial_expiry(now: time::OffsetDateTime) -> Result<String> {
     (now + time::Duration::days(1))
         .format(&time::format_description::well_known::Rfc3339)
         .map_err(|error| invalid(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn insert_credentials_for_agent_rejects_empty_agent_without_mutating() {
+        let original = "[hosts]\n\"*\" = { egress = \"allow\" }\n";
+        let mut doc: DocumentMut = original.parse().unwrap();
+        let err = insert_credentials_for_agent(
+            &mut doc,
+            "api.example.com",
+            Some(""),
+            &["hmac:fp1".to_string()],
+            Some("apr-1"),
+        )
+        .unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Invalid);
+        assert_eq!(doc.to_string(), original);
+    }
+
+    #[test]
+    fn insert_credentials_for_agent_supports_inline_and_standard_tables() {
+        // 1. Fresh agent host creates an inline table with inline credential_approval_ids.
+        let mut inline_doc: DocumentMut =
+            "[hosts]\n\"*\" = { egress = \"allow\" }\n\n[agents.alice]\n"
+                .parse()
+                .unwrap();
+        let count = insert_credentials_for_agent(
+            &mut inline_doc,
+            "api.example.com",
+            Some("alice"),
+            &["hmac:fp1".to_string()],
+            Some("apr-1"),
+        )
+        .unwrap();
+        assert_eq!(count, 1);
+        let parsed: toml::Value = toml::from_str(&inline_doc.to_string()).unwrap();
+        assert_eq!(
+            parsed["agents"]["alice"]["hosts"]["api.example.com"]["allow"][0].as_str(),
+            Some("hmac:fp1")
+        );
+        assert_eq!(
+            parsed["agents"]["alice"]["hosts"]["api.example.com"]["credential_approval_ids"]
+                ["hmac:fp1"]
+                .as_str(),
+            Some("apr-1")
+        );
+        assert!(parsed["hosts"].get("api.example.com").is_none());
+
+        // 2. Pre-existing standard table host entry preserves standard subtable layout.
+        let standard_source = r#"[hosts]
+"*" = { egress = "allow" }
+
+[agents.alice.hosts."api.example.com"]
+egress = "allow"
+allow = ["hmac:fp1"]
+
+[agents.alice.hosts."api.example.com".credential_approval_ids]
+"hmac:fp1" = "apr-1"
+"#;
+        let mut standard_doc: DocumentMut = standard_source.parse().unwrap();
+        let count = insert_credentials_for_agent(
+            &mut standard_doc,
+            "api.example.com",
+            Some("alice"),
+            &["hmac:fp2".to_string()],
+            Some("apr-2"),
+        )
+        .unwrap();
+        assert_eq!(count, 2);
+        let parsed: toml::Value = toml::from_str(&standard_doc.to_string()).unwrap();
+        let ids = &parsed["agents"]["alice"]["hosts"]["api.example.com"]["credential_approval_ids"];
+        assert_eq!(ids["hmac:fp1"].as_str(), Some("apr-1"));
+        assert_eq!(ids["hmac:fp2"].as_str(), Some("apr-2"));
+
+        // 3. Pre-existing standard table without credential_approval_ids creates a valid table.
+        let no_ids_source = r#"[agents.alice.hosts."api.example.com"]
+egress = "allow"
+"#;
+        let mut no_ids_doc: DocumentMut = no_ids_source.parse().unwrap();
+        insert_credentials_for_agent(
+            &mut no_ids_doc,
+            "api.example.com",
+            Some("alice"),
+            &["hmac:fp3".to_string()],
+            Some("apr-3"),
+        )
+        .unwrap();
+        let parsed: toml::Value = toml::from_str(&no_ids_doc.to_string()).unwrap();
+        assert_eq!(
+            parsed["agents"]["alice"]["hosts"]["api.example.com"]["credential_approval_ids"]
+                ["hmac:fp3"]
+                .as_str(),
+            Some("apr-3")
+        );
+    }
 }

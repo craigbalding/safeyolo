@@ -1112,6 +1112,7 @@ fn differential_persisted_lifecycle_and_controlled_once_reuse() {
                     ] {
                         let grant = Grant {
                             delegated: None,
+                            work_binding: None,
                             grant_id: "grt_synthetic".into(),
                             agent: "alice".into(),
                             service: "gmail".into(),
@@ -2183,4 +2184,153 @@ fn failed_once_persistence_keeps_the_successful_request_reserved() {
     fs::write(&path, original).unwrap();
     store.reload(now(), validate).unwrap();
     assert!(store.check_grant(scope("alice"), now()).unwrap().is_none());
+}
+
+#[test]
+fn work_scoped_gateway_route_grant_rechecks_live_coord_work_state_at_admission() {
+    use safeyolo_proxy::coord_rooms::{
+        self,
+        work::{Actor, Mutation, bind_work_for_agent, mutate, subjects::Principal},
+    };
+    use safeyolo_proxy::grants::GrantExpiry;
+    use safeyolo_proxy::policy::Policy;
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    fs::create_dir(root.join("data")).unwrap();
+    fs::write(root.join("data/instance_id"), "sy-grants-work-test").unwrap();
+    fs::write(
+        root.join("config.toml"),
+        format!("data_dir = {:?}\n", root.join("data")),
+    )
+    .unwrap();
+    coord_rooms::bootstrap(root).unwrap();
+    let mut conn = coord_rooms::open(root).unwrap();
+    conn.execute("INSERT INTO rooms VALUES('rm-dev','dev',0)", [])
+        .unwrap();
+    for agent_id in ["ag-alice", "ag-bob"] {
+        conn.execute(
+            "INSERT INTO memberships(room_id,principal_kind,principal_id,permissions,granted_at) VALUES('rm-dev','agent',?1,'send,receive',1)",
+            [agent_id],
+        )
+        .unwrap();
+    }
+    let created = mutate(
+        None,
+        &mut conn,
+        "dev",
+        Actor::Operator,
+        Mutation::Create {
+            title: "Delete stale messages".into(),
+            external_ref: Some("#101".into()),
+            assignee: Some(Principal {
+                kind: "agent".into(),
+                id: "ag-alice".into(),
+            }),
+            factory: None,
+        },
+        None,
+    )
+    .unwrap()["work"]
+        .clone();
+    let claimed = mutate(
+        None,
+        &mut conn,
+        "dev",
+        Actor::Agent("ag-alice"),
+        serde_json::from_value(serde_json::json!({
+            "action": "claim",
+            "work_id": created["work_id"],
+            "expected_version": created["version"],
+            "expected_generation": created["claim_generation"],
+        }))
+        .unwrap(),
+        None,
+    )
+    .unwrap()["work"]
+        .clone();
+    let work_id = claimed["work_id"].as_str().unwrap().to_owned();
+
+    let policy_path = root.join("policy.toml");
+    fs::write(
+        &policy_path,
+        "[agents.alice]\nagent_id = 'ag-alice'\n[agents.bob]\nagent_id = 'ag-bob'\n",
+    )
+    .unwrap();
+    let mut policy = Policy::from_native_path(&policy_path).unwrap();
+    policy.set_identity_root(root.to_owned());
+
+    let binding = bind_work_for_agent(&policy, &work_id, "ag-alice").unwrap();
+    let store = Store::open(&policy_path, now()).unwrap();
+    let mut view = None;
+    let added = store
+        .add_grant_with_expiry(
+            request("alice", GrantScope::Remembered),
+            GrantExpiry::ForWork(binding.clone()),
+            now(),
+            |_, _, candidate| {
+                view = candidate;
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(added.grant.work_binding.as_ref(), Some(&binding));
+    assert_eq!(added.grant.expires, "never");
+    let view = view.unwrap();
+
+    // Without Policy (no Coord lookup possible), work-bound grant fails closed.
+    assert!(
+        store
+            .check_active_grant(&view, scope("alice"), now(), None, None)
+            .unwrap()
+            .is_none()
+    );
+    // With Policy while Work is claimed by alice, admission succeeds.
+    assert!(
+        store
+            .check_active_grant(&view, scope("alice"), now(), Some(&policy), None)
+            .unwrap()
+            .is_some()
+    );
+
+    // Survives policy TOML reload while active.
+    let reloaded = Store::open(&policy_path, now()).unwrap();
+    let mut reloaded_view = None;
+    reloaded
+        .reload(now(), |_, _, candidate| {
+            reloaded_view = candidate;
+            Ok(())
+        })
+        .unwrap();
+    let reloaded_view = reloaded_view.unwrap();
+    assert!(
+        reloaded
+            .check_active_grant(&reloaded_view, scope("alice"), now(), Some(&policy), None)
+            .unwrap()
+            .is_some()
+    );
+
+    // Completing the Work item immediately revokes the grant without reloading policy.
+    mutate(
+        None,
+        &mut conn,
+        "dev",
+        Actor::Agent("ag-alice"),
+        serde_json::from_value(serde_json::json!({
+            "action": "complete",
+            "work_id": work_id,
+            "expected_version": claimed["version"],
+            "expected_generation": claimed["claim_generation"],
+            "short_result": "done",
+        }))
+        .unwrap(),
+        None,
+    )
+    .unwrap();
+    assert!(
+        reloaded
+            .check_active_grant(&reloaded_view, scope("alice"), now(), Some(&policy), None)
+            .unwrap()
+            .is_none()
+    );
 }

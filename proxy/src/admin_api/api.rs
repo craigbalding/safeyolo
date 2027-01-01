@@ -2350,6 +2350,18 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
                 ));
             }
         };
+        let explicit_agent = match fields.get("agent") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(value)) if !value.is_empty() => Some(value.clone()),
+            Some(_) => {
+                return Ok(response(
+                    StatusCode::BAD_REQUEST,
+                    json!({"error":"'agent' must be a non-empty string"}),
+                ));
+            }
+        };
+        let mut approval_id = None;
+        let mut action_agent = None;
         if let Some(expected) = fields.get("approval_action") {
             let current = match (
                 audit,
@@ -2377,7 +2389,17 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
                         && view["action"]["kind"] == "credential_allow"
                         && view["action"] == *expected
                         && view["action"]["host"] == destination
-                        && view["action"]["credentials"] == json!(credentials) => {}
+                        && view["action"]["credentials"] == json!(credentials)
+                        && view["action"]["agent"]
+                            .as_str()
+                            .is_some_and(|a| !a.is_empty())
+                        && explicit_agent
+                            .as_deref()
+                            .is_none_or(|a| view["action"]["agent"].as_str() == Some(a)) =>
+                {
+                    approval_id = view["approval_id"].as_str().map(str::to_owned);
+                    action_agent = view["action"]["agent"].as_str().map(str::to_owned);
+                }
                 Ok(_) => {
                     return Ok(response(
                         StatusCode::CONFLICT,
@@ -2392,6 +2414,7 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
                 }
             }
         }
+        let agent = action_agent.or(explicit_agent);
         let tier = fields
             .get("tier")
             .and_then(Value::as_str)
@@ -2411,18 +2434,22 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
             let credential_value = credential_value.clone();
             let tier = tier.to_owned();
             let client_ip = client_ip.map(str::to_owned);
+            let agent = agent.clone();
             move |count| {
-                let mut outcome = response(
-                    StatusCode::OK,
-                    json!({"status":"added","destination":destination,"cred_id":credential_value,"tier":tier,"permission_count":count}),
-                );
+                let mut body = json!({"status":"added","destination":destination,"cred_id":credential_value,"tier":tier,"permission_count":count});
+                let mut details = json!({"client_ip":client_ip,"destination":destination,"cred_id":credential_value,"tier":tier});
+                if let Some(agent) = &agent {
+                    body["agent"] = json!(agent);
+                    details["agent"] = json!(agent);
+                }
+                let mut outcome = response(StatusCode::OK, body);
                 outcome.audit = Some(mutation(
                     "admin.approval_added",
                     format!(
                         "Baseline approval added for {}",
                         safeyolo_proxy::network_guard::sanitize(&destination)
                     ),
-                    json!({"client_ip":client_ip,"destination":destination,"cred_id":credential_value,"tier":tier}),
+                    details,
                 ));
                 outcome
             }
@@ -2446,10 +2473,12 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
                 .spawn_blocking(move || {
                     let mut outcome =
                         match safeyolo_proxy::edit_native_policy_document(&state, |document| {
-                            safeyolo_proxy::approvals::insert_credentials(
+                            safeyolo_proxy::approvals::insert_credentials_for_agent(
                                 document,
                                 &destination,
+                                agent.as_deref(),
                                 &credentials,
+                                approval_id.as_deref(),
                             )
                         }) {
                             Ok(count) => added(count),
@@ -2463,10 +2492,12 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
                 .await
                 .map_err(|_| Error::ServiceMutation)?;
         }
-        let count = match safeyolo_proxy::approvals::allow_credentials(
+        let count = match safeyolo_proxy::approvals::allow_credentials_for_agent(
             path,
             destination,
+            agent.as_deref(),
             &credentials,
+            approval_id.as_deref(),
             |_| Ok(()),
         ) {
             Ok(count) => count,

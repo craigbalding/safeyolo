@@ -396,10 +396,24 @@ impl Policy {
                         .map(|binding| json!({"id":binding["id"],"template":binding["template"],"revision":crate::approvals::pending::digest(binding),"grantable_operations":binding["grantable_operations"]})).collect(),
                 };
                 let revision = crate::approvals::pending::digest(&json!(&effect));
+                let expires_at = config
+                    .get("expires_at")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                let work_active = config
+                    .get("work_binding")
+                    .filter(|v| !v.is_null())
+                    .is_none_or(|raw| {
+                        serde_json::from_value::<crate::coord_rooms::work::WorkBinding>(raw.clone())
+                            .is_ok_and(|binding| binding.is_active(self))
+                    });
+                let current =
+                    !crate::policy::delegation::expired(expires_at.as_deref()) && work_active;
                 let mut fact = Fact { fact_id: String::new(), owner_instance_id: snapshot.owner_instance_id.clone(), source_type: "service_authorization".into(),
                     source_id: format!("{agent}/{service}"), revision, holder: holder.clone(), capability: effect,
-                    current: true, validity: "declared service use; network, contract, credential and route checks still apply".into(),
-                    peer_epoch: None, expires_at: None, observed_at: snapshot.observed_at, proposed: false };
+                    current, validity: if current { "declared service use; network, contract, credential and route checks still apply" } else if !work_active { "service authorization bound to inactive Coord work" } else { "expired service authorization" }.into(),
+                    peer_epoch: None, expires_at, observed_at: snapshot.observed_at, proposed: false };
                 fact.identify();
                 if !push(snapshot, fact) {
                     return;

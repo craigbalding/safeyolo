@@ -321,7 +321,7 @@ fn recognized_credentials_skip_only_the_unknown_default() {
     );
     assert_eq!(
         policy
-            .evaluate_credential_with(request, 0., None, true, || false)
+            .evaluate_credential_with(request, 0., None, true, None, || false)
             .unwrap()
             .effect,
         Effect::Allow
@@ -330,7 +330,7 @@ fn recognized_credentials_skip_only_the_unknown_default() {
     policy.sort();
     assert_eq!(
         policy
-            .evaluate_credential_with(request, 0., None, true, || panic!(
+            .evaluate_credential_with(request, 0., None, true, None, || panic!(
                 "a denial cannot delegate"
             ))
             .unwrap()
@@ -542,7 +542,66 @@ impl Evaluation {
         request: CredentialRequest<'_>,
         now_ms: f64,
     ) -> Result<Decision> {
-        self.evaluate_credential_with(request, now_ms, None, false, || false)
+        self.evaluate_credential_with(request, now_ms, None, false, None, || false)
+    }
+}
+
+#[test]
+fn per_agent_credential_allow_isolates_peers_while_global_rules_remain_compatible() {
+    let policy = rules(
+        json!([
+            {"action":"credential:use","resource":"*","effect":"prompt"},
+            {"action":"credential:use","resource":"scoped.example.com/*","effect":"allow",
+                "condition":{"agent":"alice","credential":["hmac:scoped-fp"]}},
+            {"action":"credential:use","resource":"shared.example.com/*","effect":"allow",
+                "condition":{"credential":["hmac:shared-fp"]}}
+        ]),
+        None,
+    );
+
+    let scoped_req = CredentialRequest {
+        credential_type: "synthetic",
+        destination: "scoped.example.com",
+        path: "/v1/data",
+        credential_hmac: Some("scoped-fp"),
+    };
+    assert_eq!(
+        policy
+            .evaluate_credential_with(scoped_req, 0.0, None, false, Some("alice"), || false)
+            .unwrap()
+            .effect,
+        Effect::Allow
+    );
+    assert_eq!(
+        policy
+            .evaluate_credential_with(scoped_req, 0.0, None, false, Some("bob"), || false)
+            .unwrap()
+            .effect,
+        Effect::Prompt
+    );
+    assert_eq!(
+        policy
+            .evaluate_credential_with(scoped_req, 0.0, None, false, None, || false)
+            .unwrap()
+            .effect,
+        Effect::Prompt
+    );
+
+    let shared_req = CredentialRequest {
+        credential_type: "synthetic",
+        destination: "shared.example.com",
+        path: "/v1/data",
+        credential_hmac: Some("shared-fp"),
+    };
+    for agent in [Some("alice"), Some("bob"), None] {
+        assert_eq!(
+            policy
+                .evaluate_credential_with(shared_req, 0.0, None, false, agent, || false)
+                .unwrap()
+                .effect,
+            Effect::Allow,
+            "global credential:use rule must remain backward-compatible for {agent:?}"
+        );
     }
 }
 

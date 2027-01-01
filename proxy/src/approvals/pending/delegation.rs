@@ -116,6 +116,7 @@ pub fn issue(
             t.format(&time::format_description::well_known::Rfc3339)
                 .expect("UTC time")
         }),
+        work_binding: None,
     })
 }
 
