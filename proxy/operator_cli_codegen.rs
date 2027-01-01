@@ -189,6 +189,62 @@ pub fn emit() {
         writeln!(rust, "({path:?}, {:?}),", text(description)).unwrap();
     }
     rust.push_str("];\n");
+    let mut all_public_with_aliases = BTreeSet::new();
+    for command in list(&spec["commands"])
+        .iter()
+        .filter(|cmd| cmd["hidden"] != true)
+    {
+        let path = text(&command["path"]);
+        for name in std::iter::once(path).chain(list(&command["aliases"]).iter().map(text)) {
+            all_public_with_aliases.insert(name);
+            all_public_with_aliases
+                .extend(name.match_indices(' ').map(|(index, _)| &name[..index]));
+        }
+    }
+    rust.push_str(
+        "type HelpSection = (&'static str, &'static [&'static str]);\n\
+         const HELP_SECTIONS: &[(&str, &[HelpSection])] = &[\n",
+    );
+    if let Some(sections_map) = help.get("sections").and_then(Value::as_object) {
+        for (path, sections) in sections_map {
+            let expected: BTreeSet<&str> = all_public_with_aliases
+                .iter()
+                .filter_map(|&candidate| {
+                    let (parent, name) = candidate.rsplit_once(' ').unwrap_or(("", candidate));
+                    (parent == path.as_str() && !name.is_empty()).then_some(name)
+                })
+                .collect();
+            let mut seen = BTreeSet::new();
+            writeln!(rust, "({path:?}, &[").unwrap();
+            for section in list(sections) {
+                let pair = list(section);
+                assert_eq!(
+                    pair.len(),
+                    2,
+                    "help.sections[{path:?}] entry must be [heading, items]"
+                );
+                let heading = text(&pair[0]);
+                let items: Vec<_> = list(&pair[1]).iter().map(text).collect();
+                for &item in &items {
+                    assert!(
+                        expected.contains(item),
+                        "unknown child {item:?} in help.sections[{path:?}]"
+                    );
+                    assert!(
+                        seen.insert(item),
+                        "duplicate child {item:?} in help.sections[{path:?}]"
+                    );
+                }
+                writeln!(rust, "  ({heading:?}, &{items:?}),").unwrap();
+            }
+            assert_eq!(
+                seen, expected,
+                "help.sections[{path:?}] must list every non-hidden direct child"
+            );
+            rust.push_str("]),\n");
+        }
+    }
+    rust.push_str("];\n");
     for (key, name) in [
         ("purpose", "ROOT_PURPOSE"),
         ("root_usage", "ROOT_USAGE"),

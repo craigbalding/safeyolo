@@ -183,20 +183,29 @@ async fn observations_live_metadata_matches_stats_and_keeps_reload_restart_scope
         INSTANCE,
         "Scope: current runtime aggregates",
         "Canonical admission",
+        "LAYER",
         "Sink capture",
-        "observation_bus_dropped_total",
-        "observation_chunk_bytes: count=",
-        "connection_lifetime_seconds: count=",
-        "cumulative finite buckets=[<=",
-        "point=agent_uds",
-        "Payload capture layers: []",
-        "not_running",
+        "SINK",
+        "observation_chunk_bytes",
+        "connection_lifetime_seconds",
+        "CUMULATIVE BUCKETS",
+        "Series: agent_uds",
+        "Payload capture layers: none",
+        "Capture: not running",
     ] {
         assert!(
             detailed.contains(expected),
             "missing {expected}: {detailed}"
         );
     }
+    assert!(
+        !detailed.contains('{'),
+        "raw JSON leaked in human details: {detailed}"
+    );
+    assert!(
+        !detailed.contains('['),
+        "raw JSON array leaked in human details: {detailed}"
+    );
     let previous_runtime = view["source"]["runtime_id"].as_str().unwrap();
     let scoped = success(
         root.path(),
@@ -363,58 +372,38 @@ async fn observations_loss_and_failed_capture_stay_distinct_from_healthy_zero() 
     let human = cli(root.path(), &["observations", "--details"]).await;
     assert!(human.status.success());
     let human = String::from_utf8(human.stdout).unwrap();
-    let capture = human.split("Capture availability: ").nth(1).unwrap();
-    let capture = serde_json::Deserializer::from_str(capture)
-        .into_iter::<Value>()
-        .next()
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        capture["outputs"]["file"],
-        json!({"configured":true,"subscribed":false})
+    assert!(!human.contains('{'), "raw JSON leaked: {human}");
+    assert!(
+        human.contains("Capture output file: configured, not subscribed"),
+        "{human}"
     );
-    let file = human
-        .split("Sink file\n")
+    let sink_section = human.split("Sink capture\n").nth(1).unwrap();
+    let file_row = sink_section
+        .lines()
+        .find(|line| line.starts_with("file  "))
+        .unwrap_or_else(|| panic!("missing file sink row in {sink_section}"));
+    // Columns: SINK  BYTES  DROPPED  ERRORS  DISCONNECTS
+    let file_cols: Vec<&str> = file_row.split("  ").filter(|s| !s.is_empty()).collect();
+    let errors: u64 = file_cols[3].trim().parse().unwrap();
+    assert!(errors > 0, "{file_row}");
+    let layer_section = human
+        .split("Canonical admission\n")
         .nth(1)
         .unwrap()
-        .split("Sink ")
+        .split("\nSink capture")
         .next()
         .unwrap();
-    let errors = file
-        .lines()
-        .find(|line| line.trim_start().starts_with("sink_errors_total:"))
-        .unwrap()
-        .split(':')
-        .nth(1)
-        .unwrap()
-        .trim()
-        .parse::<u64>()
-        .unwrap();
-    assert!(errors > 0, "{file}");
     for (name, layer) in report["observations"]["layers"].as_object().unwrap() {
-        let printed = human
-            .split(&format!("Layer {name}\n"))
-            .nth(1)
-            .unwrap()
-            .split("Layer ")
-            .next()
-            .unwrap();
-        let drops = printed
+        let row = layer_section
             .lines()
-            .find(|line| {
-                line.trim_start()
-                    .starts_with("observation_bus_dropped_total:")
-            })
-            .unwrap()
-            .split(':')
-            .nth(1)
-            .unwrap()
-            .trim()
-            .parse::<u64>()
-            .unwrap();
+            .find(|line| line.starts_with(&format!("{name}  ")))
+            .unwrap_or_else(|| panic!("missing layer {name} in {layer_section}"));
+        // Columns: LAYER  OBSERVATIONS  DROPPED  METADATA  PAYLOAD
+        let cols: Vec<&str> = row.split("  ").filter(|s| !s.is_empty()).collect();
+        let drops: u64 = cols[2].trim().parse().unwrap();
         assert!(
             drops >= layer["observation_bus_dropped_total"].as_u64().unwrap(),
-            "{printed}"
+            "{row}"
         );
     }
     proxy.shutdown().await;

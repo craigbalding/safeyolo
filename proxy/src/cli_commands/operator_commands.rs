@@ -372,15 +372,36 @@ fn context_json(value: &Value) -> Result<String, Error> {
     Ok(output)
 }
 
-fn show_context(view: &Value) -> Result<(), Error> {
-    println!(
-        "Agent-provided context — UNTRUSTED\nApproval: {} | Status: {}\nFrom agent: {} ({})\nContext: {} | Delivery: {}",
+fn escape_untrusted_line(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    for ch in line.chars() {
+        let code = ch as u32;
+        if ch.is_control()
+            || matches!(
+                code,
+                0x2028 | 0x2029 | 0x202a..=0x202e | 0x2066..=0x2069 | 0x061c | 0x200e | 0x200f
+            )
+        {
+            use std::fmt::Write;
+            let _ = write!(out, "\\u{code:04x}");
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn render_context(view: &Value) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "Agent-provided context — UNTRUSTED\n  Approval: {} ({})\n  From agent: {}\n  Status: {}  |  Delivery: {}",
         safe(text(&view["approval_id"])),
         safe(text(&view["approval_status"])),
         safe(text(&view["agent"])),
-        safe(text(&view["agent_id"])),
         safe(text(&view["context"]["status"])),
-        safe(text(&view["context"]["delivery"]))
+        safe(text(&view["context"]["delivery"])),
     );
     for (label, key) in [
         ("Task", "task"),
@@ -393,20 +414,21 @@ fn show_context(view: &Value) -> Result<(), Error> {
             .filter(|value| !value.is_empty())
         {
             let visible: String = value.chars().take(512).collect();
-            println!(
-                "  Untrusted {label}: {}{}",
-                context_json(&json!(visible))?,
-                if visible.len() < value.len() {
-                    " [truncated; use --json]"
-                } else {
-                    ""
-                }
-            );
+            let truncated = visible.len() < value.len();
+            let _ = writeln!(out, "  {label}:");
+            for line in visible.split('\n') {
+                let _ = writeln!(out, "    | {}", escape_untrusted_line(line));
+            }
+            if truncated {
+                let _ = writeln!(out, "    [truncated; use --json]");
+            }
         }
     }
-    println!(
-        "Agent text does not change SafeYolo's explanation or authority. Approve/reject remains available while the approval is pending."
-    );
+    out
+}
+
+fn show_context(view: &Value) -> Result<(), Error> {
+    print!("{}", render_context(view));
     Ok(())
 }
 
@@ -1968,7 +1990,7 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
         }
         Ok(())
     } else if value.get("context").is_some() && value["trust"] == "untrusted" {
-        if options.json || args[0] == "helper" {
+        if options.json {
             println!("{}", context_json(&value)?);
             Ok(())
         } else {
@@ -1984,124 +2006,26 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
     } else if args[0] == "logs" && !options.json && value.get("query").is_some() {
         show_log_pivot(&value)
     } else if args[0] == "helper" {
-        print_json(&value)
+        if options.json {
+            print_json(&value)
+        } else {
+            let operation = options.positional.first().map(String::as_str).unwrap_or("");
+            show_helper_result(operation, &value)
+        }
     } else if !options.json && value.get("why_stopped").is_some() {
         show_explanation(&value)
     } else if !options.json && value.get("acknowledgment").is_some() {
-        println!(
-            "{}: {}\nRevision / acknowledgment: {}\n{}\nBefore: {}\nAfter: {}",
-            if args[0] == "support" {
-                "Support grant"
-            } else {
-                "Delegation"
-            },
-            safe(text(&value["name"])),
-            safe(text(&value["revision"])),
-            safe(text(&value["effect"])),
-            context_json(&value["before"])?,
-            context_json(&value["after"])?
+        print!(
+            "{}",
+            render_authority_preview(args[0] == "support", &value)?
         );
-        for warning in value["warnings"].as_array().into_iter().flatten() {
-            println!("Acknowledge: {}", safe(text(warning)));
-        }
-        if let Some(summary) = value["impact_summary"].as_str() {
-            println!("Authority impact: {}", safe(summary));
-            for effect in value["authority"]["considered"]["added"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .take(8)
-            {
-                println!(
-                    "Added or changed effect for {}:{}: {}",
-                    safe(text(&effect["controller"]["instance_id"])),
-                    safe(text(&effect["controller"]["agent_id"])),
-                    safe(text(&effect["explanation"]))
-                );
-            }
-            for conflict in value["authority"]["considered"]["after"]["common_control"]
-                .as_array()
-                .into_iter()
-                .flatten()
-            {
-                println!(
-                    "Common-control conflict: {}:{} controls both reviewer {}:{} and beneficiary {}:{} (reviewer is not independent of this controller)",
-                    safe(text(&conflict["controller"]["instance_id"])),
-                    safe(text(&conflict["controller"]["agent_id"])),
-                    safe(text(&conflict["reviewer"]["instance_id"])),
-                    safe(text(&conflict["reviewer"]["agent_id"])),
-                    safe(text(&conflict["beneficiary"]["instance_id"])),
-                    safe(text(&conflict["beneficiary"]["agent_id"]))
-                );
-            }
-            println!(
-                "Report: {}. Use --json to inspect owner facts, deciding scopes, coverage and supporting paths.",
-                safe(text(&value["authority"]["considered"]["report_id"]))
-            );
-        }
-        if let Some(remaining) = value.get("independent_access") {
-            println!(
-                "Independent access that remains after revocation: {}",
-                context_json(remaining)?
-            );
-        }
-        if let Some(revocation) = value["revocation"].as_str() {
-            println!("{}", safe(revocation));
-        }
         Ok(())
     } else if !options.json && value.get("impact_summary").is_some() {
-        println!(
-            "{}\nReport: {}\nUse --json to inspect typed effects, paths, owner revisions and gaps.",
-            safe(text(&value["impact_summary"])),
-            safe(text(&value["authority"]["considered"]["report_id"]))
-        );
+        print!("{}", render_authority_report(&value));
         Ok(())
     } else if !options.json && (value.get("grants").is_some() || value.get("delegations").is_some())
     {
-        let approvals = value.get("delegations").is_some();
-        if let Some(owner) = value["instance_id"].as_str() {
-            println!("Owning instance: {}", safe(owner));
-        }
-        let rows = value[if approvals { "delegations" } else { "grants" }]
-            .as_array()
-            .ok_or("authority list unavailable")?;
-        if rows.is_empty() {
-            println!(
-                "No configured {}.",
-                if approvals {
-                    "approval delegations"
-                } else {
-                    "support grants"
-                }
-            );
-        }
-        for row in rows {
-            println!(
-                "{}: {}",
-                safe(text(&row["name"])),
-                if row["active"] == true {
-                    "active"
-                } else {
-                    "inactive; inspect expiry, durable identities, peer trust and scope dependencies on this owner"
-                }
-            );
-            configure::show_record(
-                &row[if approvals { "delegation" } else { "grant" }],
-                approvals,
-            )?;
-            if let Some(targets) = row.get("target_status") {
-                println!("Current target bindings: {}", context_json(targets)?);
-            }
-            for (label, key) in [
-                ("Authority status", "status"),
-                ("Factory bindings", "factory_status"),
-                ("Next action", "next_action"),
-            ] {
-                if let Some(value) = row.get(key) {
-                    println!("{label}: {}", context_json(value)?);
-                }
-            }
-        }
+        print!("{}", render_authority_list(&value)?);
         Ok(())
     } else if args[0] == "approvals" && !options.json && value.get("action").is_some() {
         if matches!(
@@ -2116,5 +2040,661 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
         print_json(&value)
     } else {
         show_operator_result(&args[0], &value)
+    }
+}
+
+pub(super) fn format_table(headers: &[&str], rows: &[Vec<String>]) -> String {
+    let mut widths: Vec<usize> = headers
+        .iter()
+        .enumerate()
+        .map(|(i, h)| {
+            rows.iter()
+                .filter_map(|r| r.get(i))
+                .map(|c| c.chars().count())
+                .max()
+                .unwrap_or(0)
+                .max(h.chars().count())
+        })
+        .collect();
+    if let Some(last) = widths.last_mut() {
+        *last = (*last).max(1);
+    }
+    let mut out = String::new();
+    let emit = |out: &mut String, cells: &[String]| {
+        let last = cells.iter().rposition(|c| !c.is_empty()).unwrap_or(0);
+        for (i, cell) in cells.iter().enumerate().take(last + 1) {
+            if i > 0 {
+                out.push_str("  ");
+            }
+            out.push_str(cell);
+            if i < last {
+                for _ in 0..widths[i].saturating_sub(cell.chars().count()) {
+                    out.push(' ');
+                }
+            }
+        }
+        out.push('\n');
+    };
+    let head: Vec<String> = headers.iter().map(|h| (*h).to_owned()).collect();
+    emit(&mut out, &head);
+    for row in rows {
+        emit(&mut out, row);
+    }
+    out
+}
+
+fn principal_label_map(value: &Value) -> std::collections::BTreeMap<(String, String), String> {
+    let mut map = std::collections::BTreeMap::new();
+    for owner in value["authority"]["considered"]["snapshots"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let instance_id = owner["owner"]["instance_id"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned();
+        for agent in owner["agents"].as_array().into_iter().flatten() {
+            if let (Some(id), Some(name)) = (agent["agent_id"].as_str(), agent["name"].as_str())
+                && !name.is_empty()
+            {
+                map.insert((instance_id.clone(), id.to_owned()), name.to_owned());
+            }
+        }
+        for fact in owner["facts"].as_array().into_iter().flatten() {
+            for role in ["source", "target", "controller", "reviewer", "beneficiary"] {
+                let node = &fact[role];
+                if let (Some(inst), Some(id), Some(name)) = (
+                    node["instance_id"].as_str(),
+                    node["agent_id"].as_str(),
+                    node["name"].as_str(),
+                ) && !name.is_empty()
+                {
+                    map.insert((inst.to_owned(), id.to_owned()), name.to_owned());
+                }
+            }
+        }
+    }
+    for container in [&value["before"], &value["after"]] {
+        let inst = container["instance_id"].as_str().unwrap_or("").to_owned();
+        if let (Some(id), Some(name)) = (
+            container["support"]["agent_id"].as_str(),
+            container["support"]["name"].as_str(),
+        ) {
+            let support_inst = container["support_instance_id"]
+                .as_str()
+                .unwrap_or(&inst)
+                .to_owned();
+            map.insert((support_inst, id.to_owned()), name.to_owned());
+        }
+        for list_key in ["targets", "reviewers", "beneficiaries"] {
+            for agent in container[list_key].as_array().into_iter().flatten() {
+                if let (Some(id), Some(name)) = (agent["agent_id"].as_str(), agent["name"].as_str())
+                {
+                    let agent_inst = agent["instance_id"].as_str().unwrap_or(&inst).to_owned();
+                    map.insert((agent_inst, id.to_owned()), name.to_owned());
+                }
+            }
+        }
+    }
+    map
+}
+
+fn format_principal_ref(
+    node: &Value,
+    local_owner: Option<&str>,
+    names: &std::collections::BTreeMap<(String, String), String>,
+) -> String {
+    let inst = node["instance_id"].as_str().unwrap_or("");
+    let id = node["agent_id"].as_str().unwrap_or("");
+    let name = node["name"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| names.get(&(inst.to_owned(), id.to_owned())).cloned());
+    match (name, local_owner) {
+        (Some(n), Some(local)) if inst.is_empty() || inst == local => safe(&n),
+        (Some(n), _) if !inst.is_empty() => format!("{}@{}", safe(&n), safe(inst)),
+        (Some(n), _) => safe(&n),
+        (None, _) if !inst.is_empty() && !id.is_empty() => {
+            format!("{}:{}", safe(inst), safe(id))
+        }
+        (None, _) => safe(if !id.is_empty() { id } else { "unknown" }),
+    }
+}
+
+fn render_independent_access(out: &mut String, remaining: &Value) {
+    use std::fmt::Write;
+    if remaining.is_null() {
+        return;
+    }
+    if let Some(items) = remaining.as_array() {
+        if items.is_empty() {
+            return;
+        }
+        let _ = writeln!(out, "\nIndependent access remaining after revocation:");
+        for item in items {
+            let line = item["summary"]
+                .as_str()
+                .or_else(|| item["explanation"].as_str())
+                .or_else(|| item.as_str())
+                .map(safe)
+                .unwrap_or_else(|| safeyolo_proxy::operator_output::text(item));
+            let _ = writeln!(out, "  • {line}");
+        }
+    } else if let Some(obj) = remaining.as_object() {
+        let mut lines = Vec::new();
+        for (key, val) in obj {
+            if val.is_null() || val.as_array().is_some_and(Vec::is_empty) {
+                continue;
+            }
+            if let Some(items) = val.as_array() {
+                let parts: Vec<String> = items
+                    .iter()
+                    .map(|item| {
+                        item["name"]
+                            .as_str()
+                            .or_else(|| item["summary"].as_str())
+                            .or_else(|| item.as_str())
+                            .map(safe)
+                            .unwrap_or_else(|| safeyolo_proxy::operator_output::text(item))
+                    })
+                    .collect();
+                lines.push(format!(
+                    "{}: {}",
+                    safe(&key.replace('_', " ")),
+                    parts.join(", ")
+                ));
+            } else {
+                lines.push(format!(
+                    "{}: {}",
+                    safe(&key.replace('_', " ")),
+                    safeyolo_proxy::operator_output::text(val)
+                ));
+            }
+        }
+        if !lines.is_empty() {
+            let _ = writeln!(out, "\nIndependent access remaining after revocation:");
+            for line in lines {
+                let _ = writeln!(out, "  • {line}");
+            }
+        }
+    } else if let Some(s) = remaining.as_str().filter(|s| !s.is_empty()) {
+        let _ = writeln!(
+            out,
+            "\nIndependent access remaining after revocation: {}",
+            safe(s)
+        );
+    }
+}
+
+fn render_authority_preview(is_support: bool, value: &Value) -> Result<String, Error> {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let kind = if is_support {
+        "Support grant"
+    } else {
+        "Approval delegation"
+    };
+    let approvals = !is_support;
+    let _ = writeln!(out, "{kind}: {}", safe(text(&value["name"])));
+    if let Some(effect) = value["effect"].as_str().filter(|s| !s.is_empty()) {
+        let _ = writeln!(out, "  Effect: {}", safe(effect));
+    }
+    if let Some(rev) = value["revision"].as_str().filter(|s| !s.is_empty()) {
+        let _ = writeln!(out, "  Revision: {}", safe(rev));
+    }
+    if !value["before"].is_null() {
+        let _ = writeln!(out, "\nBefore");
+        out.push_str(&configure::format_record(
+            &value["before"],
+            approvals,
+            "  ",
+        )?);
+    } else {
+        let _ = writeln!(out, "\nBefore: not configured");
+    }
+    if !value["after"].is_null() {
+        let _ = writeln!(out, "\nAfter");
+        out.push_str(&configure::format_record(&value["after"], approvals, "  ")?);
+    } else {
+        let _ = writeln!(out, "\nAfter: removed");
+    }
+
+    let warnings: Vec<&str> = value["warnings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !warnings.is_empty() {
+        let _ = writeln!(out, "\nAcknowledge:");
+        for warning in warnings {
+            let _ = writeln!(out, "  • {}", safe(warning));
+        }
+    }
+
+    if let Some(summary) = value["impact_summary"].as_str().filter(|s| !s.is_empty()) {
+        let local_owner = value["after"]["instance_id"]
+            .as_str()
+            .or_else(|| value["before"]["instance_id"].as_str());
+        let names = principal_label_map(value);
+        let _ = writeln!(out, "\nAuthority impact: {}", safe(summary));
+        for effect in value["authority"]["considered"]["added"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(8)
+        {
+            let who = format_principal_ref(&effect["controller"], local_owner, &names);
+            let _ = writeln!(
+                out,
+                "  Added or changed effect for {who}: {}",
+                safe(text(&effect["explanation"]))
+            );
+        }
+        for conflict in value["authority"]["considered"]["after"]["common_control"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let controller = format_principal_ref(&conflict["controller"], local_owner, &names);
+            let reviewer = format_principal_ref(&conflict["reviewer"], local_owner, &names);
+            let beneficiary = format_principal_ref(&conflict["beneficiary"], local_owner, &names);
+            let _ = writeln!(
+                out,
+                "  Reviewer conflict: {controller} controls both reviewer {reviewer} and beneficiary {beneficiary}"
+            );
+        }
+        if let Some(report_id) = value["authority"]["considered"]["report_id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+        {
+            let _ = writeln!(
+                out,
+                "  Report: {} (use --json for full paths)",
+                safe(report_id)
+            );
+        }
+    }
+    if let Some(remaining) = value.get("independent_access") {
+        render_independent_access(&mut out, remaining);
+    }
+    if let Some(revocation) = value["revocation"].as_str().filter(|s| !s.is_empty()) {
+        let _ = writeln!(out, "\n{}", safe(revocation));
+    }
+    Ok(out)
+}
+
+fn render_authority_report(value: &Value) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let _ = writeln!(out, "Authority report");
+    if let Some(summary) = value["impact_summary"].as_str().filter(|s| !s.is_empty()) {
+        let _ = writeln!(out, "  Summary: {}", safe(summary));
+    }
+    let names = principal_label_map(value);
+    for effect in value["authority"]["considered"]["added"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(8)
+    {
+        let who = format_principal_ref(&effect["controller"], None, &names);
+        let _ = writeln!(out, "  • {who}: {}", safe(text(&effect["explanation"])));
+    }
+    for conflict in value["authority"]["considered"]["after"]["common_control"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let controller = format_principal_ref(&conflict["controller"], None, &names);
+        let reviewer = format_principal_ref(&conflict["reviewer"], None, &names);
+        let beneficiary = format_principal_ref(&conflict["beneficiary"], None, &names);
+        let _ = writeln!(
+            out,
+            "  • Reviewer conflict: {controller} controls both reviewer {reviewer} and beneficiary {beneficiary}"
+        );
+    }
+    if let Some(report_id) = value["authority"]["considered"]["report_id"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+    {
+        let _ = writeln!(
+            out,
+            "  Report: {} (use --json for full paths)",
+            safe(report_id)
+        );
+    }
+    out
+}
+
+fn render_authority_list(value: &Value) -> Result<String, Error> {
+    use std::fmt::Write;
+    let approvals = value.get("delegations").is_some();
+    let rows = value[if approvals { "delegations" } else { "grants" }]
+        .as_array()
+        .ok_or("authority list unavailable")?;
+    let mut out = String::new();
+    if rows.is_empty() {
+        let _ = writeln!(
+            out,
+            "No configured {}.",
+            if approvals {
+                "approval delegations"
+            } else {
+                "support grants"
+            }
+        );
+        return Ok(out);
+    }
+    for (idx, row) in rows.iter().enumerate() {
+        if idx > 0 {
+            let _ = writeln!(out);
+        }
+        let status = if row["active"] == true {
+            "active"
+        } else {
+            row["status"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("inactive")
+        };
+        let _ = writeln!(out, "{} ({})", safe(text(&row["name"])), safe(status));
+        out.push_str(&configure::format_record(
+            &row[if approvals { "delegation" } else { "grant" }],
+            approvals,
+            "  ",
+        )?);
+        let target_rows = support::format_binding_rows(&row["target_status"], "name");
+        if !target_rows.is_empty() {
+            let summary: Vec<String> = target_rows
+                .iter()
+                .map(|r| {
+                    if r[2].is_empty() {
+                        format!("{} ({})", r[0], r[1])
+                    } else {
+                        format!("{} ({}: {})", r[0], r[1], r[2])
+                    }
+                })
+                .collect();
+            let _ = writeln!(out, "  Targets: {}", summary.join(", "));
+        }
+        let factory_rows = support::format_binding_rows(&row["factory_status"], "factory");
+        if !factory_rows.is_empty() {
+            let summary: Vec<String> = factory_rows
+                .iter()
+                .map(|r| {
+                    if r[2].is_empty() {
+                        format!("{} ({})", r[0], r[1])
+                    } else {
+                        format!("{} ({}: {})", r[0], r[1], r[2])
+                    }
+                })
+                .collect();
+            let _ = writeln!(out, "  Factories: {}", summary.join(", "));
+        }
+        if let Some(next) = row["next_action"].as_str().filter(|s| !s.is_empty()) {
+            let _ = writeln!(out, "  Next action: {}", safe(next));
+        }
+    }
+    Ok(out)
+}
+
+fn render_helper_diagnostic(value: &Value) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let diag = if value["diagnostic"].is_object() {
+        &value["diagnostic"]
+    } else {
+        value
+    };
+    let req_id = value["request_id"]
+        .as_str()
+        .or_else(|| diag["request_id"].as_str())
+        .or_else(|| value["approval_id"].as_str());
+    let decision = diag["decision"]
+        .as_str()
+        .or_else(|| value["status"].as_str())
+        .unwrap_or("diagnostic");
+    match req_id {
+        Some(id) => {
+            let _ = writeln!(out, "Diagnostic {} ({})", safe(id), safe(decision));
+        }
+        None => {
+            let _ = writeln!(out, "Diagnostic ({})", safe(decision));
+        }
+    }
+    for (label, entry) in [
+        ("Agent", &diag["agent"]),
+        ("Target", &diag["target"]),
+        ("Host", &diag["host"]),
+        ("Method", &diag["method"]),
+        ("Path", &diag["path"]),
+        ("Service", &diag["service"]),
+        ("Capability", &diag["capability"]),
+        ("Reason", &diag["reason"]),
+        ("Summary", &diag["summary"]),
+        ("Effect", &diag["effect"]),
+        ("Next action", &diag["next_action"]),
+    ] {
+        if let Some(s) = entry.as_str().filter(|s| !s.is_empty()) {
+            let _ = writeln!(out, "  {label}: {}", safe(s));
+        }
+    }
+    if let Some(details) = diag["details"].as_object() {
+        for (k, v) in details {
+            if v.is_null() {
+                continue;
+            }
+            let rendered = safeyolo_proxy::operator_output::text(v);
+            if !rendered.is_empty() {
+                let _ = writeln!(out, "  {}: {rendered}", safe(&k.replace('_', " ")));
+            }
+        }
+    }
+    out
+}
+
+fn show_helper_result(operation: &str, value: &Value) -> Result<(), Error> {
+    use safeyolo_proxy::operator_output::{field, rows};
+    match operation {
+        "list" => {
+            if let Some(approvals) = value["approvals"].as_array() {
+                if approvals.is_empty() {
+                    println!("No approval requests available to this helper.");
+                } else {
+                    rows(
+                        approvals,
+                        &[
+                            ("AGENT", "agent"),
+                            ("DESTINATION", "target"),
+                            ("STATE", "status"),
+                            ("APPROVAL", "approval_id"),
+                        ],
+                    );
+                }
+            } else {
+                field("Status", &value["status"]);
+            }
+            Ok(())
+        }
+        "show" => {
+            if value.get("action").is_some() {
+                show_approval(value)?;
+                if let Some(options) = value["options"].as_array() {
+                    let available: Vec<Vec<String>> = options
+                        .iter()
+                        .filter_map(|opt| {
+                            let id = opt["id"].as_str()?;
+                            let status = opt["status"].as_str().unwrap_or("available");
+                            let effect = opt["effect"].as_str().unwrap_or("");
+                            Some(vec![safe(id), safe(status), safe(effect)])
+                        })
+                        .collect();
+                    if !available.is_empty() {
+                        println!("\nOptions (for --option ID):");
+                        safeyolo_proxy::operator_output::table(
+                            &["OPTION", "STATUS", "EFFECT"],
+                            &available,
+                        );
+                    }
+                }
+                Ok(())
+            } else {
+                field("Status", &value["status"]);
+                field("Effect", &value["effect"]);
+                Ok(())
+            }
+        }
+        "diagnostic" => {
+            if value.get("why_stopped").is_some() {
+                show_explanation(value)
+            } else {
+                print!("{}", render_helper_diagnostic(value));
+                Ok(())
+            }
+        }
+        "prepare" => {
+            let id = value["request_id"]
+                .as_str()
+                .or_else(|| value["approval_id"].as_str())
+                .unwrap_or("request");
+            let status = value["status"].as_str().unwrap_or("pending");
+            println!(
+                "Request {}: {} — helper explanation recorded for operator review.",
+                safe(id),
+                safe(status)
+            );
+            Ok(())
+        }
+        "approve" | "reject" | "defer" => show_approval_outcome(value),
+        "context" | "respond" => {
+            if value.get("context").is_some() {
+                show_context(value)
+            } else {
+                field("Status", &value["status"]);
+                Ok(())
+            }
+        }
+        _ => show_operator_result("approvals", value),
+    }
+}
+
+#[cfg(test)]
+mod operator_output_tests {
+    use super::*;
+
+    #[test]
+    fn authority_preview_resolves_names_and_omits_raw_json_blobs() {
+        let preview = json!({
+            "name": "incident",
+            "revision": "rev-1",
+            "effect": "Grants support access on dron",
+            "before": null,
+            "after": {
+                "instance_id": "sy-11111111111111111111111111111111",
+                "support": {"name": "codey", "agent_id": "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+                "targets": [{"name": "dron", "agent_id": "ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}],
+                "guest_admin": true,
+                "lifecycle": ["start_sandbox", "stop_sandbox"],
+                "notifications": [],
+                "signal_rooms": []
+            },
+            "warnings": [],
+            "impact_summary": "1 new effect",
+            "authority": {
+                "considered": {
+                    "report_id": "rep-42",
+                    "added": [{
+                        "controller": {
+                            "instance_id": "sy-11111111111111111111111111111111",
+                            "agent_id": "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                        },
+                        "explanation": "full VM control over dron"
+                    }],
+                    "after": {"common_control": []}
+                }
+            }
+        });
+        let rendered = render_authority_preview(true, &preview).unwrap();
+        assert!(rendered.contains("Support grant: incident"), "{rendered}");
+        assert!(rendered.contains("Access: codey -> dron"), "{rendered}");
+        assert!(
+            rendered.contains("Authority impact: 1 new effect"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("Added or changed effect for codey: full VM control over dron"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("Report: rep-42"), "{rendered}");
+        assert!(!rendered.contains("ag-aaaa"), "{rendered}");
+        assert!(!rendered.contains('{'), "{rendered}");
+    }
+
+    #[test]
+    fn authority_list_formats_grants_and_bindings_without_json() {
+        let listing = json!({
+            "instance_id": "sy-11111111111111111111111111111111",
+            "grants": [{
+                "name": "incident",
+                "active": true,
+                "grant": {
+                    "instance_id": "sy-11111111111111111111111111111111",
+                    "support": {"name": "codey", "agent_id": "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+                    "targets": [{"name": "dron", "agent_id": "ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}],
+                    "guest_admin": false,
+                    "lifecycle": ["restart_harness"]
+                },
+                "target_status": [{"name": "dron", "active": true}]
+            }]
+        });
+        let rendered = render_authority_list(&listing).unwrap();
+        assert!(rendered.contains("incident (active)"), "{rendered}");
+        assert!(rendered.contains("Access: codey -> dron"), "{rendered}");
+        assert!(rendered.contains("Targets: dron (active)"), "{rendered}");
+        assert!(!rendered.contains('{'), "{rendered}");
+        assert!(!rendered.contains('['), "{rendered}");
+    }
+
+    #[test]
+    fn helper_diagnostic_and_context_render_human_views_without_raw_json() {
+        let diag = json!({
+            "request_id": "req-9",
+            "diagnostic": {
+                "decision": "require_approval",
+                "agent": "worker",
+                "host": "api.github.com",
+                "reason": "destination requires operator approval"
+            }
+        });
+        let rendered = render_helper_diagnostic(&diag);
+        assert!(
+            rendered.contains("Diagnostic req-9 (require_approval)"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("Agent: worker"), "{rendered}");
+        assert!(rendered.contains("Host: api.github.com"), "{rendered}");
+        assert!(!rendered.contains('{'), "{rendered}");
+
+        let ctx = json!({
+            "approval_id": "apr-1",
+            "approval_status": "pending",
+            "agent": "worker",
+            "trust": "untrusted",
+            "context": {
+                "status": "answered",
+                "delivery": "delivered",
+                "response": {"reason": "Need package index"}
+            }
+        });
+        let ctx_rendered = render_context(&ctx);
+        assert!(
+            ctx_rendered.contains("| Need package index"),
+            "{ctx_rendered}"
+        );
+        assert!(!ctx_rendered.contains('{'), "{ctx_rendered}");
     }
 }

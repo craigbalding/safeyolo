@@ -110,6 +110,10 @@ fn valid_options_parse_for_their_own_actions() {
         "agent mounts remove work /data",
         "factory prepare backlog",
         "agent start work -- --help --json",
+        "configure connection verify --route buildbox",
+        "configure connection import --from /tmp/handoff --route primary --yes",
+        "configure connection broker --source /tmp/source.json --mode loopback --listen 127.0.0.1 --client-port 4222 --dry-run",
+        "configure connection activate --client-port 4222 --monitor-port 8222 --yes",
     ] {
         let words = shlex::split(line).unwrap();
         let cmd = cli_spec::find(&words).unwrap();
@@ -121,4 +125,50 @@ fn valid_options_parse_for_their_own_actions() {
         cmd.parse(&rest, false)
             .unwrap_or_else(|e| panic!("{line}: {e}"));
     }
+}
+
+#[test]
+fn grouped_help_separates_everyday_from_advanced_and_plumbing() {
+    let root = cli_spec::help_for_path("").unwrap();
+    let everyday = root.find("\nEveryday\n").expect("root Everyday section");
+    let configure = root
+        .find("\nConfigure & security\n")
+        .expect("root Configure & security section");
+    let internal = root
+        .find("\nInternal & plumbing\n")
+        .expect("root Internal & plumbing section");
+    assert!(everyday < configure && configure < internal, "{root}");
+    assert!(!root.contains("\nCommands\n"), "{root}");
+    assert!(root.contains("test-context"), "{root}");
+
+    let agent = cli_spec::help_for_path("agent").unwrap();
+    let agent_everyday = agent.find("\nEveryday\n").expect("agent Everyday section");
+    let agent_config = agent
+        .find("\nConfiguration & mounts\n")
+        .expect("agent Configuration & mounts section");
+    let agent_mgmt = agent
+        .find("\nManagement & recovery\n")
+        .expect("agent Management & recovery section");
+    assert!(
+        agent_everyday < agent_config && agent_config < agent_mgmt,
+        "{agent}"
+    );
+    assert!(!agent.contains("\nCommands\n"), "{agent}");
+
+    let coord = cli_spec::help_for_path("coord").unwrap();
+    let coord_everyday = coord.find("\nEveryday\n").expect("coord Everyday section");
+    let coord_work = coord
+        .find("\nWork & proposals\n")
+        .expect("coord Work & proposals section");
+    let coord_fed = coord
+        .find("\nAccess & federation\n")
+        .expect("coord Access & federation section");
+    let coord_runtime = coord
+        .find("\nBroker runtime\n")
+        .expect("coord Broker runtime section");
+    assert!(
+        coord_everyday < coord_work && coord_work < coord_fed && coord_fed < coord_runtime,
+        "{coord}"
+    );
+    assert!(!coord.contains("\nCommands\n"), "{coord}");
 }
