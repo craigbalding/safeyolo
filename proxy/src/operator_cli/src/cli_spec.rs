@@ -112,13 +112,11 @@ fn help_usage(output: &mut String, syntax: &str) {
     help_paragraph(output, syntax, 2);
 }
 
-fn help_rows(output: &mut String, rows: &[(impl AsRef<str>, impl AsRef<str>)]) {
-    let width = rows
-        .iter()
-        .map(|(label, _)| label.as_ref().len())
-        .max()
-        .unwrap_or_default()
-        .min(30);
+fn help_rows_with_width(
+    output: &mut String,
+    rows: &[(impl AsRef<str>, impl AsRef<str>)],
+    width: usize,
+) {
     for (label, description) in rows {
         let label = label.as_ref();
         if label.len() > width {
@@ -129,6 +127,16 @@ fn help_rows(output: &mut String, rows: &[(impl AsRef<str>, impl AsRef<str>)]) {
         }
         help_paragraph(output, description.as_ref(), width + 4);
     }
+}
+
+fn help_rows(output: &mut String, rows: &[(impl AsRef<str>, impl AsRef<str>)]) {
+    let width = rows
+        .iter()
+        .map(|(label, _)| label.as_ref().len())
+        .max()
+        .unwrap_or_default()
+        .min(30);
+    help_rows_with_width(output, rows, width);
 }
 
 fn exact_command(path: &str) -> Option<&'static Command> {
@@ -170,6 +178,41 @@ fn summary(path: &str) -> &str {
 }
 
 fn command_rows(output: &mut String, path: &str) {
+    if let Some((_, sections)) = HELP_SECTIONS.iter().find(|(group, _)| *group == path) {
+        let width = sections
+            .iter()
+            .flat_map(|(_, items)| items.iter())
+            .map(|name| name.len())
+            .max()
+            .unwrap_or_default()
+            .min(30);
+        for &(heading, items) in *sections {
+            if items.is_empty() {
+                continue;
+            }
+            let rows: Vec<_> = items
+                .iter()
+                .map(|&name| {
+                    let full = if path.is_empty() {
+                        name.to_owned()
+                    } else {
+                        format!("{path} {name}")
+                    };
+                    (name, summary(&full).to_owned())
+                })
+                .collect();
+            writeln!(output, "\n{heading}").unwrap();
+            help_rows_with_width(output, &rows, width);
+        }
+        let prefix = if path.is_empty() || path == "helpers" {
+            String::new()
+        } else {
+            format!(" {path}")
+        };
+        writeln!(output, "\n{}", COMMAND_HELP.replace("{path}", &prefix)).unwrap();
+        return;
+    }
+
     let mut rows: Vec<_> = if path == "helpers" {
         HELPERS.iter().map(|&name| (name, summary(name))).collect()
     } else {

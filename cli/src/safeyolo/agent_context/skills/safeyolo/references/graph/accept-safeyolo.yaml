@@ -722,7 +722,7 @@ nodes:
         - path: proxy/tests/support/operator_pty.rs
           sha256: 23f744ba76d7b23007d33fcdd43a2dddae772298a262b1a43345cc90e055219a
         - path: proxy/tests/native_operator_cli.rs
-          sha256: a77d577e09927f17a1c190b1d0b55fa8e8b04ad43aea74f65ca0605f8a0431d7
+          sha256: e1f546a5d913ae97741502ca4b1c07c118428d285de050f253ca72d4ed50897d
         - path: proxy/tests/native_coord/federation.rs
           sha256: 7bfc83e871c120479782f1e0d027a6346de321b819e823d7f985a4d4509edcb7
         - path: proxy/src/agent_api/coord.rs
