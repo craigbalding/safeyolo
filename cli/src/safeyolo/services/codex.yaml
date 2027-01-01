@@ -20,3 +20,93 @@ capabilities:
       - endpoint: api
         methods: [POST]
         path: /backend-api/codex/responses/compact
+
+effect_model:
+  sources:
+    codex_service:
+      location: cli/src/safeyolo/services/codex.yaml
+      version: "1"
+    openai_responses_api:
+      location: https://platform.openai.com/docs/api-reference/responses
+      version: "1"
+  resources:
+    subscription:
+      description: Host-held ChatGPT subscription account associated with the injected bearer credential
+      identity: [account]
+  effects:
+    prompt_disclosed:
+      description: Send prompt text, tool outputs, and conversation context to OpenAI
+      persists_after_access: true
+      evidence: [codex_service, openai_responses_api]
+    inference_quota_consumed:
+      description: Generate or compact model responses that consume subscription usage limits or billing quota
+      persists_after_access: true
+      evidence: [codex_service, openai_responses_api]
+  operations:
+    create_response:
+      method: POST
+      path: /backend-api/codex/responses
+      coverage: modeled
+      arguments: {}
+      resources:
+        subscription:
+          account: {kind: unrestricted, reason: Subscription account identity is determined by the host-held bearer token rather than the request path}
+      effects:
+        - {effect: prompt_disclosed, resource: subscription, when: {kind: always}, evidence: [codex_service, openai_responses_api]}
+        - {effect: inference_quota_consumed, resource: subscription, when: {kind: always}, evidence: [codex_service, openai_responses_api]}
+      execution_authority: Upstream Codex Responses inference access for the host-held ChatGPT subscription
+      evidence: [codex_service, openai_responses_api]
+      gaps: []
+    compact_response:
+      method: POST
+      path: /backend-api/codex/responses/compact
+      coverage: modeled
+      arguments: {}
+      resources:
+        subscription:
+          account: {kind: unrestricted, reason: Subscription account identity is determined by the host-held bearer token rather than the request path}
+      effects:
+        - {effect: prompt_disclosed, resource: subscription, when: {kind: always}, evidence: [codex_service, openai_responses_api]}
+        - {effect: inference_quota_consumed, resource: subscription, when: {kind: always}, evidence: [codex_service, openai_responses_api]}
+      execution_authority: Upstream Codex response compaction access for the host-held ChatGPT subscription
+      evidence: [codex_service, openai_responses_api]
+      gaps: []
+  enforcement: {}
+  rules: {}
+  alternatives: {}
+  regressions:
+    - name: route_wide_create_response
+      grants:
+        - operation: create_response
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [prompt_disclosed, inference_quota_consumed]
+          observed_effects: [prompt_disclosed, inference_quota_consumed]
+          excluded_effects: []
+          scopes:
+            subscription:
+              account: {kind: unrestricted}
+          evidence: [codex_service, openai_responses_api]
+      rules: {}
+      evidence: [codex_service]
+    - name: route_wide_compact_response
+      grants:
+        - operation: compact_response
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [prompt_disclosed, inference_quota_consumed]
+          observed_effects: [prompt_disclosed, inference_quota_consumed]
+          excluded_effects: []
+          scopes:
+            subscription:
+              account: {kind: unrestricted}
+          evidence: [codex_service, openai_responses_api]
+      rules: {}
+      evidence: [codex_service]
+  gaps:
+    - Request bodies sent to /backend-api/codex/responses and /backend-api/codex/responses/compact are not inspected for sensitive repository contents or secrets.
+    - Upstream ChatGPT subscription tier, usage limits, server-side conversation storage, and data retention policies are not read from OpenAI.

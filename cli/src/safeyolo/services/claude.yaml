@@ -35,3 +35,188 @@ capabilities:
       - endpoint: api
         methods: [POST]
         path: /api/eval/sdk-*
+
+effect_model:
+  sources:
+    claude_service:
+      location: cli/src/safeyolo/services/claude.yaml
+      version: "1"
+    anthropic_messages_api:
+      location: https://docs.anthropic.com/en/api/messages
+      version: "2023-06-01"
+  resources:
+    subscription:
+      description: Host-held Claude subscription account associated with the injected bearer credential
+      identity: [account]
+    feature_flag_sdk:
+      description: GrowthBook feature-flag client key evaluated during Claude Code startup
+      identity: [sdk_key]
+  effects:
+    prompt_disclosed:
+      description: Send prompt text, tool outputs, and conversation context to Anthropic
+      persists_after_access: true
+      evidence: [claude_service, anthropic_messages_api]
+    inference_quota_consumed:
+      description: Generate model completions that consume subscription usage limits or billing quota
+      persists_after_access: true
+      evidence: [claude_service, anthropic_messages_api]
+    client_config_read:
+      description: Read Claude Code startup bootstrap, policy limits, and account settings
+      persists_after_access: false
+      evidence: [claude_service]
+    feature_flags_evaluated:
+      description: Evaluate GrowthBook feature flags for the Claude Code client
+      persists_after_access: false
+      evidence: [claude_service]
+  operations:
+    create_message:
+      method: POST
+      path: /v1/messages
+      coverage: modeled
+      arguments: {}
+      resources:
+        subscription:
+          account: {kind: unrestricted, reason: Subscription account identity is determined by the host-held bearer token rather than the request path}
+      effects:
+        - {effect: prompt_disclosed, resource: subscription, when: {kind: always}, evidence: [claude_service, anthropic_messages_api]}
+        - {effect: inference_quota_consumed, resource: subscription, when: {kind: always}, evidence: [claude_service, anthropic_messages_api]}
+      execution_authority: Upstream Anthropic Messages API access for the host-held Claude subscription
+      evidence: [claude_service, anthropic_messages_api]
+      gaps: []
+    count_tokens:
+      method: POST
+      path: /v1/messages/count_tokens
+      coverage: modeled
+      arguments: {}
+      resources:
+        subscription:
+          account: {kind: unrestricted, reason: Subscription account identity is determined by the host-held bearer token rather than the request path}
+      effects:
+        - {effect: prompt_disclosed, resource: subscription, when: {kind: always}, evidence: [claude_service, anthropic_messages_api]}
+      execution_authority: Upstream Anthropic token counting access for the host-held Claude subscription
+      evidence: [claude_service, anthropic_messages_api]
+      gaps: []
+    read_bootstrap:
+      method: GET
+      path: /api/claude_cli/bootstrap
+      coverage: modeled
+      arguments: {}
+      resources:
+        subscription:
+          account: {kind: unrestricted, reason: Subscription account identity is determined by the host-held bearer token rather than the request path}
+      effects:
+        - {effect: client_config_read, resource: subscription, when: {kind: always}, evidence: [claude_service]}
+      execution_authority: Upstream Claude CLI bootstrap configuration read access
+      evidence: [claude_service]
+      gaps: []
+    read_policy_limits:
+      method: GET
+      path: /api/claude_code/policy_limits
+      coverage: modeled
+      arguments: {}
+      resources:
+        subscription:
+          account: {kind: unrestricted, reason: Subscription account identity is determined by the host-held bearer token rather than the request path}
+      effects:
+        - {effect: client_config_read, resource: subscription, when: {kind: always}, evidence: [claude_service]}
+      execution_authority: Upstream Claude Code policy limits read access
+      evidence: [claude_service]
+      gaps: []
+    read_settings:
+      method: GET
+      path: /api/claude_code/settings
+      coverage: modeled
+      arguments: {}
+      resources:
+        subscription:
+          account: {kind: unrestricted, reason: Subscription account identity is determined by the host-held bearer token rather than the request path}
+      effects:
+        - {effect: client_config_read, resource: subscription, when: {kind: always}, evidence: [claude_service]}
+      execution_authority: Upstream Claude Code account settings read access
+      evidence: [claude_service]
+      gaps: []
+    evaluate_feature_flags:
+      method: POST
+      path: /api/eval/sdk-{sdk_key}
+      coverage: modeled
+      arguments:
+        path.sdk_key: {location: path, field: sdk_key, required: true, omission: {kind: invalid}, evidence: [claude_service]}
+      resources:
+        feature_flag_sdk:
+          sdk_key: {kind: argument, argument: path.sdk_key}
+      effects:
+        - {effect: feature_flags_evaluated, resource: feature_flag_sdk, when: {kind: always}, evidence: [claude_service]}
+      execution_authority: Upstream GrowthBook feature-flag evaluation on the Anthropic endpoint
+      evidence: [claude_service]
+      gaps: []
+  enforcement: {}
+  rules: {}
+  alternatives: {}
+  regressions:
+    - name: route_wide_create_message
+      grants:
+        - operation: create_message
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [prompt_disclosed, inference_quota_consumed]
+          observed_effects: [prompt_disclosed, inference_quota_consumed]
+          excluded_effects: []
+          scopes:
+            subscription:
+              account: {kind: unrestricted}
+          evidence: [claude_service, anthropic_messages_api]
+      rules: {}
+      evidence: [claude_service]
+    - name: route_wide_count_tokens
+      grants:
+        - operation: count_tokens
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [prompt_disclosed]
+          observed_effects: [prompt_disclosed]
+          excluded_effects: []
+          scopes:
+            subscription:
+              account: {kind: unrestricted}
+          evidence: [claude_service, anthropic_messages_api]
+      rules: {}
+      evidence: [claude_service]
+    - name: route_wide_read_settings
+      grants:
+        - operation: read_settings
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [client_config_read]
+          observed_effects: [client_config_read]
+          excluded_effects: []
+          scopes:
+            subscription:
+              account: {kind: unrestricted}
+          evidence: [claude_service]
+      rules: {}
+      evidence: [claude_service]
+    - name: route_wide_evaluate_feature_flags
+      grants:
+        - operation: evaluate_feature_flags
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [feature_flags_evaluated]
+          observed_effects: [feature_flags_evaluated]
+          excluded_effects: []
+          scopes:
+            feature_flag_sdk:
+              sdk_key: {kind: unrestricted}
+          evidence: [claude_service]
+      rules: {}
+      evidence: [claude_service]
+  gaps:
+    - Request bodies sent to /v1/messages, /v1/messages/count_tokens, and /api/eval/sdk-* are not inspected for sensitive repository contents, secrets, or client attributes.
+    - Upstream Anthropic subscription tier, usage limits, server-side tool capabilities, and data retention policies are not read from Anthropic.

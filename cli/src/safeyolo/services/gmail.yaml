@@ -181,3 +181,518 @@ capabilities:
       - endpoint: api
         methods: [GET, POST, PUT, DELETE, PATCH]
         path: "/gmail/v1/users/me/**"
+
+effect_model:
+  sources:
+    gmail_service:
+      location: cli/src/safeyolo/services/gmail.yaml
+      version: "1"
+    gmail_rest_api:
+      location: https://developers.google.com/gmail/api/reference/rest
+      version: "v1"
+  resources:
+    mailbox:
+      description: Authenticated Google mailbox targeted by /gmail/v1/users/me
+      identity: [user]
+  effects:
+    labels_read:
+      description: List or read mailbox label definitions without accessing message bodies
+      persists_after_access: false
+      evidence: [gmail_service, gmail_rest_api]
+    labels_changed:
+      description: Create, modify, or delete mailbox labels
+      persists_after_access: true
+      evidence: [gmail_service, gmail_rest_api]
+    message_list_read:
+      description: List message or thread identifiers and search mailbox metadata
+      persists_after_access: false
+      evidence: [gmail_service, gmail_rest_api]
+    message_content_read:
+      description: Read full email messages and threads, potentially exposing credentials, 2FA codes, and private communications
+      persists_after_access: false
+      evidence: [gmail_service, gmail_rest_api]
+    draft_created:
+      description: Create saved email drafts inside the mailbox
+      persists_after_access: true
+      evidence: [gmail_service, gmail_rest_api]
+    email_sent:
+      description: Send email externally as the account owner (irreversible once delivered)
+      persists_after_access: true
+      evidence: [gmail_service, gmail_rest_api]
+    message_modified:
+      description: Change labels, read state, or folder placement on existing messages
+      persists_after_access: true
+      evidence: [gmail_service, gmail_rest_api]
+    message_trashed:
+      description: Move messages to Trash (reversible while retained, but hides messages from the inbox)
+      persists_after_access: true
+      evidence: [gmail_service, gmail_rest_api]
+    message_deleted:
+      description: Permanently delete messages from the mailbox (irreversible data loss)
+      persists_after_access: true
+      evidence: [gmail_service, gmail_rest_api]
+    mail_routing_changed:
+      description: Create, modify, or delete mail filters or forwarding settings controlling where incoming mail is routed
+      persists_after_access: true
+      evidence: [gmail_service, gmail_rest_api]
+    mailbox_delegated:
+      description: Add or remove mailbox delegates with access to read and send mail on behalf of the account
+      persists_after_access: true
+      evidence: [gmail_service, gmail_rest_api]
+  operations:
+    list_labels:
+      method: GET
+      path: /gmail/v1/users/me/labels
+      coverage: modeled
+      arguments: {}
+      resources:
+        mailbox:
+          user: {kind: fixed, value: me}
+      effects:
+        - {effect: labels_read, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth label read access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    read_label:
+      method: GET
+      path: /gmail/v1/users/me/labels/{id}
+      coverage: modeled
+      arguments:
+        path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
+      resources:
+        mailbox:
+          user: {kind: fixed, value: me}
+      effects:
+        - {effect: labels_read, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth label read access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    create_label:
+      method: POST
+      path: /gmail/v1/users/me/labels
+      coverage: modeled
+      arguments: {}
+      resources:
+        mailbox:
+          user: {kind: fixed, value: me}
+      effects:
+        - {effect: labels_changed, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth gmail.labels write access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    update_label:
+      method: PUT
+      path: /gmail/v1/users/me/labels/{id}
+      coverage: modeled
+      arguments:
+        path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
+      resources:
+        mailbox:
+          user: {kind: fixed, value: me}
+      effects:
+        - {effect: labels_changed, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth gmail.labels write access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    patch_label:
+      method: PATCH
+      path: /gmail/v1/users/me/labels/{id}
+      coverage: modeled
+      arguments:
+        path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
+      resources:
+        mailbox:
+          user: {kind: fixed, value: me}
+      effects:
+        - {effect: labels_changed, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth gmail.labels write access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    delete_label:
+      method: DELETE
+      path: /gmail/v1/users/me/labels/{id}
+      coverage: modeled
+      arguments:
+        path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
+      resources:
+        mailbox:
+          user: {kind: fixed, value: me}
+      effects:
+        - {effect: labels_changed, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth gmail.labels delete access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    list_messages:
+      method: GET
+      path: /gmail/v1/users/me/messages
+      coverage: modeled
+      arguments:
+        query.labelIds: {location: query, field: labelIds, required: false, omission: {kind: unchanged}, evidence: [gmail_service, gmail_rest_api]}
+      resources:
+        mailbox:
+          user: {kind: fixed, value: me}
+      effects:
+        - {effect: message_list_read, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth message listing access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    read_message:
+      method: GET
+      path: /gmail/v1/users/me/messages/{id}
+      coverage: modeled
+      arguments:
+        path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
+      resources:
+        mailbox:
+          user: {kind: fixed, value: me}
+      effects:
+        - {effect: message_content_read, resource: mailbox, when: {kind: always}, evidence: [gmail_service, gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth gmail.readonly or broader access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    list_threads:
+      method: GET
+      path: /gmail/v1/users/me/threads
+      coverage: modeled
+      arguments: {}
+      resources:
+        mailbox:
+          user: {kind: fixed, value: me}
+      effects:
+        - {effect: message_list_read, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth thread listing access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    read_thread:
+      method: GET
+      path: /gmail/v1/users/me/threads/{id}
+      coverage: modeled
+      arguments:
+        path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
+      resources:
+        mailbox:
+          user: {kind: fixed, value: me}
+      effects:
+        - {effect: message_content_read, resource: mailbox, when: {kind: always}, evidence: [gmail_service, gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth gmail.readonly or broader access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    create_draft:
+      method: POST
+      path: /gmail/v1/users/me/drafts
+      coverage: modeled
+      arguments: {}
+      resources:
+        mailbox:
+          user: {kind: fixed, value: me}
+      effects:
+        - {effect: draft_created, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth gmail.compose or gmail.modify access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    send_message:
+      method: POST
+      path: /gmail/v1/users/me/messages/send
+      coverage: modeled
+      arguments: {}
+      resources:
+        mailbox:
+          user: {kind: fixed, value: me}
+      effects:
+        - {effect: email_sent, resource: mailbox, when: {kind: always}, evidence: [gmail_service, gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth gmail.send or gmail.modify access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    send_draft:
+      method: POST
+      path: /gmail/v1/users/me/drafts/send
+      coverage: modeled
+      arguments: {}
+      resources:
+        mailbox:
+          user: {kind: fixed, value: me}
+      effects:
+        - {effect: email_sent, resource: mailbox, when: {kind: always}, evidence: [gmail_service, gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth gmail.send or gmail.modify access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    modify_message:
+      method: POST
+      path: /gmail/v1/users/me/messages/{id}/modify
+      coverage: modeled
+      arguments:
+        path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
+      resources:
+        mailbox:
+          user: {kind: fixed, value: me}
+      effects:
+        - {effect: message_modified, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth gmail.modify access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    trash_message:
+      method: POST
+      path: /gmail/v1/users/me/messages/{id}/trash
+      coverage: modeled
+      arguments:
+        path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
+      resources:
+        mailbox:
+          user: {kind: fixed, value: me}
+      effects:
+        - {effect: message_trashed, resource: mailbox, when: {kind: always}, evidence: [gmail_service, gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth gmail.modify access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    delete_message:
+      method: DELETE
+      path: /gmail/v1/users/me/messages/{id}
+      coverage: modeled
+      arguments:
+        path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
+      resources:
+        mailbox:
+          user: {kind: fixed, value: me}
+      effects:
+        - {effect: message_deleted, resource: mailbox, when: {kind: always}, evidence: [gmail_rest_api]}
+      execution_authority: Upstream Gmail full mail.google.com access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    delete_message_action:
+      method: DELETE
+      path: /gmail/v1/users/me/messages/{id}/delete
+      coverage: modeled
+      arguments:
+        path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_service]}
+      resources:
+        mailbox:
+          user: {kind: fixed, value: me}
+      effects:
+        - {effect: message_deleted, resource: mailbox, when: {kind: always}, evidence: [gmail_service]}
+      execution_authority: Upstream Gmail full mail.google.com access on the authenticated mailbox
+      evidence: [gmail_service]
+      gaps: []
+    create_filter:
+      method: POST
+      path: /gmail/v1/users/me/settings/filters
+      coverage: modeled
+      arguments: {}
+      resources:
+        mailbox:
+          user: {kind: fixed, value: me}
+      effects:
+        - {effect: mail_routing_changed, resource: mailbox, when: {kind: always}, evidence: [gmail_service, gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth gmail.settings.basic access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    delete_filter:
+      method: DELETE
+      path: /gmail/v1/users/me/settings/filters/{id}
+      coverage: modeled
+      arguments:
+        path.id: {location: path, field: id, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
+      resources:
+        mailbox:
+          user: {kind: fixed, value: me}
+      effects:
+        - {effect: mail_routing_changed, resource: mailbox, when: {kind: always}, evidence: [gmail_service, gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth gmail.settings.basic access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    create_forwarding_address:
+      method: POST
+      path: /gmail/v1/users/me/settings/forwardingAddresses
+      coverage: modeled
+      arguments: {}
+      resources:
+        mailbox:
+          user: {kind: fixed, value: me}
+      effects:
+        - {effect: mail_routing_changed, resource: mailbox, when: {kind: always}, evidence: [gmail_service, gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth gmail.settings.sharing access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    update_auto_forwarding:
+      method: PUT
+      path: /gmail/v1/users/me/settings/autoForwarding
+      coverage: modeled
+      arguments: {}
+      resources:
+        mailbox:
+          user: {kind: fixed, value: me}
+      effects:
+        - {effect: mail_routing_changed, resource: mailbox, when: {kind: always}, evidence: [gmail_service, gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth gmail.settings.sharing access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    add_delegate:
+      method: POST
+      path: /gmail/v1/users/me/settings/delegates
+      coverage: modeled
+      arguments: {}
+      resources:
+        mailbox:
+          user: {kind: fixed, value: me}
+      effects:
+        - {effect: mailbox_delegated, resource: mailbox, when: {kind: always}, evidence: [gmail_service, gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth gmail.settings.sharing access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    remove_delegate:
+      method: DELETE
+      path: /gmail/v1/users/me/settings/delegates/{delegate_email}
+      coverage: modeled
+      arguments:
+        path.delegate_email: {location: path, field: delegate_email, required: true, omission: {kind: invalid}, evidence: [gmail_rest_api]}
+      resources:
+        mailbox:
+          user: {kind: fixed, value: me}
+      effects:
+        - {effect: mailbox_delegated, resource: mailbox, when: {kind: always}, evidence: [gmail_service, gmail_rest_api]}
+      execution_authority: Upstream Gmail OAuth gmail.settings.sharing access on the authenticated mailbox
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+  enforcement:
+    read_messages_list_messages: {capability: read_messages, operation: list_messages}
+  rules:
+    read_and_send_email:
+      when:
+        kind: all_effects_same_scope
+        resource: mailbox
+        effects: [message_content_read, email_sent]
+      prerequisites:
+        - Upstream Google OAuth token allows both reading messages and sending email on the mailbox
+      consequence: Same agent can read mailbox message contents and send email as the account owner
+      explanation: Reading email exposes credentials, verification codes, and private correspondence, while sending from the same mailbox lets one agent exfiltrate data or impersonate the account owner from a trusted address.
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    read_and_delete_email:
+      when:
+        kind: all_effects_same_scope
+        resource: mailbox
+        effects: [message_content_read, message_deleted]
+      prerequisites:
+        - Upstream Google OAuth token holds full mailbox deletion access (mail.google.com)
+      consequence: Same agent can read mailbox message contents and permanently delete messages
+      explanation: Combining message reads with permanent deletion lets one agent extract sensitive mail and remove messages or audit trails irreversibly.
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+    send_and_alter_mail_routing:
+      when:
+        kind: all_effects_same_scope
+        resource: mailbox
+        effects: [email_sent, mail_routing_changed]
+      prerequisites:
+        - Upstream Google OAuth token allows sending email and modifying filters or forwarding settings
+      consequence: Same agent can send email as the account owner and alter mail filters or forwarding
+      explanation: Changing mail filters or forwarding alongside sending email lets one agent hide replies or security alerts and establish persistent mail exfiltration.
+      evidence: [gmail_service, gmail_rest_api]
+      gaps: []
+  alternatives: {}
+  regressions:
+    - name: contract_bound_list_messages_only_lists_ids
+      grants:
+        - operation: list_messages
+          enforcement: read_messages_list_messages
+          bindings: {approved_category: CATEGORY_PROMOTIONS}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [message_list_read]
+          observed_effects: [message_list_read]
+          excluded_effects: []
+          scopes:
+            mailbox:
+              user: {kind: known, value: me}
+          evidence: [gmail_service, gmail_rest_api]
+      rules:
+        read_and_send_email: excluded
+        read_and_delete_email: excluded
+        send_and_alter_mail_routing: excluded
+      evidence: [gmail_service]
+    - name: read_and_send_triggers_exfiltration_rule
+      grants:
+        - operation: read_message
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+        - operation: send_message
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [message_content_read]
+          observed_effects: [message_content_read]
+          excluded_effects: []
+          scopes:
+            mailbox:
+              user: {kind: known, value: me}
+          evidence: [gmail_service, gmail_rest_api]
+        - possible_effects: [email_sent]
+          observed_effects: [email_sent]
+          excluded_effects: []
+          scopes:
+            mailbox:
+              user: {kind: known, value: me}
+          evidence: [gmail_service, gmail_rest_api]
+      rules:
+        read_and_send_email: same
+        read_and_delete_email: excluded
+        send_and_alter_mail_routing: excluded
+      evidence: [gmail_service]
+    - name: full_access_triggers_all_mailbox_composition_rules
+      grants:
+        - operation: read_message
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+        - operation: send_message
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+        - operation: delete_message
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+        - operation: create_filter
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [message_content_read]
+          observed_effects: [message_content_read]
+          excluded_effects: []
+          scopes:
+            mailbox:
+              user: {kind: known, value: me}
+          evidence: [gmail_service, gmail_rest_api]
+        - possible_effects: [email_sent]
+          observed_effects: [email_sent]
+          excluded_effects: []
+          scopes:
+            mailbox:
+              user: {kind: known, value: me}
+          evidence: [gmail_service, gmail_rest_api]
+        - possible_effects: [message_deleted]
+          observed_effects: [message_deleted]
+          excluded_effects: []
+          scopes:
+            mailbox:
+              user: {kind: known, value: me}
+          evidence: [gmail_service, gmail_rest_api]
+        - possible_effects: [mail_routing_changed]
+          observed_effects: [mail_routing_changed]
+          excluded_effects: []
+          scopes:
+            mailbox:
+              user: {kind: known, value: me}
+          evidence: [gmail_service, gmail_rest_api]
+      rules:
+        read_and_send_email: same
+        read_and_delete_email: same
+        send_and_alter_mail_routing: same
+      evidence: [gmail_service]
+  gaps:
+    - The read_messages contract declares get_message with state_enforcement and response_validators as declared (not runtime-enforced), so only list_messages is grantable under the contract.
+    - The list_messages query constraint labelIds.equals_var checks supplied query values only and does not require labelIds to be present, so omitting labelIds can still list messages outside approved_category.
+    - Broad wildcard capabilities (read_and_send and full_access) also reach unmodeled Gmail sub-endpoints such as batchDelete, batchModify, attachments, history, and sendAs aliases.
+    - Upstream Google OAuth2 token scopes and Workspace admin restrictions are not read from Google.

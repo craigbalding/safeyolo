@@ -607,13 +607,19 @@ fn direct_service_permissions_for_agent(
 }
 
 fn segment_matches(route_seg: &str, op_seg: &str) -> bool {
-    route_seg == "*"
-        || route_seg == op_seg
-        || (op_seg.starts_with('{') && op_seg.ends_with('}'))
-        || (op_seg.starts_with('{')
-            && op_seg
-                .find('}')
-                .is_some_and(|idx| route_seg.ends_with(&op_seg[idx + 1..])))
+    if route_seg == "*" || route_seg == op_seg {
+        return true;
+    }
+    if let Some((prefix, rest)) = op_seg.split_once('{')
+        && let Some((field, suffix)) = rest.split_once('}')
+        && !field.is_empty()
+    {
+        return route_seg
+            .strip_prefix(prefix)
+            .and_then(|s| s.strip_suffix(suffix))
+            .is_some_and(|inner| !inner.is_empty());
+    }
+    false
 }
 
 fn route_roughly_matches(route_pattern: &str, op_template: &str) -> bool {
@@ -2686,5 +2692,18 @@ agent_id = "{DRON_ID}"
         }
         assert!(!record.evidence.new_chains.is_empty());
         assert!(!record.analysis_complete);
+    }
+
+    #[test]
+    fn segment_matches_handles_prefix_and_suffix_template_segments() {
+        assert!(segment_matches("sdk-*", "sdk-{sdk_key}"));
+        assert!(segment_matches("sdk-abc123", "sdk-{sdk_key}"));
+        assert!(!segment_matches("sdk-", "sdk-{sdk_key}"));
+        assert!(!segment_matches("other-abc", "sdk-{sdk_key}"));
+        assert!(segment_matches("*.git", "{repository}.git"));
+        assert!(segment_matches("repo.git", "{repository}.git"));
+        assert!(!segment_matches(".git", "{repository}.git"));
+        assert!(segment_matches("admin.*", "admin.{method}"));
+        assert!(!segment_matches("users.admin.*", "admin.{method}"));
     }
 }

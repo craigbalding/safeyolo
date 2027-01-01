@@ -648,3 +648,106 @@ fn path_matching_preserves_source_case_and_wildcard_behavior() {
     assert_eq!(normalize_path("/ａ／ｂ"), "/a/b");
     assert_eq!(normalize_path("/%FF%C3%A9"), "/%FFé");
 }
+
+#[test]
+fn all_bundled_service_yamls_ship_valid_effect_models_cover_grantable_contracts_and_pass_regressions()
+ {
+    use safeyolo_proxy::services::effects::assessment::Permission;
+
+    let services_dir = std::path::PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../cli/src/safeyolo/services"
+    ));
+    let mut files: Vec<_> = std::fs::read_dir(&services_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("yaml"))
+        .collect();
+    files.sort();
+    assert!(
+        files.len() >= 7,
+        "expected all 7 bundled services, found {:?}",
+        files
+    );
+
+    for path in files {
+        let filename = path.file_name().unwrap().to_string_lossy().into_owned();
+        let yaml = std::fs::read_to_string(&path).unwrap();
+        let service = ServiceDefinition::from_yaml(&yaml)
+            .unwrap_or_else(|err| panic!("{filename}: failed to load: {err}"));
+        let model = service
+            .effect_model
+            .as_ref()
+            .unwrap_or_else(|| panic!("{filename}: must ship a reviewed effect_model"));
+
+        for (cap_name, cap) in &service.capabilities {
+            let Some(contract) = cap.contract.as_ref() else {
+                continue;
+            };
+            for op in contract.grantable_operations() {
+                assert!(
+                    model.enforcement.values().any(|mapping| {
+                        mapping.capability == *cap_name
+                            && mapping.contract_operation_name() == op.name
+                    }),
+                    "{filename}: missing effect_model.enforcement for {cap_name}/{}",
+                    op.name
+                );
+            }
+        }
+
+        assert!(
+            !model.regressions.is_empty(),
+            "{filename}: effect_model must include regression checks"
+        );
+        for regression in &model.regressions {
+            let permissions: Vec<_> = regression
+                .grants
+                .iter()
+                .enumerate()
+                .map(|(i, grant)| Permission::example(format!("{}:{i}", regression.name), grant))
+                .collect();
+            let assessed = model.assess(&service, &permissions).unwrap();
+            assert!(
+                assessed.unresolved_conditions.is_empty(),
+                "{filename}/{}: unexpected unresolved conditions: {:?}",
+                regression.name,
+                assessed.unresolved_conditions
+            );
+            for (i, (grant, expected)) in regression
+                .grants
+                .iter()
+                .zip(&regression.expected)
+                .enumerate()
+            {
+                let id = format!("{}:{i}", regression.name);
+                let direct = assessed
+                    .direct
+                    .iter()
+                    .find(|entry| entry.permission.id == id)
+                    .unwrap();
+                assert_eq!(
+                    direct.possible_effects, expected.possible_effects,
+                    "{filename}/{id}"
+                );
+                assert_eq!(
+                    direct.excluded_effects, expected.excluded_effects,
+                    "{filename}/{id}"
+                );
+                assert_eq!(
+                    model.observed_effects(grant),
+                    expected.observed_effects,
+                    "{filename}/{id}"
+                );
+                assert_eq!(direct.scopes, expected.scopes, "{filename}/{id}");
+            }
+            for (rule, expected_overlap) in &regression.rules {
+                assert_eq!(
+                    assessed.rules[rule].overlap, *expected_overlap,
+                    "{filename}/{}/{rule}",
+                    regression.name
+                );
+            }
+        }
+    }
+}

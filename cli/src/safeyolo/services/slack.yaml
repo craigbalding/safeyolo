@@ -57,3 +57,268 @@ capabilities:
       - endpoint: api
         methods: [POST]
         path: "/api/chat.postMessage"
+
+effect_model:
+  sources:
+    slack_service:
+      location: cli/src/safeyolo/services/slack.yaml
+      version: "1"
+    slack_web_api:
+      location: https://api.slack.com/methods
+      version: "1"
+  resources:
+    workspace:
+      description: Slack workspace associated with the host-held bearer token (target channel IDs are carried in request payloads, not URL paths)
+      identity: [workspace]
+  effects:
+    channels_listed:
+      description: List Slack channels and conversation metadata visible to the token
+      persists_after_access: false
+      evidence: [slack_service, slack_web_api]
+    messages_read:
+      description: Read message history from Slack channels accessible to the token
+      persists_after_access: false
+      evidence: [slack_service, slack_web_api]
+    users_listed:
+      description: List workspace members, display names, and profile metadata
+      persists_after_access: false
+      evidence: [slack_service, slack_web_api]
+    message_posted:
+      description: Post messages into Slack channels as the token identity
+      persists_after_access: true
+      evidence: [slack_service, slack_web_api]
+    file_uploaded:
+      description: Upload files into the Slack workspace
+      persists_after_access: true
+      evidence: [slack_service, slack_web_api]
+    workspace_admin_changed:
+      description: Execute Slack workspace or Enterprise administration actions
+      persists_after_access: true
+      evidence: [slack_service, slack_web_api]
+    user_admin_changed:
+      description: Invite, deactivate, or change roles of Slack workspace users
+      persists_after_access: true
+      evidence: [slack_service, slack_web_api]
+  operations:
+    list_conversations:
+      method: POST
+      path: /api/conversations.list
+      coverage: modeled
+      arguments: {}
+      resources:
+        workspace:
+          workspace: {kind: unrestricted, reason: Slack Web API endpoints derive workspace from the bearer token and channel scope from request payloads}
+      effects:
+        - {effect: channels_listed, resource: workspace, when: {kind: always}, evidence: [slack_service, slack_web_api]}
+      execution_authority: Upstream Slack token channels:read / groups:read access on the workspace
+      evidence: [slack_service, slack_web_api]
+      gaps: []
+    read_conversation_history:
+      method: POST
+      path: /api/conversations.history
+      coverage: modeled
+      arguments: {}
+      resources:
+        workspace:
+          workspace: {kind: unrestricted, reason: Slack Web API endpoints derive workspace from the bearer token and target channel from the request body or query}
+      effects:
+        - {effect: messages_read, resource: workspace, when: {kind: always}, evidence: [slack_service, slack_web_api]}
+      execution_authority: Upstream Slack token history read access on channels visible to the token
+      evidence: [slack_service, slack_web_api]
+      gaps: []
+    list_users:
+      method: POST
+      path: /api/users.list
+      coverage: modeled
+      arguments: {}
+      resources:
+        workspace:
+          workspace: {kind: unrestricted, reason: Slack Web API endpoints derive workspace from the bearer token}
+      effects:
+        - {effect: users_listed, resource: workspace, when: {kind: always}, evidence: [slack_service, slack_web_api]}
+      execution_authority: Upstream Slack token users:read access on the workspace
+      evidence: [slack_service, slack_web_api]
+      gaps: []
+    post_message:
+      method: POST
+      path: /api/chat.postMessage
+      coverage: modeled
+      arguments: {}
+      resources:
+        workspace:
+          workspace: {kind: unrestricted, reason: Slack Web API endpoints derive workspace from the bearer token and target channel from the request body}
+      effects:
+        - {effect: message_posted, resource: workspace, when: {kind: always}, evidence: [slack_service, slack_web_api]}
+      execution_authority: Upstream Slack token chat:write access on channels accessible to the token
+      evidence: [slack_service, slack_web_api]
+      gaps: []
+    upload_file:
+      method: POST
+      path: /api/files.upload
+      coverage: modeled
+      arguments: {}
+      resources:
+        workspace:
+          workspace: {kind: unrestricted, reason: Slack Web API endpoints derive workspace from the bearer token and target channels from the request body}
+      effects:
+        - {effect: file_uploaded, resource: workspace, when: {kind: always}, evidence: [slack_service, slack_web_api]}
+      execution_authority: Upstream Slack token files:write access on the workspace
+      evidence: [slack_service, slack_web_api]
+      gaps: []
+    admin_action:
+      method: POST
+      path: /api/admin.{method}
+      coverage: modeled
+      arguments:
+        path.method: {location: path, field: method, required: true, omission: {kind: invalid}, evidence: [slack_service]}
+      resources:
+        workspace:
+          workspace: {kind: unrestricted, reason: Slack admin API methods act on the workspace or Enterprise Grid associated with the token}
+      effects:
+        - {effect: workspace_admin_changed, resource: workspace, when: {kind: always}, evidence: [slack_service, slack_web_api]}
+      execution_authority: Upstream Slack admin API scopes on the workspace
+      evidence: [slack_service, slack_web_api]
+      gaps: []
+    user_admin_action:
+      method: POST
+      path: /api/users.admin.{method}
+      coverage: modeled
+      arguments:
+        path.method: {location: path, field: method, required: true, omission: {kind: invalid}, evidence: [slack_service]}
+      resources:
+        workspace:
+          workspace: {kind: unrestricted, reason: Slack user admin methods act on the workspace associated with the token}
+      effects:
+        - {effect: user_admin_changed, resource: workspace, when: {kind: always}, evidence: [slack_service, slack_web_api]}
+      execution_authority: Upstream Slack user administration scopes on the workspace
+      evidence: [slack_service, slack_web_api]
+      gaps: []
+  enforcement: {}
+  rules:
+    read_and_post_messages:
+      when:
+        kind: all_effects_same_scope
+        resource: workspace
+        effects: [messages_read, message_posted]
+      prerequisites:
+        - Upstream Slack token holds both channel history read and chat:write scopes in the workspace
+        - Target channels are accessible to the token identity
+      consequence: Same agent can read Slack message history and post messages in the workspace
+      explanation: Reading conversation history and posting messages under the same token lets one agent relay private channel contents to broader or external-facing channels, or act on sensitive messages as the token identity.
+      evidence: [slack_service, slack_web_api]
+      gaps: []
+    read_and_upload_files:
+      when:
+        kind: all_effects_same_scope
+        resource: workspace
+        effects: [messages_read, file_uploaded]
+      prerequisites:
+        - Upstream Slack token holds both channel history read and file upload scopes in the workspace
+      consequence: Same agent can read Slack message history and upload files into the workspace
+      explanation: Combining history reads with file uploads lets one agent collect channel data and distribute bundled archives or files across accessible channels.
+      evidence: [slack_service, slack_web_api]
+      gaps: []
+  alternatives: {}
+  regressions:
+    - name: reader_only_does_not_trigger_composition_rules
+      grants:
+        - operation: list_conversations
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+        - operation: read_conversation_history
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+        - operation: list_users
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [channels_listed]
+          observed_effects: [channels_listed]
+          excluded_effects: []
+          scopes:
+            workspace:
+              workspace: {kind: unrestricted}
+          evidence: [slack_service]
+        - possible_effects: [messages_read]
+          observed_effects: [messages_read]
+          excluded_effects: []
+          scopes:
+            workspace:
+              workspace: {kind: unrestricted}
+          evidence: [slack_service]
+        - possible_effects: [users_listed]
+          observed_effects: [users_listed]
+          excluded_effects: []
+          scopes:
+            workspace:
+              workspace: {kind: unrestricted}
+          evidence: [slack_service]
+      rules:
+        read_and_post_messages: excluded
+        read_and_upload_files: excluded
+      evidence: [slack_service]
+    - name: poster_triggers_read_and_post_rule
+      grants:
+        - operation: read_conversation_history
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+        - operation: post_message
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [messages_read]
+          observed_effects: [messages_read]
+          excluded_effects: []
+          scopes:
+            workspace:
+              workspace: {kind: unrestricted}
+          evidence: [slack_service]
+        - possible_effects: [message_posted]
+          observed_effects: [message_posted]
+          excluded_effects: []
+          scopes:
+            workspace:
+              workspace: {kind: unrestricted}
+          evidence: [slack_service]
+      rules:
+        read_and_post_messages: same
+        read_and_upload_files: excluded
+      evidence: [slack_service]
+    - name: read_and_file_upload_triggers_upload_rule
+      grants:
+        - operation: read_conversation_history
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+        - operation: upload_file
+          enforcement: null
+          bindings: {}
+          observed_arguments: {}
+      expected:
+        - possible_effects: [messages_read]
+          observed_effects: [messages_read]
+          excluded_effects: []
+          scopes:
+            workspace:
+              workspace: {kind: unrestricted}
+          evidence: [slack_service]
+        - possible_effects: [file_uploaded]
+          observed_effects: [file_uploaded]
+          excluded_effects: []
+          scopes:
+            workspace:
+              workspace: {kind: unrestricted}
+          evidence: [slack_service]
+      rules:
+        read_and_post_messages: excluded
+        read_and_upload_files: same
+      evidence: [slack_service]
+  gaps:
+    - Slack Web API endpoints pass target channel IDs in POST bodies or query parameters rather than URL paths, so route-level grants do not restrict which channels are read or posted to.
+    - Upstream Slack OAuth scopes, bot channel memberships, and Slack Connect external channel access are not read from Slack.
+    - Message payloads, thread replies, and uploaded file contents are not inspected.

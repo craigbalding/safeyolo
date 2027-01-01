@@ -581,13 +581,18 @@ fn candidate_scopes(model: &EffectModel, action: &Value) -> Vec<assessment::Reso
         .collect()
 }
 
-fn parse_template_segment(segment: &str) -> Option<(&str, &str)> {
-    let rest = segment.strip_prefix('{')?;
+fn parse_template_segment(segment: &str) -> Option<(&str, &str, &str)> {
+    let (prefix, rest) = segment.split_once('{')?;
     let (field, suffix) = rest.split_once('}')?;
-    if field.is_empty() || field.contains('{') || suffix.contains(['{', '}', '*', '?', '[']) {
+    let invalid = ['{', '}', '*', '?', '['];
+    if field.is_empty()
+        || prefix.contains(invalid)
+        || field.contains(invalid)
+        || suffix.contains(invalid)
+    {
         return None;
     }
-    Some((field, suffix))
+    Some((prefix, field, suffix))
 }
 
 fn scope_path(operation: &Operation, scopes: &assessment::ResourceScopes) -> String {
@@ -595,7 +600,7 @@ fn scope_path(operation: &Operation, scopes: &assessment::ResourceScopes) -> Str
         .path
         .split('/')
         .map(|part| {
-            let Some((field, suffix)) = parse_template_segment(part) else {
+            let Some((prefix, field, suffix)) = parse_template_segment(part) else {
                 return part.to_owned();
             };
             let values: BTreeSet<_> = operation
@@ -618,9 +623,9 @@ fn scope_path(operation: &Operation, scopes: &assessment::ResourceScopes) -> Str
                 })
                 .collect();
             if values.len() == 1 {
-                format!("{}{suffix}", values.into_iter().next().unwrap())
+                format!("{prefix}{}{suffix}", values.into_iter().next().unwrap())
             } else {
-                format!("*{suffix}")
+                format!("{prefix}*{suffix}")
             }
         })
         .collect::<Vec<_>>()
@@ -629,7 +634,7 @@ fn scope_path(operation: &Operation, scopes: &assessment::ResourceScopes) -> Str
 
 fn cells(operation: &Operation, patterns: &[String], bound: Option<&str>) -> (Vec<PathCell>, bool) {
     let template: Vec<_> = operation.path.trim_matches('/').split('/').collect();
-    let params: BTreeMap<usize, (&str, &str)> = template
+    let params: BTreeMap<usize, (&str, &str, &str)> = template
         .iter()
         .enumerate()
         .filter_map(|(i, part)| parse_template_segment(part).map(|parsed| (i, parsed)))
@@ -642,8 +647,11 @@ fn cells(operation: &Operation, patterns: &[String], bound: Option<&str>) -> (Ve
             return (Vec::new(), false);
         }
         for (i, (&tmpl, &actual)) in template.iter().zip(&parts).enumerate() {
-            if let Some(&(_, suffix)) = params.get(&i) {
-                let Some(stripped) = actual.strip_suffix(suffix) else {
+            if let Some(&(prefix, _, suffix)) = params.get(&i) {
+                let Some(stripped) = actual
+                    .strip_prefix(prefix)
+                    .and_then(|rest| rest.strip_suffix(suffix))
+                else {
                     return (Vec::new(), false);
                 };
                 if stripped.is_empty() {
@@ -663,7 +671,7 @@ fn cells(operation: &Operation, patterns: &[String], bound: Option<&str>) -> (Ve
         if values.is_empty() {
             let mut args = BTreeMap::new();
             for (&i, (_, stripped)) in &pinned {
-                let (field, _) = params[&i];
+                let (_, field, _) = params[&i];
                 if let Some((name, _)) = operation.arguments.iter().find(|(_, argument)| {
                     argument.location == Location::Path && argument.field == field
                 }) {
@@ -689,12 +697,14 @@ fn cells(operation: &Operation, patterns: &[String], bound: Option<&str>) -> (Ve
             if !part.contains(['*', '?', '[']) || ["*", "**"].contains(part) {
                 return false;
             }
-            // A suffix wildcard like `*.git` is an exact whole-parameter wildcard
-            // when aligned with a `{param}.git` template segment of equal length.
+            // A prefix or suffix wildcard like `*.git` or `sdk-*` is an exact
+            // whole-parameter wildcard when aligned with a `{param}.git` or
+            // `sdk-{param}` template segment of equal length.
             !(parts.len() == template.len()
-                && params
-                    .get(&i)
-                    .is_some_and(|(_, suffix)| !suffix.is_empty() && *part == format!("*{suffix}")))
+                && params.get(&i).is_some_and(|(prefix, _, suffix)| {
+                    (!prefix.is_empty() || !suffix.is_empty())
+                        && *part == format!("{prefix}*{suffix}")
+                }))
         });
         if has_unsupported_partial_glob {
             let prefix = pattern.split(['*', '?', '[']).next().unwrap_or("");
@@ -710,19 +720,22 @@ fn cells(operation: &Operation, patterns: &[String], bound: Option<&str>) -> (Ve
             let mut matches_template = true;
             for (i, part) in expanded.into_iter().enumerate() {
                 if let Some((pinned_segment, _)) = pinned.get(&i) {
-                    let (_, suffix) = params[&i];
+                    let (prefix, _, suffix) = params[&i];
                     if part != "*"
-                        && (suffix.is_empty() || part != format!("*{suffix}"))
+                        && part != format!("{prefix}*{suffix}")
                         && part != *pinned_segment
                     {
                         matches_template = false;
                         break;
                     }
-                } else if let Some(&(_, suffix)) = params.get(&i) {
-                    if part == "*" || (!suffix.is_empty() && part == format!("*{suffix}")) {
+                } else if let Some(&(prefix, _, suffix)) = params.get(&i) {
+                    if part == "*" || part == format!("{prefix}*{suffix}") {
                         continue;
                     }
-                    let Some(stripped) = part.strip_suffix(suffix) else {
+                    let Some(stripped) = part
+                        .strip_prefix(prefix)
+                        .and_then(|rest| rest.strip_suffix(suffix))
+                    else {
                         matches_template = false;
                         break;
                     };
@@ -750,7 +763,7 @@ fn cells(operation: &Operation, patterns: &[String], bound: Option<&str>) -> (Ve
     let mut base_args: BTreeMap<String, Scope> = BTreeMap::new();
     for (&i, (actual, stripped)) in &pinned {
         base_parts[i] = actual.clone();
-        let (field, _) = params[&i];
+        let (_, field, _) = params[&i];
         if let Some((name, _)) = operation
             .arguments
             .iter()
@@ -766,7 +779,7 @@ fn cells(operation: &Operation, patterns: &[String], bound: Option<&str>) -> (Ve
     }
     let mut rows = vec![(base_parts, base_args)];
     for (index, literals) in values {
-        let (field, suffix) = params[&index];
+        let (prefix, field, suffix) = params[&index];
         let mut other = "safeyolo-other".to_owned();
         while literals.contains(&other) {
             other.push('x');
@@ -775,14 +788,14 @@ fn cells(operation: &Operation, patterns: &[String], bound: Option<&str>) -> (Ve
             .iter()
             .map(|value| {
                 (
-                    format!("{value}{suffix}"),
+                    format!("{prefix}{value}{suffix}"),
                     Scope::Known {
                         value: value.clone(),
                     },
                 )
             })
             .chain(std::iter::once((
-                format!("{other}{suffix}"),
+                format!("{prefix}{other}{suffix}"),
                 if literals.is_empty() {
                     Scope::Unrestricted
                 } else {
@@ -1331,5 +1344,270 @@ decision = "deny"
         assert_eq!(evidence_report["unresolved_conditions"], json!([]));
         assert_eq!(evidence_report["enables"], json!(["issue_comment_posted"]));
         assert_eq!(evidence_report["risk_policy"]["effect"], "allow");
+    }
+
+    #[test]
+    fn remaining_bundled_services_whole_policy_projects_without_unresolved_gaps() {
+        let claude_yaml = include_str!("../../../../cli/src/safeyolo/services/claude.yaml");
+        let codex_yaml = include_str!("../../../../cli/src/safeyolo/services/codex.yaml");
+        let slack_yaml = include_str!("../../../../cli/src/safeyolo/services/slack.yaml");
+        let gmail_yaml = include_str!("../../../../cli/src/safeyolo/services/gmail.yaml");
+        let minifuse_yaml = include_str!("../../../../cli/src/safeyolo/services/minifuse.yaml");
+        let policy_toml = r#"
+[hosts."*"]
+egress = "deny"
+[hosts."api.anthropic.com"]
+egress = "allow"
+service = "claude"
+[hosts."chatgpt.com"]
+egress = "allow"
+service = "codex"
+[hosts."slack.com"]
+egress = "allow"
+service = "slack"
+[hosts."gmail.googleapis.com"]
+egress = "allow"
+service = "gmail"
+[hosts."feeds.example"]
+egress = "allow"
+service = "minifuse"
+
+[agents.claude_agent]
+agent_id = "ag-10000000000000000000000000000001"
+[agents.claude_agent.services.claude]
+capability = "inference"
+token = "claude-tok"
+
+[agents.codex_agent]
+agent_id = "ag-10000000000000000000000000000002"
+[agents.codex_agent.services.codex]
+capability = "inference"
+token = "codex-tok"
+
+[agents.slack_reader]
+agent_id = "ag-10000000000000000000000000000003"
+[agents.slack_reader.services.slack]
+capability = "reader"
+token = "slack-tok"
+
+[agents.slack_poster]
+agent_id = "ag-10000000000000000000000000000004"
+[agents.slack_poster.services.slack]
+capability = "poster"
+token = "slack-tok"
+
+[agents.gmail_contract]
+agent_id = "ag-10000000000000000000000000000005"
+[agents.gmail_contract.services.gmail]
+capability = "read_messages"
+token = "gmail-tok"
+[[agents.gmail_contract.contract_bindings]]
+binding_id = "b-gmail"
+service = "gmail"
+capability = "read_messages"
+template = "gmail.read_messages.v1"
+grantable_operations = ["list_messages"]
+[agents.gmail_contract.contract_bindings.bound_values]
+approved_category = "CATEGORY_PROMOTIONS"
+
+[agents.gmail_sender]
+agent_id = "ag-10000000000000000000000000000006"
+[agents.gmail_sender.services.gmail]
+capability = "read_and_send"
+token = "gmail-tok"
+
+[agents.gmail_full]
+agent_id = "ag-10000000000000000000000000000007"
+[agents.gmail_full.services.gmail]
+capability = "full_access"
+token = "gmail-tok"
+
+[agents.minifuse_cat]
+agent_id = "ag-10000000000000000000000000000008"
+[agents.minifuse_cat.services.minifuse]
+capability = "category_manager"
+token = "mf-tok"
+[[agents.minifuse_cat.contract_bindings]]
+binding_id = "b-mf"
+service = "minifuse"
+capability = "category_manager"
+template = "minifuse.category_manager.v1"
+grantable_operations = ["list_feeds", "list_entries", "create_feed"]
+[agents.minifuse_cat.contract_bindings.bound_values]
+approved_category_id = 137
+
+[agents.minifuse_writer]
+agent_id = "ag-10000000000000000000000000000009"
+[agents.minifuse_writer.services.minifuse]
+capability = "writer"
+token = "mf-tok"
+"#;
+        let policy = compiled_policy(
+            policy_toml,
+            &[
+                ("claude.yaml", claude_yaml),
+                ("codex.yaml", codex_yaml),
+                ("slack.yaml", slack_yaml),
+                ("gmail.yaml", gmail_yaml),
+                ("minifuse.yaml", minifuse_yaml),
+            ],
+        );
+        let report = whole_policy(&policy, &[]).unwrap();
+        let entries = report.as_array().unwrap();
+        assert_eq!(entries.len(), 9);
+
+        let entry_for = |agent: &str, service: &str| {
+            entries
+                .iter()
+                .find(|entry| entry["agent"] == agent && entry["service"] == service)
+                .unwrap_or_else(|| panic!("missing {agent}/{service}"))
+        };
+
+        for entry in entries {
+            assert_eq!(entry["coverage"], "adopted_partial_model", "{entry}");
+            assert_eq!(entry["limitations"], json!([]), "{entry}");
+            assert_eq!(
+                entry["model"]["unresolved_conditions"],
+                json!([]),
+                "{entry}"
+            );
+        }
+
+        // Claude covers all 6 routes including prefix wildcard `/api/eval/sdk-*`.
+        let claude = entry_for("claude_agent", "claude");
+        let claude_ops: BTreeSet<&str> = claude["model"]["direct"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["permission"]["operation"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            claude_ops,
+            BTreeSet::from([
+                "count_tokens",
+                "create_message",
+                "evaluate_feature_flags",
+                "read_bootstrap",
+                "read_policy_limits",
+                "read_settings",
+            ])
+        );
+
+        // Claude unsupported partial globs fail closed.
+        let claude_svc = crate::services::ServiceDefinition::from_yaml(claude_yaml).unwrap();
+        let eval_op =
+            &claude_svc.effect_model.as_ref().unwrap().operations["evaluate_feature_flags"];
+        assert!(cells(eval_op, &["/api/eval/sdk-*-prod".to_owned()], None).1);
+        assert!(cells(eval_op, &["/api/eval/s*".to_owned()], None).1);
+        let (exact_cells, exact_unknown) =
+            cells(eval_op, &["/api/eval/sdk-abc123".to_owned()], None);
+        assert!(!exact_unknown);
+        assert!(exact_cells.iter().any(|(path, args)| {
+            path == "/api/eval/sdk-abc123"
+                && args.get("path.sdk_key")
+                    == Some(&Scope::Known {
+                        value: "abc123".into(),
+                    })
+        }));
+
+        // Codex covers both response routes.
+        let codex = entry_for("codex_agent", "codex");
+        let codex_ops: BTreeSet<&str> = codex["model"]["direct"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["permission"]["operation"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            codex_ops,
+            BTreeSet::from(["compact_response", "create_response"])
+        );
+
+        // Slack reader vs poster composition rule.
+        let slack_reader = entry_for("slack_reader", "slack");
+        assert_eq!(
+            slack_reader["model"]["rules"]["read_and_post_messages"]["overlap"],
+            "excluded"
+        );
+        let slack_poster = entry_for("slack_poster", "slack");
+        assert_eq!(
+            slack_poster["model"]["rules"]["read_and_post_messages"]["overlap"],
+            "same"
+        );
+
+        // Gmail contract-bound read_messages vs read_and_send vs full_access.
+        let gmail_contract = entry_for("gmail_contract", "gmail");
+        let gmail_contract_direct = gmail_contract["model"]["direct"].as_array().unwrap();
+        assert_eq!(gmail_contract_direct.len(), 1);
+        assert_eq!(
+            gmail_contract_direct[0]["permission"]["enforcement"],
+            "read_messages_list_messages"
+        );
+        assert_eq!(
+            gmail_contract_direct[0]["possible_effects"],
+            json!(["message_list_read"])
+        );
+        assert_eq!(
+            gmail_contract["model"]["rules"]["read_and_send_email"]["overlap"],
+            "excluded"
+        );
+        let gmail_sender = entry_for("gmail_sender", "gmail");
+        assert_eq!(
+            gmail_sender["model"]["rules"]["read_and_send_email"]["overlap"],
+            "same"
+        );
+        assert_eq!(
+            gmail_sender["model"]["rules"]["read_and_delete_email"]["overlap"],
+            "excluded"
+        );
+        let gmail_full = entry_for("gmail_full", "gmail");
+        assert_eq!(
+            gmail_full["model"]["rules"]["read_and_send_email"]["overlap"],
+            "same"
+        );
+        assert_eq!(
+            gmail_full["model"]["rules"]["read_and_delete_email"]["overlap"],
+            "same"
+        );
+        assert_eq!(
+            gmail_full["model"]["rules"]["send_and_alter_mail_routing"]["overlap"],
+            "same"
+        );
+
+        // MiniFuse contract-bound category_manager vs writer.
+        let mf_cat = entry_for("minifuse_cat", "minifuse");
+        let mf_cat_direct = mf_cat["model"]["direct"].as_array().unwrap();
+        assert_eq!(mf_cat_direct.len(), 3);
+        assert!(mf_cat_direct.iter().any(|d| {
+            d["permission"]["operation"] == "list_category_feeds"
+                && d["permission"]["enforcement"] == "category_manager_list_feeds"
+                && d["scopes"]["category"]["category_id"]
+                    == json!({"kind": "known", "value": "137"})
+        }));
+        assert!(mf_cat_direct.iter().any(|d| {
+            d["permission"]["operation"] == "list_category_entries"
+                && d["permission"]["enforcement"] == "category_manager_list_entries"
+                && d["scopes"]["category"]["category_id"]
+                    == json!({"kind": "known", "value": "137"})
+        }));
+        assert!(mf_cat_direct.iter().any(|d| {
+            d["permission"]["operation"] == "create_feed"
+                && d["permission"]["enforcement"] == "category_manager_create_feed"
+                && d["scopes"]["category"]["category_id"] == json!({"kind": "unrestricted"})
+        }));
+        assert_eq!(
+            mf_cat["model"]["rules"]["feed_replace_or_delete"]["overlap"],
+            "excluded"
+        );
+
+        let mf_writer = entry_for("minifuse_writer", "minifuse");
+        assert_eq!(
+            mf_writer["model"]["rules"]["feed_replace_or_delete"]["overlap"],
+            "same"
+        );
+        assert_eq!(
+            mf_writer["model"]["rules"]["feed_modify_and_delete"]["overlap"],
+            "same"
+        );
     }
 }
