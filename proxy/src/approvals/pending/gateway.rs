@@ -274,7 +274,7 @@ pub async fn bind_agent_request(
         .get(capability)
         .ok_or_else(|| invalid("capability unavailable"))?;
     let endpoints = definition.endpoints_for(cap);
-    if !binding && !endpoints.is_empty() {
+    if !endpoints.is_empty() {
         action["endpoints"] = json!(endpoints);
     }
     if scoped && let Some(endpoint) = endpoints.values().next() {
@@ -294,19 +294,156 @@ pub async fn bind_agent_request(
         if let Some(name) = policy.service_credential(agent, service) {
             credentials.push(name);
         }
-        vec![
-            OptionScope {
-                id: "persistent".into(),
+        let authorized_caps = policy
+            .gateway()
+            .map(|gateway| gateway.agent_authorized_capabilities(agent, service))
+            .unwrap_or_default();
+        let standing_ephemeral = policy
+            .gateway()
+            .is_some_and(|gateway| gateway.service_entry_is_ephemeral(agent, service));
+        let already_authorized = authorized_caps
+            .iter()
+            .any(|existing| existing == capability);
+        let existing_cred = policy
+            .service_credential(agent, service)
+            .unwrap_or_default();
+        let can_reuse_standing = !authorized_caps.is_empty()
+            && !standing_ephemeral
+            && (!definition.requires_credential(cap) || !existing_cred.is_empty());
+        let run_opt = super::run_option(
+            "Use the submitted exact contract values and selected operations only for the current worker run, while its recorded authority and definitions remain current. Service authorization, credentials, network policy and risky-route checks remain separate. Independent operator bindings remain.",
+        );
+        if already_authorized {
+            vec![
+                OptionScope {
+                    id: "persistent".into(),
+                    effect: format!(
+                        "Save the selected contract values for {agent} on {service}/{capability} until explicitly replaced or removed. This does not authorize the service or approve risky routes."
+                    ),
+                    session_id: None,
+                    parameters: Value::Null,
+                },
+                run_opt,
+            ]
+        } else if can_reuse_standing {
+            let mut params = json!({
+                "authorize_capability": true,
+                "credential": existing_cred,
+            });
+            if !existing_cred.is_empty() {
+                let (bindings, expires_at) =
+                    credential_bindings(runtime, std::slice::from_ref(&existing_cred))?;
+                if let Some(binding_digest) = bindings.get(&existing_cred) {
+                    params["credential_binding"] = json!(binding_digest);
+                }
+                if let Some(expires_at) = expires_at {
+                    params["expires_at"] = json!(expires_at);
+                }
+            }
+            let kept = authorized_caps.join(", ");
+            let effect = if existing_cred.is_empty() {
+                format!(
+                    "Save the contract binding and add {service}/{capability} for {agent} (keeping {kept}). Existing network policy and risky-route checks still apply."
+                )
+            } else {
+                format!(
+                    "Save the contract binding and add {service}/{capability} for {agent} (keeping {kept}, reusing credential {existing_cred}). Existing network policy and risky-route checks still apply."
+                )
+            };
+            vec![
+                OptionScope {
+                    id: "persistent".into(),
+                    effect,
+                    session_id: None,
+                    parameters: params,
+                },
+                OptionScope {
+                    id: "bind_only".into(),
+                    effect: format!(
+                        "Save the selected contract values for {agent} on {service}/{capability} until explicitly replaced or removed without authorizing the capability."
+                    ),
+                    session_id: None,
+                    parameters: Value::Null,
+                },
+                run_opt,
+            ]
+        } else if !definition.requires_credential(cap) {
+            vec![
+                OptionScope {
+                    id: "persistent".into(),
+                    effect: format!(
+                        "Save the contract binding and authorize {agent} to use {service}/{capability} without a credential until revoked. Existing network policy and risky-route checks still apply."
+                    ),
+                    session_id: None,
+                    parameters: json!({"authorize_capability": true, "credential": ""}),
+                },
+                OptionScope {
+                    id: "bind_only".into(),
+                    effect: format!(
+                        "Save the selected contract values for {agent} on {service}/{capability} until explicitly replaced or removed without authorizing the capability."
+                    ),
+                    session_id: None,
+                    parameters: Value::Null,
+                },
+                run_opt,
+            ]
+        } else {
+            let mut opts = Vec::new();
+            let loaded = runtime
+                .gateway_vault
+                .load_async()
+                .await
+                .map_err(unavailable)?;
+            if let (Some(loaded), Some(guard)) = (loaded.as_ref(), &runtime.credential_guard) {
+                let vault = &loaded.vault;
+                vault.reload_if_changed().map_err(unavailable)?;
+                for metadata in vault.metadata().map_err(unavailable)? {
+                    let Some(snapshot) = vault.snapshot(&metadata.name).map_err(unavailable)?
+                    else {
+                        continue;
+                    };
+                    if !vault.is_current(&snapshot).map_err(unavailable)? {
+                        return Err(invalid("credential options changed; retry the request"));
+                    }
+                    let credential = snapshot.credential();
+                    let expires_at = credential
+                        .expires_at
+                        .as_deref()
+                        .filter(|value| !value.is_empty())
+                        .map(super::normalized_expiry);
+                    opts.push(OptionScope {
+                        id: format!("bind_credential:{}", metadata.name),
+                        effect: format!(
+                            "Save the contract binding and authorize {agent} to use {service}/{capability} with credential reference {} and account agent until revoked. Existing network policy and risky-route checks still apply.",
+                            metadata.name
+                        ),
+                        session_id: None,
+                        parameters: json!({
+                            "authorize_capability": true,
+                            "credential": metadata.name,
+                            "credential_binding": guard.approval_binding(credential),
+                            "expires_at": expires_at,
+                        }),
+                    });
+                }
+            }
+            opts.sort_by(|a, b| a.id.cmp(&b.id));
+            let bind_only_id = if opts.is_empty() {
+                "persistent"
+            } else {
+                "bind_only"
+            };
+            opts.push(OptionScope {
+                id: bind_only_id.into(),
                 effect: format!(
                     "Save the selected contract values for {agent} on {service}/{capability} until explicitly replaced or removed. This does not authorize the service or approve risky routes."
                 ),
                 session_id: None,
                 parameters: Value::Null,
-            },
-            super::run_option(
-                "Use the submitted exact contract values and selected operations only for the current worker run, while its recorded authority and definitions remain current. Service authorization, credentials, network policy and risky-route checks remain separate. Independent operator bindings remain.",
-            ),
-        ]
+            });
+            opts.push(run_opt);
+            opts
+        }
     } else if scoped {
         Vec::new()
     } else if !definition.requires_credential(cap) {

@@ -374,28 +374,27 @@ impl Policy {
                     snapshot.truncated = true;
                     return;
                 }
-                let capability = config.as_str().map_or_else(
-                    || {
-                        config
-                            .get("capability")
-                            .or_else(|| config.get("role"))
-                            .cloned()
-                            .unwrap_or(Value::Null)
-                    },
-                    |value| json!(value),
-                );
-                // Authoring stores a credential reference here, never the
-                // generated gateway bearer token or a resolved vault value.
-                let effect = Capability::GatewayUse {
-                    service: service.clone(), capability,
-                    account: config.get("account").cloned().unwrap_or(json!("agent")),
-                    credential: config.get("token").cloned().unwrap_or(json!("")),
-                    resources: self.gateway().into_iter().flat_map(|gateway| gateway.compiled_routes()).filter(|route| route.agent == agent && route.service == *service).map(|route| json!(route)).collect(),
-                    contract_bindings: native.authored["agents"][agent]["contract_bindings"].as_array().into_iter().flatten()
-                        .filter(|binding| binding["service"] == *service)
-                        .map(|binding| json!({"id":binding["id"],"template":binding["template"],"revision":crate::approvals::pending::digest(binding),"grantable_operations":binding["grantable_operations"]})).collect(),
-                };
-                let revision = crate::approvals::pending::digest(&json!(&effect));
+                let mut capabilities: Vec<Value> = Vec::new();
+                if let Some(s) = config.as_str() {
+                    capabilities.push(json!(s));
+                } else {
+                    if let Some(primary) = config.get("capability").or_else(|| config.get("role")) {
+                        capabilities.push(primary.clone());
+                    }
+                    if let Some(extra) = config.get("capabilities").and_then(Value::as_array) {
+                        for item in extra {
+                            if let Some(name) = item.as_str().filter(|s| !s.is_empty()) {
+                                let val = json!(name);
+                                if !capabilities.contains(&val) {
+                                    capabilities.push(val);
+                                }
+                            }
+                        }
+                    }
+                    if capabilities.is_empty() {
+                        capabilities.push(Value::Null);
+                    }
+                }
                 let expires_at = config
                     .get("expires_at")
                     .and_then(Value::as_str)
@@ -410,13 +409,32 @@ impl Policy {
                     });
                 let current =
                     !crate::policy::delegation::expired(expires_at.as_deref()) && work_active;
-                let mut fact = Fact { fact_id: String::new(), owner_instance_id: snapshot.owner_instance_id.clone(), source_type: "service_authorization".into(),
-                    source_id: format!("{agent}/{service}"), revision, holder: holder.clone(), capability: effect,
-                    current, validity: if current { "declared service use; network, contract, credential and route checks still apply" } else if !work_active { "service authorization bound to inactive Coord work" } else { "expired service authorization" }.into(),
-                    peer_epoch: None, expires_at, observed_at: snapshot.observed_at, proposed: false };
-                fact.identify();
-                if !push(snapshot, fact) {
-                    return;
+                for capability in capabilities {
+                    // Authoring stores a credential reference here, never the
+                    // generated gateway bearer token or a resolved vault value.
+                    let cap_str = capability.as_str();
+                    let effect = Capability::GatewayUse {
+                        service: service.clone(), capability: capability.clone(),
+                        account: config.get("account").cloned().unwrap_or(json!("agent")),
+                        credential: config.get("token").cloned().unwrap_or(json!("")),
+                        resources: self.gateway().into_iter().flat_map(|gateway| gateway.compiled_routes()).filter(|route| route.agent == agent && route.service == *service && cap_str.is_none_or(|c| route.capability == c)).map(|route| json!(route)).collect(),
+                        contract_bindings: native.authored["agents"][agent]["contract_bindings"].as_array().into_iter().flatten()
+                            .filter(|binding| binding["service"] == *service && cap_str.is_none_or(|c| binding["capability"] == c))
+                            .map(|binding| json!({"id":binding["id"],"template":binding["template"],"revision":crate::approvals::pending::digest(binding),"grantable_operations":binding["grantable_operations"]})).collect(),
+                    };
+                    let revision = crate::approvals::pending::digest(&json!(&effect));
+                    let source_id = match cap_str {
+                        Some(c) if !c.is_empty() => format!("{agent}/{service}/{c}"),
+                        _ => format!("{agent}/{service}"),
+                    };
+                    let mut fact = Fact { fact_id: String::new(), owner_instance_id: snapshot.owner_instance_id.clone(), source_type: "service_authorization".into(),
+                        source_id, revision, holder: holder.clone(), capability: effect,
+                        current, validity: if current { "declared service use; network, contract, credential and route checks still apply" } else if !work_active { "service authorization bound to inactive Coord work" } else { "expired service authorization" }.into(),
+                        peer_epoch: None, expires_at: expires_at.clone(), observed_at: snapshot.observed_at, proposed: false };
+                    fact.identify();
+                    if !push(snapshot, fact) {
+                        return;
+                    }
                 }
             }
             if source_only {
@@ -441,6 +459,54 @@ impl Policy {
                     fact.identify();
                     if !push(snapshot, fact) {
                         return;
+                    }
+                    if kind == "binding_grants"
+                        && access.action["authorize_capability"] == true
+                        && let (Some(service), Some(capability)) = (
+                            access.action["service"].as_str(),
+                            access.action["capability"].as_str(),
+                        )
+                    {
+                        let effect = Capability::GatewayUse {
+                            service: service.to_owned(),
+                            capability: json!(capability),
+                            account: json!("agent"),
+                            credential: access
+                                .action
+                                .get("credential")
+                                .cloned()
+                                .unwrap_or_else(|| json!("")),
+                            resources: Vec::new(),
+                            contract_bindings: vec![json!({
+                                "id": access.approval_id,
+                                "template": access.action["template"],
+                                "grantable_operations": access.action["grantable_operations"],
+                            })],
+                        };
+                        let gw_rev = crate::approvals::pending::digest(&json!(&effect));
+                        let mut gw_fact = Fact {
+                            fact_id: String::new(),
+                            owner_instance_id: snapshot.owner_instance_id.clone(),
+                            source_type: "service_authorization".into(),
+                            source_id: format!(
+                                "{agent}/{service}/{capability}:{}",
+                                access.approval_id
+                            ),
+                            revision: gw_rev,
+                            holder: holder.clone(),
+                            capability: effect,
+                            current,
+                            validity: "temporary capability authorized via contract binding grant"
+                                .into(),
+                            peer_epoch: access.reviewer.peer_epoch,
+                            expires_at: access.expires_at.clone(),
+                            observed_at: snapshot.observed_at,
+                            proposed: false,
+                        };
+                        gw_fact.identify();
+                        if !push(snapshot, gw_fact) {
+                            return;
+                        }
                     }
                 }
             }

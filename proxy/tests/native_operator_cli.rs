@@ -4489,5 +4489,736 @@ async fn configure_connection_dry_run_is_read_only_and_json_is_clean() {
     assert_eq!(parsed_activate["applied"], false);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn contract_binding_bind_and_authorize_multi_capability_and_diagnostics_end_to_end() {
+    let fixture = Fixture::new().await;
+    configure(&fixture);
+    fs::write(
+        fixture.root.path().join("data/credentials.key"),
+        "synthetic-2259-vault-key",
+    )
+    .unwrap();
+    let vault = safeyolo_proxy::credentials::Vault::unlock(
+        fixture.root.path().join("data/credentials.enc"),
+        &safeyolo_proxy::credentials::Secret::new("synthetic-2259-vault-key"),
+    )
+    .unwrap();
+    for name in ["forge-pat", "forge-alt"] {
+        vault
+            .store(safeyolo_proxy::credentials::Credential::new(
+                name,
+                "bearer",
+                safeyolo_proxy::credentials::Secret::new(format!("secret-{name}")),
+            ))
+            .unwrap();
+    }
+    let forge_service = format!(
+        r#"
+schema_version: 1
+name: forge
+default_host: {}
+auth:
+  type: bearer
+  header: Authorization
+  scheme: Bearer
+  allow_http: true
+capabilities:
+  publish_candidate:
+    routes:
+      - methods: [POST]
+        path: /repos/*/*/pulls
+    contract:
+      template: forge.pulls.v1
+      bindings:
+        owner:
+          type: string
+        repo:
+          type: string
+      operations:
+        - name: create_pull
+          request:
+            method: POST
+            path: /repos/{{owner}}/{{repo}}/pulls
+            path_params:
+              owner:
+                equals_var: owner
+              repo:
+                equals_var: repo
+      enforcement:
+        request_shape: enforced
+  manage_issues:
+    routes:
+      - methods: [POST]
+        path: /repos/*/*/issues
+    contract:
+      template: forge.issues.v1
+      bindings:
+        owner:
+          type: string
+        repo:
+          type: string
+      operations:
+        - name: create_issue
+          request:
+            method: POST
+            path: /repos/{{owner}}/{{repo}}/issues
+            path_params:
+              owner:
+                equals_var: owner
+              repo:
+                equals_var: repo
+      enforcement:
+        request_shape: enforced
+  record_evidence:
+    routes:
+      - methods: [POST]
+        path: /repos/*/*/comments
+    contract:
+      template: forge.comments.v1
+      bindings:
+        owner:
+          type: string
+        repo:
+          type: string
+      operations:
+        - name: post_comment
+          request:
+            method: POST
+            path: /repos/{{owner}}/{{repo}}/comments
+            path_params:
+              owner:
+                equals_var: owner
+              repo:
+                equals_var: repo
+      enforcement:
+        request_shape: enforced
+"#,
+        fixture.address.ip()
+    );
+    fs::write(
+        fixture.root.path().join("services/forge.yaml"),
+        forge_service,
+    )
+    .unwrap();
+    let initial_policy = fixture
+        .source()
+        .replace("budget=40", "budget=600")
+        .replace("egress='prompt'", "egress='allow',rate=600");
+    fs::write(fixture.root.path().join("policy.toml"), initial_policy).unwrap();
+    let fixture = restart(fixture).await;
+
+    // Helper: accept one HTTP request on the owned origin and return 200 ok.
+    let spawn_origin_ok = |origin: std::sync::Arc<TcpListener>| {
+        tokio::spawn(async move {
+            let (mut stream, _) = timeout(LIMIT, origin.accept()).await.unwrap().unwrap();
+            let _ = read_http_head(&mut stream).await;
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .await
+                .unwrap();
+        })
+    };
+
+    // 1. First-time contracted capability with no prior service authorization:
+    //    request-access challenges -> submit-binding -> operator approves bind_credential:forge-pat
+    //    in ONE step -> capability is immediately active and usable.
+    let challenge = fixture
+        .agent(
+            "worker",
+            "POST",
+            "/gateway/request-access",
+            Some(json!({"service": "forge", "capability": "publish_candidate"})),
+        )
+        .await;
+    assert_eq!(challenge.status, 200);
+    assert_eq!(challenge.json()["decision"], "needs_contract_binding");
+
+    let first_bind = fixture
+        .agent(
+            "worker",
+            "POST",
+            "/gateway/submit-binding",
+            Some(json!({
+                "service": "forge",
+                "capability": "publish_candidate",
+                "bindings": {"owner": "acme", "repo": "demo"}
+            })),
+        )
+        .await;
+    assert_eq!(first_bind.status, 202, "{}", first_bind.json());
+    assert!(
+        first_bind.json()["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("bind and authorize"),
+        "expected submit-binding message to mention bind and authorize: {}",
+        first_bind.json()
+    );
+    let first_view = success(
+        fixture.root.path(),
+        &["approvals", "show", &first_bind.id(), "--json"],
+    )
+    .await;
+    let opt_ids: Vec<&str> = first_view["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|o| o["id"].as_str())
+        .collect();
+    assert!(
+        opt_ids.contains(&"bind_credential:forge-pat")
+            && opt_ids.contains(&"bind_credential:forge-alt")
+            && opt_ids.contains(&"bind_only")
+            && !opt_ids.contains(&"persistent"),
+        "expected bind_credential:* and bind_only (not persistent) options, got: {opt_ids:?}"
+    );
+    assert!(
+        first_view["decision_record"]["title"]
+            .as_str()
+            .unwrap_or("")
+            .contains("access and scope"),
+        "expected DecisionRecord title to reflect access and scope: {}",
+        first_view["decision_record"]
+    );
+
+    // Multi-credential contract_binding must fail closed without explicit --option.
+    let ambiguous_default = cli(
+        fixture.root.path(),
+        &["approvals", "approve", &first_bind.id(), "--json"],
+    )
+    .await;
+    assert!(
+        !ambiguous_default.status.success(),
+        "default approval without --option must fail closed when multiple credentials exist:\n{}",
+        String::from_utf8_lossy(&ambiguous_default.stdout)
+    );
+
+    let first_approved = success(
+        fixture.root.path(),
+        &[
+            "approvals",
+            "approve",
+            &first_bind.id(),
+            "--option",
+            "bind_credential:forge-pat",
+            "--json",
+        ],
+    )
+    .await;
+    assert_eq!(first_approved["status"], "approved");
+    assert_eq!(
+        first_approved["result"]["authorized_capability"],
+        "publish_candidate"
+    );
+
+    let svc_view = fixture
+        .agent("worker", "GET", "/gateway/services", None)
+        .await;
+    assert_eq!(svc_view.status, 200);
+    let token = svc_view.json()["authorized"]["forge"]["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        svc_view.json()["authorized"]["forge"]["capability"],
+        "publish_candidate"
+    );
+    let header = format!("Authorization: Bearer {token}\r\n");
+
+    let witness = spawn_origin_ok(fixture.origin.clone());
+    assert_eq!(
+        fixture
+            .request(
+                "worker",
+                fixture.address,
+                "POST",
+                "/repos/acme/demo/pulls",
+                &header
+            )
+            .await
+            .status,
+        200,
+        "first-step bind_credential approval must authorize publish_candidate immediately"
+    );
+    witness.await.unwrap();
+
+    // 2. bind_only path: saving a binding without authorizing produces an actionable 403
+    //    detail AND breaks the /gateway/request-access dead-end loop.
+    let second_bind = fixture
+        .agent(
+            "worker",
+            "POST",
+            "/gateway/submit-binding",
+            Some(json!({
+                "service": "forge",
+                "capability": "manage_issues",
+                "bindings": {"owner": "acme", "repo": "demo"}
+            })),
+        )
+        .await;
+    assert_eq!(second_bind.status, 202, "{}", second_bind.json());
+    let bind_only_approved = success(
+        fixture.root.path(),
+        &[
+            "approvals",
+            "approve",
+            &second_bind.id(),
+            "--option",
+            "bind_only",
+            "--json",
+        ],
+    )
+    .await;
+    assert_eq!(bind_only_approved["status"], "approved");
+
+    let refreshed = fixture
+        .agent("worker", "GET", "/gateway/services", None)
+        .await;
+    assert_eq!(refreshed.status, 200);
+    assert_eq!(
+        refreshed.json()["authorized"]["forge"]["capability"],
+        "publish_candidate"
+    );
+    assert!(
+        refreshed.json()["authorized"]["forge"]
+            .get("capabilities")
+            .is_none(),
+        "bind_only must not add manage_issues to authorized capabilities"
+    );
+    let refreshed_token = refreshed.json()["authorized"]["forge"]["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let refreshed_header = format!("Authorization: Bearer {refreshed_token}\r\n");
+
+    let denied_issue = fixture
+        .request(
+            "worker",
+            fixture.address,
+            "POST",
+            "/repos/acme/demo/issues",
+            &refreshed_header,
+        )
+        .await;
+    assert_eq!(denied_issue.status, 403);
+    let denied_json: Value = serde_json::from_slice(&denied_issue.body).unwrap();
+    assert_eq!(denied_json["error"], "OPERATION_NOT_GRANTABLE");
+    let detail = denied_json["detail"].as_str().unwrap_or("");
+    assert!(
+        detail.contains("publish_candidate") && detail.contains("manage_issues"),
+        "403 OPERATION_NOT_GRANTABLE must identify active vs unauthorized bound capability: {denied_json}"
+    );
+
+    // Re-calling /gateway/request-access for manage_issues now advances to service_authorize
+    // instead of looping on needs_contract_binding.
+    let advance_req = fixture
+        .agent(
+            "worker",
+            "POST",
+            "/gateway/request-access",
+            Some(json!({"service": "forge", "capability": "manage_issues"})),
+        )
+        .await;
+    assert_eq!(
+        advance_req.status,
+        202,
+        "request-access after saved binding must emit 202 service_authorize: {}",
+        advance_req.json()
+    );
+    let advance_approved = success(
+        fixture.root.path(),
+        &[
+            "approvals",
+            "approve",
+            &advance_req.id(),
+            "--option",
+            "credential:forge-pat",
+            "--json",
+        ],
+    )
+    .await;
+    assert_eq!(advance_approved["status"], "approved");
+
+    // 3. Direct 1-step bind+authorize for a 3rd capability (record_evidence) via default
+    //    `persistent` option adds it alongside publish_candidate and manage_issues.
+    let third_bind = fixture
+        .agent(
+            "worker",
+            "POST",
+            "/gateway/submit-binding",
+            Some(json!({
+                "service": "forge",
+                "capability": "record_evidence",
+                "bindings": {"owner": "acme", "repo": "demo"}
+            })),
+        )
+        .await;
+    assert_eq!(third_bind.status, 202, "{}", third_bind.json());
+    let third_approved = success(
+        fixture.root.path(),
+        &["approvals", "approve", &third_bind.id(), "--json"],
+    )
+    .await;
+    assert_eq!(third_approved["status"], "approved");
+    assert_eq!(
+        third_approved["result"]["authorized_capability"],
+        "record_evidence"
+    );
+
+    let multi_view = fixture
+        .agent("worker", "GET", "/gateway/services", None)
+        .await;
+    assert_eq!(multi_view.status, 200);
+    let forge_entry = &multi_view.json()["authorized"]["forge"];
+    assert_eq!(
+        forge_entry["capabilities"],
+        json!(["publish_candidate", "manage_issues", "record_evidence"])
+    );
+    let multi_token = forge_entry["token"].as_str().unwrap().to_owned();
+    let multi_header = format!("Authorization: Bearer {multi_token}\r\n");
+
+    for path in [
+        "/repos/acme/demo/pulls",
+        "/repos/acme/demo/issues",
+        "/repos/acme/demo/comments",
+    ] {
+        let witness = spawn_origin_ok(fixture.origin.clone());
+        assert_eq!(
+            fixture
+                .request("worker", fixture.address, "POST", path, &multi_header)
+                .await
+                .status,
+            200,
+            "all three authorized capabilities must work simultaneously: {path}"
+        );
+        witness.await.unwrap();
+    }
+
+    // `services authorized worker` human output shows all active capabilities.
+    let human_authorized = cli(fixture.root.path(), &["services", "authorized", "worker"]).await;
+    assert!(human_authorized.status.success());
+    let auth_stdout = String::from_utf8_lossy(&human_authorized.stdout);
+    assert!(
+        auth_stdout.contains("publish_candidate, manage_issues, record_evidence"),
+        "expected comma-joined capabilities in services authorized output:\n{auth_stdout}"
+    );
+
+    // 4. `services authorize` replaces by default (preserving downgrade semantics) and warns;
+    //    `--add` keeps existing capabilities alongside the new one.
+    let replace_out = cli(
+        fixture.root.path(),
+        &[
+            "services",
+            "authorize",
+            "worker",
+            "forge",
+            "--capability",
+            "publish_candidate",
+            "--credential",
+            "forge-pat",
+        ],
+    )
+    .await;
+    assert!(replace_out.status.success());
+    let replace_stdout = String::from_utf8_lossy(&replace_out.stdout);
+    assert!(
+        replace_stdout.contains("Replaced active capability:")
+            && replace_stdout.contains("manage_issues")
+            && replace_stdout.contains("--add"),
+        "expected replacement warning in services authorize output:\n{replace_stdout}"
+    );
+    let after_replace_view = fixture
+        .agent("worker", "GET", "/gateway/services", None)
+        .await;
+    let after_replace_token = after_replace_view.json()["authorized"]["forge"]["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let after_replace_header = format!("Authorization: Bearer {after_replace_token}\r\n");
+    let after_replace = fixture
+        .request(
+            "worker",
+            fixture.address,
+            "POST",
+            "/repos/acme/demo/issues",
+            &after_replace_header,
+        )
+        .await;
+    assert_eq!(
+        after_replace.status, 403,
+        "default services authorize must revoke replaced capabilities"
+    );
+
+    let add_out = success(
+        fixture.root.path(),
+        &[
+            "services",
+            "authorize",
+            "worker",
+            "forge",
+            "--capability",
+            "manage_issues",
+            "--credential",
+            "forge-pat",
+            "--add",
+        ],
+    )
+    .await;
+    assert_eq!(
+        add_out["capabilities"],
+        json!(["publish_candidate", "manage_issues"])
+    );
+    let add_view = fixture
+        .agent("worker", "GET", "/gateway/services", None)
+        .await;
+    let add_token = add_view.json()["authorized"]["forge"]["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let add_header = format!("Authorization: Bearer {add_token}\r\n");
+    for path in ["/repos/acme/demo/pulls", "/repos/acme/demo/issues"] {
+        let witness = spawn_origin_ok(fixture.origin.clone());
+        assert_eq!(
+            fixture
+                .request("worker", fixture.address, "POST", path, &add_header)
+                .await
+                .status,
+            200,
+            "--add must keep both publish_candidate and manage_issues active: {path}"
+        );
+        witness.await.unwrap();
+    }
+
+    // --add with a different credential must fail closed (409 Conflict) without overwriting.
+    let mismatch_add = cli(
+        fixture.root.path(),
+        &[
+            "services",
+            "authorize",
+            "worker",
+            "forge",
+            "--capability",
+            "record_evidence",
+            "--credential",
+            "forge-alt",
+            "--add",
+        ],
+    )
+    .await;
+    assert!(
+        !mismatch_add.status.success(),
+        "--add with mismatched credential must fail closed:\n{}",
+        String::from_utf8_lossy(&mismatch_add.stdout)
+    );
+
+    // 5. Timed bind+authorize (--until 2h) adds record_evidence temporarily without
+    //    mutating standing publish_candidate/manage_issues, and expires cleanly.
+    let timed_bind = fixture
+        .agent(
+            "worker",
+            "POST",
+            "/gateway/submit-binding",
+            Some(json!({
+                "service": "forge",
+                "capability": "record_evidence",
+                "bindings": {"owner": "acme", "repo": "demo"}
+            })),
+        )
+        .await;
+    assert_eq!(timed_bind.status, 202, "{}", timed_bind.json());
+    let timed_approved = success(
+        fixture.root.path(),
+        &[
+            "approvals",
+            "approve",
+            &timed_bind.id(),
+            "--until",
+            "2h",
+            "--json",
+        ],
+    )
+    .await;
+    assert_eq!(timed_approved["status"], "approved");
+    assert_eq!(timed_approved["result"]["lifetime"], "timed");
+    assert_eq!(
+        timed_approved["result"]["authorized_capability"],
+        "record_evidence"
+    );
+    let timed_exp = timed_approved["result"]["expires_at"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let timed_view = fixture
+        .agent("worker", "GET", "/gateway/services", None)
+        .await;
+    assert_eq!(
+        timed_view.json()["authorized"]["forge"]["capabilities"],
+        json!(["publish_candidate", "manage_issues", "record_evidence"])
+    );
+    let timed_token = timed_view.json()["authorized"]["forge"]["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let timed_header = format!("Authorization: Bearer {timed_token}\r\n");
+
+    let witness = spawn_origin_ok(fixture.origin.clone());
+    assert_eq!(
+        fixture
+            .request(
+                "worker",
+                fixture.address,
+                "POST",
+                "/repos/acme/demo/comments",
+                &timed_header
+            )
+            .await
+            .status,
+        200,
+        "timed bind+authorize must allow record_evidence while active"
+    );
+    witness.await.unwrap();
+
+    // Expire only the timed binding grant and verify record_evidence is revoked while
+    // standing publish_candidate remains active.
+    let expired_policy = fixture.source().replace(&timed_exp, "2020-01-01T00:00:00Z");
+    assert_ne!(expired_policy, fixture.source());
+    fs::write(fixture.root.path().join("policy.toml"), expired_policy).unwrap();
+    let fixture = restart(fixture).await;
+    let post_exp_view = fixture
+        .agent("worker", "GET", "/gateway/services", None)
+        .await;
+    let post_exp_token = post_exp_view.json()["authorized"]["forge"]["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let post_exp_header = format!("Authorization: Bearer {post_exp_token}\r\n");
+    assert_eq!(
+        fixture
+            .request(
+                "worker",
+                fixture.address,
+                "POST",
+                "/repos/acme/demo/comments",
+                &post_exp_header
+            )
+            .await
+            .status,
+        403,
+        "expired timed bind+authorize must stop authorizing record_evidence"
+    );
+    let witness = spawn_origin_ok(fixture.origin.clone());
+    assert_eq!(
+        fixture
+            .request(
+                "worker",
+                fixture.address,
+                "POST",
+                "/repos/acme/demo/pulls",
+                &post_exp_header
+            )
+            .await
+            .status,
+        200,
+        "standing publish_candidate must remain active after timed capability expires"
+    );
+    witness.await.unwrap();
+
+    // 6. First-time timed bind+authorize (--option bind_credential:forge-pat --until 2h)
+    //    on an unauthorized agent must activate cleanly without self-invalidating its
+    //    delegated contract binding revision, and expire cleanly afterwards.
+    let revoked = cli(
+        fixture.root.path(),
+        &["services", "revoke", "worker", "forge"],
+    )
+    .await;
+    assert!(
+        revoked.status.success(),
+        "services revoke failed:\n{}",
+        String::from_utf8_lossy(&revoked.stderr)
+    );
+    let first_timed_bind = fixture
+        .agent(
+            "worker",
+            "POST",
+            "/gateway/submit-binding",
+            Some(json!({
+                "service": "forge",
+                "capability": "publish_candidate",
+                "bindings": {"owner": "acme", "repo": "demo"}
+            })),
+        )
+        .await;
+    assert_eq!(first_timed_bind.status, 202, "{}", first_timed_bind.json());
+    let first_timed_approved = success(
+        fixture.root.path(),
+        &[
+            "approvals",
+            "approve",
+            &first_timed_bind.id(),
+            "--option",
+            "bind_credential:forge-pat",
+            "--until",
+            "2h",
+            "--json",
+        ],
+    )
+    .await;
+    assert_eq!(first_timed_approved["status"], "approved");
+    assert_eq!(first_timed_approved["result"]["lifetime"], "timed");
+    let first_timed_exp = first_timed_approved["result"]["expires_at"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let first_timed_view = fixture
+        .agent("worker", "GET", "/gateway/services", None)
+        .await;
+    let first_timed_token = first_timed_view.json()["authorized"]["forge"]["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let first_timed_header = format!("Authorization: Bearer {first_timed_token}\r\n");
+
+    let witness = spawn_origin_ok(fixture.origin.clone());
+    assert_eq!(
+        fixture
+            .request(
+                "worker",
+                fixture.address,
+                "POST",
+                "/repos/acme/demo/pulls",
+                &first_timed_header
+            )
+            .await
+            .status,
+        200,
+        "first-time timed bind_credential approval must activate immediately without revision mismatch"
+    );
+    witness.await.unwrap();
+
+    let expired_first_timed = fixture
+        .source()
+        .replace(&first_timed_exp, "2020-01-01T00:00:00Z");
+    assert_ne!(expired_first_timed, fixture.source());
+    fs::write(fixture.root.path().join("policy.toml"), expired_first_timed).unwrap();
+    let fixture = restart(fixture).await;
+    assert_eq!(
+        fixture
+            .request(
+                "worker",
+                fixture.address,
+                "POST",
+                "/repos/acme/demo/pulls",
+                &first_timed_header
+            )
+            .await
+            .status,
+        403,
+        "expired first-time timed bind_credential grant must be denied"
+    );
+    fixture.stop().await;
+}
+
 #[path = "native_operator_cli/follow.rs"]
 mod follow;

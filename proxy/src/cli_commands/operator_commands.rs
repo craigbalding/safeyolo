@@ -575,7 +575,12 @@ fn default_option_for_until(preview: &Value) -> Option<String> {
     }
     let candidates: Vec<&str> = available
         .into_iter()
-        .filter(|id| !matches!(*id, "run" | "delegated_once" | "once" | "session"))
+        .filter(|id| {
+            !matches!(
+                *id,
+                "run" | "delegated_once" | "once" | "session" | "bind_only"
+            )
+        })
         .collect();
     (candidates.len() == 1).then(|| candidates[0].to_owned())
 }

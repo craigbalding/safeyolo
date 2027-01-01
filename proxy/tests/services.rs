@@ -30,6 +30,7 @@ fn token(service: &str, capability: &str) -> TokenBinding {
         agent: "alice".into(),
         service: service.into(),
         capability: capability.into(),
+        extra_capabilities: Vec::new(),
         vault_token: "synthetic-credential-ref".into(),
         account: "test-account".into(),
     }

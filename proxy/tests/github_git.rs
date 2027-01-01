@@ -33,6 +33,7 @@ fn select(
         agent: json!("alice"),
         service: json!("github-git"),
         capability: json!(capability),
+        extra_capabilities: Vec::new(),
         vault_token: json!("host-pat"),
         account: json!("owned"),
     };

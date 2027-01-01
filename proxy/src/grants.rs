@@ -103,6 +103,13 @@ pub struct Grant {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_binding: Option<crate::coord_rooms::work::WorkBinding>,
 }
+
+#[derive(Debug, Clone)]
+pub(crate) struct BindingServiceAuthorization {
+    pub credential: String,
+    pub host: String,
+    pub endpoints: Option<serde_json::Map<String, serde_json::Value>>,
+}
 impl Grant {
     pub fn is_expired(&self, now: OffsetDateTime) -> bool {
         if self.scope == GrantScope::Remembered && self.expires == "never" {
@@ -1059,7 +1066,7 @@ impl Store {
             Option<PublishedGrants>,
         ) -> std::result::Result<(), String>,
     ) -> Result<BindingAddition> {
-        self.approve_binding_record(binding, contract, now, None, activate)
+        self.approve_binding_record(binding, contract, now, None, None, activate)
     }
 
     pub(crate) fn approve_pending_binding(
@@ -1068,6 +1075,7 @@ impl Store {
         contract: &ContractTemplate,
         state: &crate::RuntimeState,
         pending: &mut crate::approvals::pending::Record,
+        authorize: Option<BindingServiceAuthorization>,
         activate: impl FnMut(
             &str,
             PolicyActivation,
@@ -1079,6 +1087,7 @@ impl Store {
             contract,
             OffsetDateTime::now_utc(),
             Some((state, pending)),
+            authorize,
             activate,
         )
     }
@@ -1089,6 +1098,7 @@ impl Store {
         contract: &ContractTemplate,
         now: OffsetDateTime,
         approval: Option<(&crate::RuntimeState, &mut crate::approvals::pending::Record)>,
+        authorize: Option<BindingServiceAuthorization>,
         activate: impl FnMut(
             &str,
             PolicyActivation,
@@ -1120,6 +1130,22 @@ impl Store {
                     }
                     pending.result = serde_json::json!({"binding_id":record.binding.binding_id,
                         "agent":record.binding.agent,"service":record.binding.service,"capability":record.binding.capability});
+                    if let Some(auth) = &authorize {
+                        let capabilities = crate::services::add_service_capability_to_document(
+                            document,
+                            &record.binding.agent,
+                            &record.binding.service,
+                            &record.binding.capability,
+                            &auth.credential,
+                            "agent",
+                            &auth.host,
+                            auth.endpoints.as_ref(),
+                        )
+                        .map_err(|error| invalid(error.to_string()))?;
+                        pending.result["authorized_capability"] =
+                            serde_json::json!(record.binding.capability);
+                        pending.result["capabilities"] = serde_json::json!(capabilities);
+                    }
                     crate::approvals::pending::save_receipt(document, pending)?;
                 }
                 let binding = &record.binding;

@@ -1629,6 +1629,7 @@ json.dump(outputs,sys.stdout)
                     agent: "alice".into(),
                     service: "forge".into(),
                     capability: "reader".into(),
+                    extra_capabilities: Vec::new(),
                     vault_token: String::new().into(),
                     account: "agent".into(),
                 },

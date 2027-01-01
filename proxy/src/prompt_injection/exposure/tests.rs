@@ -164,6 +164,7 @@ fn real_claude_catalog_selection_identifies_only_authenticated_messages() {
         agent: "alice".into(),
         service: "claude".into(),
         capability: "inference".into(),
+        extra_capabilities: Vec::new(),
         vault_token: "synthetic-reference".into(),
         account: "operator".into(),
     };

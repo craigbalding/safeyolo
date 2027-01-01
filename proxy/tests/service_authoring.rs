@@ -158,6 +158,7 @@ fn loader_rejects_a_mapping_shadowed_by_an_operation_outside_the_approved_select
         agent: json!("fixture-agent"),
         service: json!(service.name),
         capability: json!("describe_job"),
+        extra_capabilities: Vec::new(),
         vault_token: json!("synthetic-credential-reference"),
         account: json!("fixture"),
     };
@@ -744,6 +745,7 @@ fn effect_models_grant_no_routes_and_unknown_identity_adds_no_denial() {
             agent: json!("fixture-agent"),
             service: json!(with_model.name),
             capability: json!(capability),
+            extra_capabilities: Vec::new(),
             vault_token: json!("synthetic-credential-reference"),
             account: json!("fixture"),
         };

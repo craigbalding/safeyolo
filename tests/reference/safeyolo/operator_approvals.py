@@ -42,9 +42,15 @@ def _approve_gateway(event: dict, api: AdminAPI, credential: str | None) -> str:
     if kind == "service_authorize":
         options = [option["id"] for option in current["options"]
                    if option.get("parameters", {}).get("credential") == (credential or "")]
+    elif kind == "contract_binding":
+        if credential:
+            options = [option["id"] for option in current["options"]
+                       if option["id"] == f"bind_credential:{credential}"]
+        else:
+            options = [option["id"] for option in current["options"]
+                       if option["id"] in {"persistent", "bind_only"}]
     else:
-        selected = "persistent" if kind == "contract_binding" else "once"
-        options = [option["id"] for option in current["options"] if option["id"] == selected]
+        options = [option["id"] for option in current["options"] if option["id"] == "once"]
     if len(options) != 1:
         raise ApprovalActionError("Gateway approval does not offer the selected credential or lifetime")
     resolved = api.resolve_approval(current["approval_id"], "approve", option=options[0])

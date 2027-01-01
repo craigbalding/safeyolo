@@ -215,294 +215,315 @@ fn project(
         .iter()
         .filter(|token| token.agent == agent && token.service == service.name)
     {
-        let Some(capability) = token
-            .capability
-            .as_str()
-            .and_then(|name| service.capabilities.get(name))
-        else {
-            continue;
-        };
-        // Derived credentials retain their run-bound authorization at this boundary.
-        let current_token = snapshot.canonical["token_map"]
-            .as_object()
-            .into_iter()
-            .flat_map(|tokens| tokens.values())
-            .any(|entry| {
-                entry["agent"] == agent
-                    && entry["service"] == service.name
-                    && entry["capability"] == capability.name
-                    && entry
-                        .get("expires_at")
-                        .and_then(Value::as_str)
-                        .is_none_or(|exp| !crate::policy::delegation::expired(Some(exp)))
-                    && entry.get("delegated").is_none_or(|encoded| {
-                        encoded.as_str().is_some_and(|encoded| {
-                            serde_json::from_str::<crate::policy::delegation::IssuedAccess>(encoded)
-                                .is_ok_and(|issued| {
-                                    if include_candidate {
-                                        issued.active(policy)
-                                    } else {
-                                        issued.source_applicable(policy)
-                                    }
-                                })
+        let token_key = token.token.expose_secret();
+        let entry = &snapshot.canonical["token_map"][token_key];
+        let token_live = entry["agent"] == agent
+            && entry["service"] == service.name
+            && entry
+                .get("expires_at")
+                .and_then(Value::as_str)
+                .is_none_or(|exp| !crate::policy::delegation::expired(Some(exp)))
+            && entry.get("work_binding").is_none_or(|raw| {
+                serde_json::from_value::<crate::coord_rooms::work::WorkBinding>(raw.clone())
+                    .is_ok_and(|binding| binding.is_active(policy))
+            })
+            && entry.get("delegated").is_none_or(|encoded| {
+                encoded.as_str().is_some_and(|encoded| {
+                    serde_json::from_str::<crate::policy::delegation::IssuedAccess>(encoded)
+                        .is_ok_and(|issued| {
+                            if include_candidate {
+                                issued.active(policy)
+                            } else {
+                                issued.source_applicable(policy)
+                            }
                         })
-                    })
+                })
             });
-        if !current_token {
+        if !token_live {
             continue;
         }
-        let mut bindings: Vec<Option<&crate::contracts::ContractBinding>> = snapshot
-            .contracts
-            .iter()
-            .filter(|binding| {
-                binding.agent == agent
-                    && binding.service == service.name
-                    && binding.capability == capability.name
-            })
-            .map(Some)
-            .collect();
-        bindings.extend(
-            snapshot
-                .delegated_contracts
+        let mut cap_names: Vec<&str> = token.capabilities();
+        if entry.get("delegated").is_none() {
+            for (cb, issued) in &snapshot.delegated_contracts {
+                if cb.agent == agent
+                    && cb.service == service.name
+                    && issued.action["authorize_capability"] == true
+                    && (if include_candidate {
+                        issued.active(policy)
+                    } else {
+                        issued.source_applicable(policy)
+                    })
+                    && !cap_names.contains(&cb.capability.as_str())
+                {
+                    cap_names.push(cb.capability.as_str());
+                }
+            }
+        }
+        for cap_name in cap_names {
+            let Some(capability) = service.capabilities.get(cap_name) else {
+                continue;
+            };
+            let mut bindings: Vec<Option<&crate::contracts::ContractBinding>> = snapshot
+                .contracts
                 .iter()
-                .filter(|(binding, issued)| {
+                .filter(|binding| {
                     binding.agent == agent
                         && binding.service == service.name
                         && binding.capability == capability.name
-                        && (if include_candidate {
-                            issued.active(policy)
-                        } else {
-                            issued.source_applicable(policy)
-                        })
                 })
-                .map(|(binding, _)| Some(binding)),
-        );
-        if bindings.is_empty() {
-            bindings.push(None);
-        }
-        if capability.contract.is_none() {
-            bindings = vec![None];
-        }
-        for binding in bindings {
-            let routes = super::super::compile_routes(
-                service,
-                token,
-                &binding.into_iter().cloned().collect::<Vec<_>>(),
-            );
-            let derived = binding.is_some_and(|binding| {
+                .map(Some)
+                .collect();
+            bindings.extend(
                 snapshot
                     .delegated_contracts
                     .iter()
-                    .any(|(derived, _)| std::ptr::eq(binding, derived))
-            });
-            let scoped = derived.then(|| policy.with_gateway_routes(&routes));
-            let effective = scoped.as_ref().unwrap_or(policy);
-            for (name, operation) in &model.operations {
-                let enforced = capability
-                    .contract
-                    .as_ref()
-                    .filter(|contract| contract.is_grantable());
-                let enforcement_entry = model.enforcement.iter().find(|(_, mapping)| {
-                    mapping.capability == capability.name && mapping.operation == *name
-                });
-                let contract_op_name = enforcement_entry
-                    .map(|(_, mapping)| mapping.contract_operation_name())
-                    .unwrap_or(name.as_str());
-                let contract_operation = enforced.and_then(|contract| {
-                    contract
-                        .grantable_operations()
-                        .find(|op| op.name == contract_op_name)
-                });
-                if enforced.is_some() && contract_operation.is_none() {
-                    continue;
-                }
-                let bound_path = if enforced.is_some() {
-                    routes
-                        .iter()
-                        .find(|route| {
-                            route.methods.contains(&operation.method)
-                                && contract_operation.is_some_and(|op| {
-                                    op.resolved_path(&binding.map_or_else(Map::new, |binding| {
-                                        binding.bound_values.clone()
-                                    }))
-                                    .as_deref()
-                                        == Some(&route.path)
-                                })
-                        })
-                        .map(|route| route.path.clone())
-                } else {
-                    None
-                };
-                if enforced.is_some() && bound_path.is_none() {
-                    continue;
-                }
-                let enforcement = enforcement_entry.map(|(name, _)| name.clone());
-                let request = GatewayRequest {
-                    agent,
-                    service: &service.name,
-                    capability: &capability.name,
-                    method: &operation.method,
-                    path: "",
-                };
-                let (mut patterns, mut unresolved_paths) = effective.gateway_path_patterns(request);
-                patterns.extend(policy.risk_path_patterns());
-                patterns.extend(service.risky_routes.iter().map(|route| route.path.clone()));
-                if derived {
-                    let (independent, unresolved) = policy.gateway_path_patterns(request);
-                    patterns.extend(independent);
-                    unresolved_paths |= unresolved;
-                }
-                // A known candidate job also partitions the other operations on
-                // that declared resource. This can prove overlap through a
-                // complex policy selector without interpreting that selector or
-                // treating unresolved remainder regions as known authority.
-                patterns.extend(
-                    candidate_scopes
-                        .iter()
-                        .map(|scopes| scope_path(operation, scopes)),
-                );
-                let relevant: Vec<_> = grants
-                    .iter()
-                    .filter(|grant| {
-                        grant.method.eq_ignore_ascii_case(&operation.method)
-                            && grant.delegated.as_ref().is_some_and(|encoded| {
-                                serde_json::from_str::<crate::policy::delegation::IssuedAccess>(
-                                    encoded,
-                                )
-                                .is_ok_and(|issued| {
-                                    issued.action["route_exception"] == true
-                                        && issued.action["capability"] == capability.name
-                                        && issued.action["binding_id"].as_str()
-                                            == binding.map(|binding| binding.binding_id.as_str())
-                                        && ((!include_candidate
-                                            && snapshot.canonical["host_map"]
-                                                .get(issued.action["host"].as_str().unwrap_or(""))
-                                                == Some(&json!(service.name)))
-                                            || issued.action["host"] == action["host"]
-                                                && issued.action["port"] == action["port"]
-                                                && issued.action["scheme"] == action["scheme"])
-                                        && issued.action["credential"] == token.vault_token
-                                        && issued.action["account"] == token.account
-                                })
+                    .filter(|(binding, issued)| {
+                        binding.agent == agent
+                            && binding.service == service.name
+                            && binding.capability == capability.name
+                            && (if include_candidate {
+                                issued.active(policy)
+                            } else {
+                                issued.source_applicable(policy)
                             })
                     })
-                    .collect();
-                patterns.extend(relevant.iter().map(|grant| grant.path.clone()));
-                let candidate = include_candidate
-                    && capability.name == action["capability"]
-                    && operation.method == action["method"]
-                    && binding.map(|binding| binding.binding_id.as_str())
-                        == action["binding_id"].as_str();
-                if candidate {
-                    patterns.push(action["path"].as_str().unwrap_or("").into());
-                }
-                let (cells, unknown) = cells(operation, &patterns, bound_path.as_deref());
-                let unknown = unknown || unresolved_paths;
-                if unknown {
-                    gaps.push("The route partition has incomplete pattern coverage or reached its work budget; additional authority is unknown.".into());
-                }
-                for (path, path_arguments) in cells {
-                    let original = policy.evaluate_gateway_request(GatewayRequest {
-                        path: &path,
-                        ..request
+                    .map(|(binding, _)| Some(binding)),
+            );
+            if bindings.is_empty() {
+                bindings.push(None);
+            }
+            if capability.contract.is_none() {
+                bindings = vec![None];
+            }
+            for binding in bindings {
+                let mut capability_token = token.clone();
+                capability_token.capability = json!(capability.name);
+                capability_token.extra_capabilities.clear();
+                let routes = super::super::compile_routes(
+                    service,
+                    &capability_token,
+                    &binding.into_iter().cloned().collect::<Vec<_>>(),
+                );
+                let derived = binding.is_some_and(|binding| {
+                    snapshot
+                        .delegated_contracts
+                        .iter()
+                        .any(|(derived, _)| std::ptr::eq(binding, derived))
+                });
+                let scoped = derived.then(|| policy.with_gateway_routes(&routes));
+                let effective = scoped.as_ref().unwrap_or(policy);
+                for (name, operation) in &model.operations {
+                    let enforced = capability
+                        .contract
+                        .as_ref()
+                        .filter(|contract| contract.is_grantable());
+                    let enforcement_entry = model.enforcement.iter().find(|(_, mapping)| {
+                        mapping.capability == capability.name && mapping.operation == *name
                     });
-                    if derived
-                        && original.matched_resource.is_some()
-                        && original.effect != Effect::Allow
-                    {
+                    let contract_op_name = enforcement_entry
+                        .map(|(_, mapping)| mapping.contract_operation_name())
+                        .unwrap_or(name.as_str());
+                    let contract_operation = enforced.and_then(|contract| {
+                        contract
+                            .grantable_operations()
+                            .find(|op| op.name == contract_op_name)
+                    });
+                    if enforced.is_some() && contract_operation.is_none() {
                         continue;
                     }
-                    let decision = effective.evaluate_gateway_request(GatewayRequest {
-                        path: &path,
-                        ..request
-                    });
-                    if decision.matched_resource.is_some() && decision.effect != Effect::Allow {
-                        continue;
-                    }
-                    let temporary = relevant.iter().find(|grant| {
-                        if grant.literal_path {
-                            grant.path == path
-                        } else {
-                            super::super::resource_matches(&path, &grant.path)
-                        }
-                    });
-                    let is_candidate = candidate && action["path"] == path;
-                    if is_candidate {
-                        candidate_modeled = true;
-                    }
-                    if decision.effect != Effect::Allow
-                        && temporary.is_none()
-                        && !is_candidate
-                        && !unknown
-                    {
-                        continue;
-                    }
-                    let mut unresolved = Vec::new();
-                    if unknown
-                        && path_arguments
-                            .values()
-                            .any(|scope| !matches!(scope, Scope::Known { .. }))
-                    {
-                        unresolved.push("The effective path policy contains a pattern outside the evaluator's literal/whole-segment/tail-wildcard partition. Authority in this region is unresolved.".into());
-                    }
-                    if enforced.is_some() && enforcement.is_none() {
-                        unresolved.push("This contract operation has no reviewed semantic enforcement mapping; its parameter restrictions cannot be attributed to the effect model.".into());
-                    }
-                    let source = if decision.effect == Effect::Allow {
-                        "baseline"
-                    } else if is_candidate {
-                        "candidate"
+                    let bound_path = if enforced.is_some() {
+                        routes
+                            .iter()
+                            .find(|route| {
+                                route.methods.contains(&operation.method)
+                                    && contract_operation.is_some_and(|op| {
+                                        op.resolved_path(
+                                            &binding.map_or_else(Map::new, |binding| {
+                                                binding.bound_values.clone()
+                                            }),
+                                        )
+                                        .as_deref()
+                                            == Some(&route.path)
+                                    })
+                            })
+                            .map(|route| route.path.clone())
                     } else {
-                        temporary.map_or("unresolved", |grant| &grant.grant_id)
+                        None
                     };
-                    let id = format!(
-                        "{source}:{}/{}:{name}:{}:{}",
-                        capability.name,
-                        binding.map_or("", |binding| binding.binding_id.as_str()),
-                        crate::approvals::pending::digest(&json!(path_arguments)),
-                        crate::approvals::pending::digest(&json!([
-                            token.account,
-                            token.vault_token
-                        ]))
-                    );
-                    let permission = Permission {
-                        native_arguments: BTreeMap::new(),
-                        id,
-                        operation: name.clone(),
-                        enforcement: enforced.and(enforcement.clone()),
-                        bindings: if enforced.is_some() && enforcement.is_some() {
-                            binding.map_or_else(Map::new, |binding| binding.bound_values.clone())
-                        } else {
-                            Map::new()
-                        },
-                        path_arguments,
-                        unresolved,
-                        proposed: is_candidate
-                            && decision.effect != Effect::Allow
-                            && temporary.is_none(),
-                    };
-                    let mut permission_action = action.clone();
-                    permission_action["method"] = json!(operation.method);
-                    permission_action["path"] = json!(path);
-                    permission_action["account"] = json!(token.account);
-                    let direct = model.assess(service, std::slice::from_ref(&permission))?;
-                    let risk =
-                        risk_decision(policy, service, &permission_action, &direct.enables());
-                    // A denied route is not baseline authority. Keep the
-                    // candidate so its own prohibited effects remain visible.
-                    // An unresolved partition cannot establish a whole-region
-                    // denial from its representative alone.
-                    if !is_candidate
-                        && permission.unresolved.is_empty()
-                        && !matches!(risk.effect, Effect::Allow | Effect::Prompt)
-                    {
+                    if enforced.is_some() && bound_path.is_none() {
                         continue;
                     }
-                    if is_candidate {
-                        candidate_permissions.insert(permission.id.clone());
+                    let enforcement = enforcement_entry.map(|(name, _)| name.clone());
+                    let request = GatewayRequest {
+                        agent,
+                        service: &service.name,
+                        capability: &capability.name,
+                        method: &operation.method,
+                        path: "",
+                    };
+                    let (mut patterns, mut unresolved_paths) =
+                        effective.gateway_path_patterns(request);
+                    patterns.extend(policy.risk_path_patterns());
+                    patterns.extend(service.risky_routes.iter().map(|route| route.path.clone()));
+                    if derived {
+                        let (independent, unresolved) = policy.gateway_path_patterns(request);
+                        patterns.extend(independent);
+                        unresolved_paths |= unresolved;
                     }
-                    actions.insert(permission.id.clone(), permission_action);
-                    permissions.push(permission);
+                    // A known candidate job also partitions the other operations on
+                    // that declared resource. This can prove overlap through a
+                    // complex policy selector without interpreting that selector or
+                    // treating unresolved remainder regions as known authority.
+                    patterns.extend(
+                        candidate_scopes
+                            .iter()
+                            .map(|scopes| scope_path(operation, scopes)),
+                    );
+                    let relevant: Vec<_> = grants
+                        .iter()
+                        .filter(|grant| {
+                            grant.method.eq_ignore_ascii_case(&operation.method)
+                                && grant.delegated.as_ref().is_some_and(|encoded| {
+                                    serde_json::from_str::<crate::policy::delegation::IssuedAccess>(
+                                        encoded,
+                                    )
+                                    .is_ok_and(|issued| {
+                                        issued.action["route_exception"] == true
+                                            && issued.action["capability"] == capability.name
+                                            && issued.action["binding_id"].as_str()
+                                                == binding
+                                                    .map(|binding| binding.binding_id.as_str())
+                                            && ((!include_candidate
+                                                && snapshot.canonical["host_map"].get(
+                                                    issued.action["host"].as_str().unwrap_or(""),
+                                                ) == Some(&json!(service.name)))
+                                                || issued.action["host"] == action["host"]
+                                                    && issued.action["port"] == action["port"]
+                                                    && issued.action["scheme"] == action["scheme"])
+                                            && issued.action["credential"] == token.vault_token
+                                            && issued.action["account"] == token.account
+                                    })
+                                })
+                        })
+                        .collect();
+                    patterns.extend(relevant.iter().map(|grant| grant.path.clone()));
+                    let candidate = include_candidate
+                        && capability.name == action["capability"]
+                        && operation.method == action["method"]
+                        && binding.map(|binding| binding.binding_id.as_str())
+                            == action["binding_id"].as_str();
+                    if candidate {
+                        patterns.push(action["path"].as_str().unwrap_or("").into());
+                    }
+                    let (cells, unknown) = cells(operation, &patterns, bound_path.as_deref());
+                    let unknown = unknown || unresolved_paths;
+                    if unknown {
+                        gaps.push("The route partition has incomplete pattern coverage or reached its work budget; additional authority is unknown.".into());
+                    }
+                    for (path, path_arguments) in cells {
+                        let original = policy.evaluate_gateway_request(GatewayRequest {
+                            path: &path,
+                            ..request
+                        });
+                        if derived
+                            && original.matched_resource.is_some()
+                            && original.effect != Effect::Allow
+                        {
+                            continue;
+                        }
+                        let decision = effective.evaluate_gateway_request(GatewayRequest {
+                            path: &path,
+                            ..request
+                        });
+                        if decision.matched_resource.is_some() && decision.effect != Effect::Allow {
+                            continue;
+                        }
+                        let temporary = relevant.iter().find(|grant| {
+                            if grant.literal_path {
+                                grant.path == path
+                            } else {
+                                super::super::resource_matches(&path, &grant.path)
+                            }
+                        });
+                        let is_candidate = candidate && action["path"] == path;
+                        if is_candidate {
+                            candidate_modeled = true;
+                        }
+                        if decision.effect != Effect::Allow
+                            && temporary.is_none()
+                            && !is_candidate
+                            && !unknown
+                        {
+                            continue;
+                        }
+                        let mut unresolved = Vec::new();
+                        if unknown
+                            && path_arguments
+                                .values()
+                                .any(|scope| !matches!(scope, Scope::Known { .. }))
+                        {
+                            unresolved.push("The effective path policy contains a pattern outside the evaluator's literal/whole-segment/tail-wildcard partition. Authority in this region is unresolved.".into());
+                        }
+                        if enforced.is_some() && enforcement.is_none() {
+                            unresolved.push("This contract operation has no reviewed semantic enforcement mapping; its parameter restrictions cannot be attributed to the effect model.".into());
+                        }
+                        let source = if decision.effect == Effect::Allow {
+                            "baseline"
+                        } else if is_candidate {
+                            "candidate"
+                        } else {
+                            temporary.map_or("unresolved", |grant| &grant.grant_id)
+                        };
+                        let id = format!(
+                            "{source}:{}/{}:{name}:{}:{}",
+                            capability.name,
+                            binding.map_or("", |binding| binding.binding_id.as_str()),
+                            crate::approvals::pending::digest(&json!(path_arguments)),
+                            crate::approvals::pending::digest(&json!([
+                                token.account,
+                                token.vault_token
+                            ]))
+                        );
+                        let permission = Permission {
+                            native_arguments: BTreeMap::new(),
+                            id,
+                            operation: name.clone(),
+                            enforcement: enforced.and(enforcement.clone()),
+                            bindings: if enforced.is_some() && enforcement.is_some() {
+                                binding
+                                    .map_or_else(Map::new, |binding| binding.bound_values.clone())
+                            } else {
+                                Map::new()
+                            },
+                            path_arguments,
+                            unresolved,
+                            proposed: is_candidate
+                                && decision.effect != Effect::Allow
+                                && temporary.is_none(),
+                        };
+                        let mut permission_action = action.clone();
+                        permission_action["method"] = json!(operation.method);
+                        permission_action["path"] = json!(path);
+                        permission_action["account"] = json!(token.account);
+                        let direct = model.assess(service, std::slice::from_ref(&permission))?;
+                        let risk =
+                            risk_decision(policy, service, &permission_action, &direct.enables());
+                        // A denied route is not baseline authority. Keep the
+                        // candidate so its own prohibited effects remain visible.
+                        // An unresolved partition cannot establish a whole-region
+                        // denial from its representative alone.
+                        if !is_candidate
+                            && permission.unresolved.is_empty()
+                            && !matches!(risk.effect, Effect::Allow | Effect::Prompt)
+                        {
+                            continue;
+                        }
+                        if is_candidate {
+                            candidate_permissions.insert(permission.id.clone());
+                        }
+                        actions.insert(permission.id.clone(), permission_action);
+                        permissions.push(permission);
+                    }
                 }
             }
         }

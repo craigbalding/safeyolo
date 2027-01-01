@@ -764,6 +764,7 @@ fn existing_service_selection_and_credential_guard_see_the_injected_secret() {
         agent: "alice".into(),
         service: "demo".into(),
         capability: "reader".into(),
+        extra_capabilities: Vec::new(),
         vault_token: "demo-key".into(),
         account: "operator".into(),
     };

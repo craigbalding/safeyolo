@@ -2779,6 +2779,16 @@ fn gateway_response(
     request_id: &str,
     trace: Option<&crate::request_trace::TraceHook>,
 ) -> Result<Response<Body>, Error> {
+    gateway_response_with_detail(status, code, None, request_id, trace)
+}
+
+fn gateway_response_with_detail(
+    status: u16,
+    code: &str,
+    detail: Option<&str>,
+    request_id: &str,
+    trace: Option<&crate::request_trace::TraceHook>,
+) -> Result<Response<Body>, Error> {
     if let Some(trace) = trace {
         if status >= 500 {
             trace.error("GatewayError");
@@ -2787,14 +2797,17 @@ fn gateway_response(
         }
     }
     let status = StatusCode::from_u16(status)?;
+    let body = if let Some(detail) = detail {
+        json!({"error": code, "detail": detail, "addon": "service-gateway"})
+    } else {
+        json!({"error": code, "addon": "service-gateway"})
+    };
     let mut response = Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, "application/json")
         .header("x-blocked-by", "service-gateway")
         .header("x-safeyolo-request-id", request_id)
-        .body(full(
-            json!({"error":code,"addon":"service-gateway"}).to_string(),
-        ))?;
+        .body(full(body.to_string()))?;
     let refusal = match (status.as_u16(), code) {
         (403, "GATEWAY_AUTH_REQUIRED") => Some("GATEWAY_AUTH_REQUIRED"),
         (403, "INVALID_TOKEN") => Some("INVALID_TOKEN"),
@@ -3550,8 +3563,19 @@ where
                     hook.evaluated("not_a_gateway_request", None);
                 }
             }
-            crate::services::GatewayDecision::Deny { status, code, .. } => {
-                let reply = gateway_response(status, &code, request_id, gateway_trace.as_ref())?;
+            crate::services::GatewayDecision::Deny {
+                status,
+                code,
+                detail,
+                ..
+            } => {
+                let reply = gateway_response_with_detail(
+                    status,
+                    &code,
+                    detail.as_deref(),
+                    request_id,
+                    gateway_trace.as_ref(),
+                )?;
                 return Ok(ServiceGatewayStep::Reply(prior_block(reply), "deny".into()));
             }
             crate::services::GatewayDecision::Compatibility { .. } => {
