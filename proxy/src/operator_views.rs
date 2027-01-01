@@ -96,6 +96,17 @@ pub async fn resolve_preview(
     agent: Option<&str>,
     option: Option<&str>,
 ) -> Result<Value, Error> {
+    resolve_preview_with_expiry(root, inspected, decision, agent, option, None).await
+}
+
+pub async fn resolve_preview_with_expiry(
+    root: &Path,
+    inspected: &Value,
+    decision: &str,
+    agent: Option<&str>,
+    option: Option<&str>,
+    expires_at: Option<&str>,
+) -> Result<Value, Error> {
     let id = inspected
         .get("approval_id")
         .unwrap_or(&inspected["request_id"])
@@ -139,6 +150,9 @@ pub async fn resolve_preview(
     }
     if let Some(option) = option {
         input["option"] = json!(option);
+    }
+    if let Some(expires_at) = expires_at {
+        input["expires_at"] = json!(expires_at);
     }
     let result = if inspected["action"]["kind"] == "operator_action" {
         native_client::admin(

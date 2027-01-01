@@ -5,6 +5,9 @@
 //! adopted `EffectModel::assess`), and approval `common_control` conflicts into
 //! one canonical `DecisionRecord` with resolved human principal names.
 
+mod approval;
+pub use approval::{assess_approval_explanation_record, assess_approval_record};
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 

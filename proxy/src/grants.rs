@@ -103,6 +103,9 @@ pub struct Grant {
 }
 impl Grant {
     pub fn is_expired(&self, now: OffsetDateTime) -> bool {
+        if self.scope == GrantScope::Remembered && self.expires == "never" {
+            return false;
+        }
         parse_expiry(&self.expires).is_none_or(|expires| now >= expires)
     }
     pub fn matches(&self, scope: RequestScope<'_>, now: OffsetDateTime) -> bool {
@@ -119,6 +122,13 @@ impl Grant {
 }
 fn is_false(value: &bool) -> bool {
     !value
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GrantExpiry {
+    #[default]
+    DefaultTtl,
+    Until(OffsetDateTime),
+    Permanent,
 }
 #[derive(Debug, Clone, Copy)]
 pub struct RequestScope<'a> {
@@ -861,12 +871,13 @@ impl Store {
             Option<PublishedGrants>,
         ) -> std::result::Result<(), String>,
     ) -> Result<GrantAddition> {
-        self.add_grant_record(request, now, None, activate)
+        self.add_grant_record(request, GrantExpiry::DefaultTtl, now, None, activate)
     }
 
-    pub(crate) fn add_approval_grant(
+    pub(crate) fn add_approval_grant_with_expiry(
         &self,
         request: GrantRequest,
+        expiry: GrantExpiry,
         now: OffsetDateTime,
         state: &crate::RuntimeState,
         record: &mut crate::approvals::pending::Record,
@@ -876,12 +887,13 @@ impl Store {
             Option<PublishedGrants>,
         ) -> std::result::Result<(), String>,
     ) -> Result<GrantAddition> {
-        self.add_grant_record(request, now, Some((state, record)), activate)
+        self.add_grant_record(request, expiry, now, Some((state, record)), activate)
     }
 
     fn add_grant_record(
         &self,
         request: GrantRequest,
+        expiry: GrantExpiry,
         now: OffsetDateTime,
         approval: Option<(&crate::RuntimeState, &mut crate::approvals::pending::Record)>,
         activate: impl FnMut(
@@ -913,9 +925,6 @@ impl Store {
                     record.status = "superseded".into();
                     return Err(invalid("approval is superseded; make a new request"));
                 }
-                let expires = now
-                    .checked_add(Duration::seconds(ttl_seconds))
-                    .ok_or_else(|| invalid("grant expiry overflow"))?;
                 let delegated = approval
                     .as_ref()
                     .and_then(|(_, record)| record.result.get("issued_access"))
@@ -928,6 +937,25 @@ impl Store {
                         serde_json::from_str::<crate::policy::delegation::IssuedAccess>(s).ok()
                     })
                     .and_then(|issued| issued.expires_at.as_deref().and_then(parse_expiry));
+                let expires = match (request.scope, expiry, delegated_expiry) {
+                    (GrantScope::Remembered, GrantExpiry::Permanent, None) => "never".to_owned(),
+                    (_, GrantExpiry::Permanent, Some(bound)) => timestamp(bound)?,
+                    (_, GrantExpiry::Until(until), bound) => {
+                        if until <= now {
+                            return Err(invalid("grant expiry must be in the future"));
+                        }
+                        timestamp(bound.map_or(until, |b| b.min(until)))?
+                    }
+                    (_, GrantExpiry::DefaultTtl, bound) => {
+                        let default_end = now
+                            .checked_add(Duration::seconds(ttl_seconds))
+                            .ok_or_else(|| invalid("grant expiry overflow"))?;
+                        timestamp(bound.map_or(default_end, |b| b.min(default_end)))?
+                    }
+                    (_, GrantExpiry::Permanent, None) => {
+                        return Err(invalid("only remembered grants can have no expiry"));
+                    }
+                };
                 let grant = Grant {
                     delegated,
                     grant_id: identifier("grt"),
@@ -938,9 +966,7 @@ impl Store {
                     literal_path: approval.is_some(),
                     scope: request.scope,
                     created: timestamp(now)?,
-                    expires: timestamp(
-                        delegated_expiry.map_or(expires, |bound| bound.min(expires)),
-                    )?,
+                    expires,
                 };
                 let persistence = if grant.scope == GrantScope::Session {
                     Persistence::SessionOnly
@@ -1348,6 +1374,12 @@ fn gateway_expiry_view(
     if grant.is_expired(now) {
         return None;
     }
+    if grant.scope == GrantScope::Remembered
+        && grant.expires == "never"
+        && grant.delegated.is_none()
+    {
+        return None;
+    }
     let mut end = parse_expiry(&grant.expires)?;
     if let Some(encoded) = &grant.delegated {
         let issued: crate::policy::delegation::IssuedAccess = serde_json::from_str(encoded).ok()?;
@@ -1380,6 +1412,7 @@ fn gateway_expiry_view(
                 serde_json::from_str::<crate::policy::delegation::IssuedAccess>(encoded).ok()
             })
             .map_or(u32::MAX, |issued| issued.max_extension(policy, end, now)),
+        created_at: parse_expiry(&grant.created).map(|created| created.unix_timestamp()),
         scope: Some(format!("{} {} {}", grant.service, grant.method, grant.path)),
     })
 }

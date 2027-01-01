@@ -229,6 +229,10 @@ fn project(
                 entry["agent"] == agent
                     && entry["service"] == service.name
                     && entry["capability"] == capability.name
+                    && entry
+                        .get("expires_at")
+                        .and_then(Value::as_str)
+                        .is_none_or(|exp| !crate::policy::delegation::expired(Some(exp)))
                     && entry.get("delegated").is_none_or(|encoded| {
                         encoded.as_str().is_some_and(|encoded| {
                             serde_json::from_str::<crate::policy::delegation::IssuedAccess>(encoded)

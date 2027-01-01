@@ -853,6 +853,7 @@ fn evaluate(
         credential,
         now_ms,
         recognized_credential,
+        request.identity.agent(),
         request.identity.run(),
     ) else {
         return failed();

@@ -19,7 +19,7 @@ pub mod circuit_runtime;
 pub use circuit_runtime::now as circuit_time;
 pub mod circuits;
 pub use safeyolo_observations::proxy_latency;
-pub use safeyolo_operator_cli::cli_spec;
+pub use safeyolo_operator_cli::{calendar_time, cli_spec};
 mod client_observations;
 pub mod codex_package;
 pub use safeyolo_coord_client::coding_client;

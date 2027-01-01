@@ -512,6 +512,11 @@ pub fn explain_view(
         );
         result["evidence"]["graph"] = json!("triage-desktop-preview");
     }
+    if let Ok(record_json) = serde_json::to_value(
+        crate::decision_assessment::assess_approval_explanation_record(policy, view),
+    ) {
+        result["decision_record"] = record_json;
+    }
     let mut event = Event::new(
         "admin.approval_explained",
         Kind::Admin,

@@ -725,6 +725,10 @@ impl GatewaySnapshot {
                 entry["agent"] == agent
                     && entry["service"] == service
                     && entry["capability"] == capability
+                    && entry
+                        .get("expires_at")
+                        .and_then(Value::as_str)
+                        .is_none_or(|exp| !crate::policy::delegation::expired(Some(exp)))
                     && entry.get("delegated").is_none_or(|encoded| {
                         encoded.as_str().is_some_and(|encoded| {
                             serde_json::from_str::<crate::policy::delegation::IssuedAccess>(encoded)
@@ -1038,7 +1042,13 @@ impl GatewaySnapshot {
                         .get("delegated")
                         .is_none()
             })
-            .is_some_and(|(binding, typed)| !typed.capability && binding.capability == capability)
+            .is_some_and(|(binding, typed)| {
+                !typed.capability
+                    && binding.capability == capability
+                    && !self.canonical["token_map"][binding.token.expose_secret()]["expires_at"]
+                        .as_str()
+                        .is_some_and(|exp| crate::policy::delegation::expired(Some(exp)))
+            })
     }
 
     pub fn compiled_routes(&self) -> &[CompiledRoute] {
@@ -1068,6 +1078,9 @@ impl GatewaySnapshot {
                     && binding.agent == agent
                     && binding.service == service
                     && binding.capability == capability
+                    && !self.canonical["token_map"][binding.token.expose_secret()]["expires_at"]
+                        .as_str()
+                        .is_some_and(|exp| crate::policy::delegation::expired(Some(exp)))
             })
             .map(|(binding, _)| binding.token.clone())
     }
@@ -1155,6 +1168,12 @@ impl GatewaySnapshot {
             .zip(&self.token_timestamps)
             .filter(|(binding, typed)| !typed.agent && binding.agent == agent)
         {
+            if self.canonical["token_map"][binding.token.expose_secret()]["expires_at"]
+                .as_str()
+                .is_some_and(|exp| crate::policy::delegation::expired(Some(exp)))
+            {
+                continue;
+            }
             // A datetime service key cannot be replaced by a same-spelled
             // ordinary string key in Python; it remains non-JSON in the map.
             if typed.service {
@@ -1354,10 +1373,18 @@ impl GatewaySnapshot {
         {
             return denied(503, "SERVICE_ENDPOINT_UNAVAILABLE");
         }
-        let issued = self
+        let extracted_token = self
             .registry
             .as_deref()
-            .and_then(|registry| extract_token(registry, &hosts, &request))
+            .and_then(|registry| extract_token(registry, &hosts, &request));
+        if let Some(token) = extracted_token.as_ref()
+            && self.canonical["token_map"][token.expose_secret()]["expires_at"]
+                .as_str()
+                .is_some_and(|exp| crate::policy::delegation::expired(Some(exp)))
+        {
+            return denied(403, "SERVICE_AUTHORIZATION_EXPIRED_OR_OUT_OF_SCOPE");
+        }
+        let issued = extracted_token
             .and_then(|token| {
                 self.canonical["token_map"][token.expose_secret()]["delegated"].as_str()
             })
@@ -1481,10 +1508,41 @@ impl GatewaySnapshot {
                 }
             }
         }
-        if let (GatewayDecision::Selected { credential }, Some(issued)) = (&mut decision, issued) {
+        if let (GatewayDecision::Selected { credential }, Some(issued)) =
+            (&mut decision, issued.as_ref())
+        {
             credential.authorization_binding = issued.action["credential_binding"]
                 .as_str()
                 .map(str::to_owned);
+        }
+        if let GatewayDecision::Selected { credential } = &decision
+            && issued.is_none()
+            && self.canonical["token_map"]
+                .as_object()
+                .is_some_and(|tokens| {
+                    let mut saw_matching = false;
+                    let mut any_active = false;
+                    for entry in tokens.values() {
+                        if entry["agent"] == credential.agent
+                            && entry["service"] == credential.service
+                            && entry["capability"] == credential.capability
+                            && entry.get("delegated").is_none()
+                        {
+                            saw_matching = true;
+                            if !entry
+                                .get("expires_at")
+                                .and_then(Value::as_str)
+                                .is_some_and(|exp| crate::policy::delegation::expired(Some(exp)))
+                            {
+                                any_active = true;
+                                break;
+                            }
+                        }
+                    }
+                    saw_matching && !any_active
+                })
+        {
+            return denied(403, "SERVICE_AUTHORIZATION_EXPIRED_OR_OUT_OF_SCOPE");
         }
         if matches!(decision, GatewayDecision::Selected { .. })
             && let Some(issue) = self.token_issue
@@ -1846,6 +1904,21 @@ fn compile_gateway_document(
                     binding.insert("capability".into(), capability);
                     binding.insert("token".into(), vault_token);
                     binding.insert("account".into(), account);
+                    if let Some(raw_exp) = config
+                        .as_object()
+                        .and_then(|fields| fields.get("expires_at"))
+                        .filter(|value| !value.is_null())
+                    {
+                        match raw_exp.as_str() {
+                            Some("") => {}
+                            Some(expires_at) => {
+                                binding.insert("expires_at".into(), expires_at.into());
+                            }
+                            None => {
+                                binding.insert("expires_at".into(), "invalid".into());
+                            }
+                        }
+                    }
                     tokens
                         .0
                         .as_object_mut()

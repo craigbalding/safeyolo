@@ -16,7 +16,8 @@ use safeyolo_proxy::{
     Error, host_platform, native_client, native_config,
     operator_views::{
         DecisionUnconfirmed, admin, configured_agents, encoded, publication_summary,
-        resolve_preview, safe, selected_agent, show_evidence_fields, text,
+        resolve_preview, resolve_preview_with_expiry, safe, selected_agent, show_evidence_fields,
+        text,
     },
 };
 
@@ -193,6 +194,7 @@ struct Options {
     token: Option<PathBuf>,
     reason: Option<String>,
     option: Option<String>,
+    until: Option<String>,
     delegation: Option<String>,
     files: Vec<PathBuf>,
     capture: Option<PathBuf>,
@@ -224,10 +226,10 @@ impl Options {
                 }
                 "--agent" | "-a" | "--factory" | "--helper" | "--filter" | "--lines" | "--tail"
                 | "-n" | "--offset" | "--socket" | "--token-file" | "--reason" | "--test"
-                | "--intent" | "--role" | "--expect" | "--option" | "--delegation" | "--file"
-                | "--instance" | "--runtime" | "--sandbox-run" | "--capture" | "--home"
-                | "--since" | "--initiator" | "--event" | "-e" | "--request-id" | "-r"
-                | "--severity" => {
+                | "--intent" | "--role" | "--expect" | "--option" | "--until" | "--delegation"
+                | "--file" | "--instance" | "--runtime" | "--sandbox-run" | "--capture"
+                | "--home" | "--since" | "--initiator" | "--event" | "-e" | "--request-id"
+                | "-r" | "--severity" => {
                     let value = args
                         .next()
                         .ok_or_else(|| format!("{arg} requires a value"))?;
@@ -254,6 +256,7 @@ impl Options {
                         "--token-file" => options.token = Some(value.into()),
                         "--reason" => options.reason = Some(value.clone()),
                         "--option" => options.option = Some(value.clone()),
+                        "--until" => options.until = Some(value.clone()),
                         "--delegation" => options.delegation = Some(value.clone()),
                         "--file" => options.files.push(value.into()),
                         "--capture" => options.capture = Some(value.into()),
@@ -405,32 +408,6 @@ fn show_context(view: &Value) -> Result<(), Error> {
     Ok(())
 }
 
-fn show_decision_evidence(view: &Value) {
-    for (label, field) in [
-        ("SafeYolo assessment (includes request data)", "assessment"),
-        ("Policy and reviewed guidance", "guidance"),
-        ("Assessment changed since request", "assessment_changed"),
-        ("Recorded outcome", "result"),
-        ("Selected option", "option"),
-    ] {
-        if let Some(value) = view.get(field).filter(|value| !value.is_null()) {
-            println!("{label}:");
-            let mut value = value.clone();
-            if field == "guidance"
-                && let Some(fields) = value.as_object_mut()
-            {
-                if fields.get("assessment") == view.get("assessment") {
-                    fields.remove("assessment");
-                }
-                if fields.get("alternatives") == view["assessment"].get("alternatives") {
-                    fields.remove("alternatives");
-                }
-            }
-            show_evidence_fields(&value, 2);
-        }
-    }
-}
-
 // Decision facts have no display-length cap. Supporting model inputs and
 // duplicate projections remain available through explain and explicit JSON.
 fn show_review_fact(label: &str, value: &Value) {
@@ -479,667 +456,6 @@ fn review_time(value: &Value) -> String {
         .unwrap_or_else(|| format!("unavailable (recorded timestamp: {value})"))
 }
 
-fn show_review_time(label: &str, value: &Value) {
-    if !value.is_null() {
-        println!("{label}: {} (UTC)", safe(&review_time(value)));
-    }
-}
-
-// Native effect summaries carry concrete JSON values inside explanatory prose.
-// Render those values with the existing field renderer, preserving every fact.
-fn show_execution_authority(value: &Value) {
-    let Some(mut remaining) = value.as_str() else {
-        return;
-    };
-    println!("    Execution authority statement:");
-    while let Some(start) = remaining.find(['{', '[']) {
-        let mut values =
-            serde_json::Deserializer::from_str(&remaining[start..]).into_iter::<Value>();
-        let Some(Ok(fact)) = values.next() else { break };
-        let prefix = remaining[..start]
-            .trim()
-            .trim_start_matches(". ")
-            .trim_end_matches(':');
-        let label = format!("      {prefix}");
-        if fact.as_array().is_some_and(|items| items.is_empty()) {
-            show_review_fact(&label, &json!("none declared"));
-        } else {
-            show_review_fact(&label, &fact);
-        }
-        remaining = &remaining[start + values.byte_offset()..];
-    }
-    if !matches!(remaining.trim(), "" | ".") {
-        println!("      {}", safe(remaining.trim()));
-    }
-}
-
-fn review_certificate(value: &Value) -> String {
-    match value.as_str() {
-        Some(pem) => {
-            let digest = ring::digest::digest(&ring::digest::SHA256, pem.as_bytes());
-            let hash = digest
-                .as_ref()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>();
-            format!("pinned certificate; SHA256 of PEM: {hash} (full certificate in explicit JSON)")
-        }
-        None => "no certificate recorded".into(),
-    }
-}
-
-fn show_host_operation_bounds(scope: &Value, definition: &Value) {
-    show_review_fact("    Allowed resources", &scope["resources"]);
-    show_review_fact("    Allowed argument values", &scope["arguments"]);
-    for (label, key) in [
-        ("Call limit", "calls"),
-        ("Concurrent job limit", "concurrent"),
-        ("Timeout (seconds)", "timeout_seconds"),
-        ("Output limit (bytes)", "output_bytes"),
-    ] {
-        show_review_fact(&format!("    {label}"), &scope["budgets"][key]);
-    }
-    let updates = &scope["updates"];
-    if !updates.is_null() {
-        println!("    Standing adoption permits:");
-        for (label, key) in [
-            ("Narrower operations", "allow_narrower"),
-            (
-                "Implementation replacements",
-                "allow_implementation_updates",
-            ),
-            ("Agent-written code", "allow_agent_code"),
-            ("Dependency allowance (bytes)", "agent_dependency_bytes"),
-        ] {
-            show_review_fact(&format!("      {label}"), &updates[key]);
-        }
-    }
-    let ceiling = updates.get("ceiling").unwrap_or(definition);
-    let execution = &ceiling["execution"];
-    for (label, value) in [
-        ("Target account / UID", &execution["identity"]["principal"]),
-        ("Target groups", &execution["identity"]["groups"]),
-        ("Executable", &execution["executable"]),
-        ("Arguments", &execution["argv"]),
-        ("Environment", &execution["environment"]),
-        ("Dependencies", &execution["dependencies"]),
-        ("Working directory", &execution["working_directory"]),
-        ("Read paths", &execution["filesystem"]["read"]),
-        ("Write paths", &execution["filesystem"]["write"]),
-        (
-            "Outbound destinations",
-            &execution["network"]["destinations"],
-        ),
-        ("Listeners", &execution["network"]["listeners"]),
-        ("IPC channels", &execution["network"]["ipc"]),
-        ("Broader native exceptions", &execution["broader"]),
-        ("Process and resource ceilings", &execution["resources"]),
-        ("Delegated services", &execution["delegated_services"]),
-        (
-            "Authored enforcement declarations (not a current observation)",
-            &ceiling["enforcement"],
-        ),
-        ("Declared program effects", &ceiling["effects"]),
-        ("Required checks", &ceiling["required_checks"]),
-        ("Grant checks", &scope["checks"]),
-    ] {
-        show_review_fact(&format!("    {label}"), value);
-    }
-}
-
-// Policy fields can contain JSON-encoded native definitions. Compare their
-// values too, so changing one grant does not print the complete target twice.
-fn show_policy_value_change(
-    path: &str,
-    before: &Value,
-    after: &Value,
-    native_definitions: &std::collections::BTreeSet<String>,
-) {
-    if before == after {
-        return;
-    }
-    let decoded = |value: &Value| {
-        value.as_str().and_then(|source| {
-            serde_json::from_str::<Value>(source)
-                .ok()
-                .filter(|value| value.is_object() || value.is_array())
-        })
-    };
-    let old = decoded(before);
-    let new = decoded(after);
-    let before = old.as_ref().unwrap_or(before);
-    let after = new.as_ref().unwrap_or(after);
-    if before.is_null() && native_definitions.contains(path) {
-        let kind = if path.starts_with("/host_bindings/") {
-            "binding"
-        } else {
-            "catalogue"
-        };
-        let name = path
-            .rsplit('/')
-            .next()
-            .unwrap_or(path)
-            .replace("~1", "/")
-            .replace("~0", "~");
-        println!(
-            "  Add host {kind} {}: selected authority and bounds below; complete definition in explicit details/JSON.",
-            safe(&name)
-        );
-        return;
-    }
-    if (before.is_object() && (after.is_object() || after.is_null()))
-        || (before.is_null() && after.is_object())
-    {
-        let empty = serde_json::Map::new();
-        let old = before.as_object().unwrap_or(&empty);
-        let new = after.as_object().unwrap_or(&empty);
-        let keys = old
-            .keys()
-            .chain(new.keys())
-            .collect::<std::collections::BTreeSet<_>>();
-        if keys.is_empty() {
-            println!("  {}: {before} -> {after}", safe(path));
-        }
-        for key in keys {
-            let key_path = format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"));
-            show_policy_value_change(
-                &key_path,
-                old.get(key).unwrap_or(&Value::Null),
-                new.get(key).unwrap_or(&Value::Null),
-                native_definitions,
-            );
-        }
-    } else if (before.is_array() && (after.is_array() || after.is_null()))
-        || (before.is_null() && after.is_array())
-    {
-        let empty = Vec::new();
-        let old = before.as_array().unwrap_or(&empty);
-        let new = after.as_array().unwrap_or(&empty);
-        if old.is_empty() && new.is_empty() {
-            println!("  {}: {before} -> {after}", safe(path));
-        }
-        for index in 0..old.len().max(new.len()) {
-            show_policy_value_change(
-                &format!("{path}/{index}"),
-                old.get(index).unwrap_or(&Value::Null),
-                new.get(index).unwrap_or(&Value::Null),
-                native_definitions,
-            );
-        }
-    } else {
-        println!("  {}", safe(path));
-        let render = |value: &Value| {
-            if path.ends_with("/certificate_pem") {
-                review_certificate(value)
-            } else if [
-                "/not_before",
-                "/expires_at",
-                "/valid_until",
-                "/enrolled_at",
-                "/observed_at",
-            ]
-            .iter()
-            .any(|key| path.ends_with(key))
-                && value.is_number()
-            {
-                format!("{} (UTC)", review_time(value))
-            } else {
-                value.to_string()
-            }
-        };
-        println!(
-            "    Before: {}",
-            safe(&if before.is_null() {
-                "absent".into()
-            } else {
-                render(before)
-            })
-        );
-        println!(
-            "    After: {}",
-            safe(&if after.is_null() {
-                "absent".into()
-            } else {
-                render(after)
-            })
-        );
-    }
-}
-
-fn show_policy_decision_summary(assessment: &Value) {
-    println!("SafeYolo policy assessment:");
-    show_review_fact("  Candidate valid", &assessment["valid"]);
-    let state = &assessment["current_state"];
-    for (label, key) in [
-        (
-            "Saved policy matches running policy",
-            "saved_matches_active",
-        ),
-        (
-            "Proposal base matches running policy",
-            "base_matches_active",
-        ),
-        ("Proposal base matches saved policy", "base_matches_saved"),
-        (
-            "Assessment inputs match running policy",
-            "captured_inputs_match_active",
-        ),
-    ] {
-        show_review_fact(&format!("  {label}"), &state[key]);
-    }
-    if let Some(ms) = state["observed_at_ms"].as_f64() {
-        show_review_time("  Policy observed at", &json!(ms / 1000.0));
-    }
-    show_review_fact("  Assessment basis", &state["assessment_inputs"]);
-    show_review_fact("  Decision revalidation", &state["final_revalidation"]);
-    for consequence in assessment["consequences"].as_array().into_iter().flatten() {
-        show_review_fact("  Consequence", &consequence["consequence"]);
-    }
-    println!("configured agents:");
-    show_evidence_fields(&assessment["configured_agents"], 2);
-    println!("Exact policy changes (parsed values; paths use JSON Pointer escaping):");
-    let native_definitions = assessment["host_operations"]["after"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|binding| binding["binding"].as_str())
-        .flat_map(|name| {
-            let name = name.replace('~', "~0").replace('/', "~1");
-            [
-                format!("/host_bindings/{name}"),
-                format!("/host_catalogues/{name}"),
-            ]
-        })
-        .collect::<std::collections::BTreeSet<_>>();
-    for change in assessment["structural_changes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
-        let path = change["path"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(|part| part.replace('~', "~0").replace('/', "~1"))
-            .collect::<Vec<_>>()
-            .join("/");
-        show_policy_value_change(
-            &format!("/{path}"),
-            &change["before"],
-            &change["after"],
-            &native_definitions,
-        );
-    }
-    // These are the existing deterministic owners' changed projections, not
-    // another assessment or a copy of their full before/after snapshots.
-    for key in ["effective", "services"] {
-        let report = &assessment[key];
-        show_policy_value_change(
-            key,
-            &report["before"],
-            &report["after"],
-            &native_definitions,
-        );
-        show_review_fact("  Limits", &report["limitations"]);
-    }
-    for case in assessment["network"]["cases"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
-        if case["before"] != case["after"] {
-            show_review_fact("  Network decision change", case);
-        }
-    }
-    show_review_fact(
-        "  Network assessment coverage",
-        &assessment["network"]["coverage"],
-    );
-    if assessment["network"]["truncated"] == true {
-        println!("  Network assessment is incomplete: its case budget was reached.");
-    }
-    println!("authority:");
-    for key in ["added", "removed", "warnings", "limitations"] {
-        show_review_fact(
-            &format!("  {}", key.replace('_', " ")),
-            &assessment["authority"][key],
-        );
-    }
-    for binding in assessment["host_operations"]["after"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
-        let previous = assessment["host_operations"]["before"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|old| old["binding"] == binding["binding"]);
-        if previous == Some(binding) {
-            continue;
-        }
-        println!("Proposed host authority:");
-        for key in [
-            "binding",
-            "target_id",
-            "issuer_id",
-            "grant_id",
-            "credential_custody",
-            "limitations",
-        ] {
-            show_review_fact(&format!("  {}", key.replace('_', " ")), &binding[key]);
-        }
-        let principal = &binding["principal"];
-        println!(
-            "  Authority recipient: agent {} ({}), run {}, task {}",
-            safe(text(&principal["run"]["agent"])),
-            safe(text(&principal["run"]["agent_id"])),
-            safe(text(&principal["run"]["run_id"])),
-            safe(text(&principal["task_id"]))
-        );
-        let endpoint = &binding["target_transport"];
-        match endpoint["transport"].as_str() {
-            Some("https") => {
-                println!(
-                    "  Target control channel: HTTPS to {}:{}",
-                    safe(text(&endpoint["host"])),
-                    endpoint["port"]
-                );
-                println!(
-                    "  Target trust: {}",
-                    review_certificate(&endpoint["certificate_pem"])
-                );
-                println!(
-                    "  Control-channel TLS does not establish application authentication or reachable audience."
-                );
-            }
-            Some("unix") => println!(
-                "  Target control channel: Unix socket {}; checked executor UID {}",
-                safe(text(&endpoint["socket"])),
-                endpoint["executor_uid"]
-            ),
-            _ => show_review_fact("  Target control channel (unrecognised)", endpoint),
-        }
-        show_review_fact(
-            "  Agent interpretation of intent (untrusted context)",
-            &binding["agent_interpretation_of_intent"],
-        );
-        let enforcement = &binding["recorded_target_network_enforcement"];
-        show_review_time(
-            "  Target enforcement recorded at",
-            &enforcement["enrolled_at"],
-        );
-        show_review_fact("  Target enforcement source", &enforcement["source"]);
-        show_review_fact(
-            "  Recorded network enforcement by operation",
-            &enforcement["operations"],
-        );
-        println!("  Service observations:");
-        for key in ["binding", "application", "audience_reach", "authentication"] {
-            show_review_fact(
-                &format!("    {}", key.replace('_', " ")),
-                &binding["service_readiness_and_reach"][key],
-            );
-        }
-        for key in ["not_before", "expires_at"] {
-            show_review_time(
-                &format!("  {}", key.replace('_', " ")),
-                &binding["full_grant"][key],
-            );
-        }
-        show_review_fact("  Permitted actions", &binding["full_grant"]["verbs"]);
-        if let Some(refresh) = binding["full_grant"]["allow_run_refresh"].as_bool() {
-            println!(
-                "  Covered run refresh: {}",
-                if refresh {
-                    "permitted for the same eligible agent, task and target; expiry and scope still apply"
-                } else {
-                    "not granted"
-                }
-            );
-        }
-        for (operation, scope) in binding["full_grant"]["operations"]
-            .as_object()
-            .into_iter()
-            .flatten()
-        {
-            println!("  Granted operation {}:", safe(operation));
-            show_host_operation_bounds(scope, &binding["target_ceiling"][operation]);
-        }
-        for family in binding["full_grant"]["families"]
-            .as_array()
-            .into_iter()
-            .flatten()
-        {
-            show_review_fact("  Standing operation prefix", &family["prefix"]);
-            show_review_fact("    Excluded operations", &family["excluded"]);
-            let same_operation = binding["full_grant"]["operations"]
-                .as_object()
-                .into_iter()
-                .flatten()
-                .find(|(_, scope)| *scope == &family["scope"] && scope["updates"].is_object());
-            if let Some((operation, _)) = same_operation {
-                println!(
-                    "    Same grant scope as operation {} above; authority for future operations is assessed below.",
-                    safe(operation)
-                );
-            } else {
-                show_host_operation_bounds(&family["scope"], &family["rule"]["ceiling"]);
-            }
-        }
-        let assessment = &binding["enforcement_and_effects"];
-        show_review_fact("  Native assessment", &assessment["status"]);
-        show_review_fact("  Reason", &assessment["reason"]);
-        show_review_time(
-            "  Authority valid until",
-            &assessment["authority_valid_until"],
-        );
-        let mut facts = std::collections::BTreeSet::new();
-        for kind in [
-            "effective_authority",
-            "standing_potential_authority",
-            "full_proposed_authority",
-        ] {
-            let authority = &assessment[kind];
-            if authority.is_null() {
-                continue;
-            }
-            println!("  {}:", kind.replace('_', " "));
-            for (label, model) in [
-                (
-                    "Native authority potential",
-                    &authority["native_authority"]["model"],
-                ),
-                ("Program effect annotations", &authority["model"]),
-            ] {
-                println!("    {label}:");
-                // Repeated model projections and rule inputs belong in explain;
-                // retain each distinct consequence and execution bound here.
-                let previous_facts = facts.len();
-                for direct in model["direct"].as_array().into_iter().flatten() {
-                    for key in [
-                        "execution_authority",
-                        "possible_effects",
-                        "persistent_effects",
-                        "unresolved_effects",
-                        "unresolved_conditions",
-                    ] {
-                        if let Some(value) = direct.get(key)
-                            && facts.insert((label, key.to_owned(), value.to_string()))
-                        {
-                            if key == "execution_authority" {
-                                show_execution_authority(value);
-                            } else {
-                                show_review_fact(&format!("  {}", key.replace('_', " ")), value);
-                            }
-                        }
-                    }
-                }
-                for (name, rule) in model["rules"].as_object().into_iter().flatten() {
-                    if rule["status"] != "non_match" {
-                        for key in ["status", "consequence", "unverified_prerequisites", "gaps"] {
-                            if facts.insert((label, format!("{name}/{key}"), rule[key].to_string()))
-                            {
-                                show_review_fact(
-                                    &format!(
-                                        "      {} — {}",
-                                        name.replace('_', " "),
-                                        key.replace('_', " ")
-                                    ),
-                                    &rule[key],
-                                );
-                            }
-                        }
-                    }
-                }
-                for key in ["status", "reason", "unresolved_conditions", "limitations"] {
-                    if let Some(value) = model.get(key)
-                        && facts.insert((label, key.to_owned(), value.to_string()))
-                    {
-                        show_review_fact(&format!("      {}", key.replace('_', " ")), value);
-                    }
-                }
-                if previous_facts == facts.len() {
-                    println!("      Same displayed decision facts as above.");
-                }
-            }
-            show_review_fact("  Limits", &authority["limitations"]);
-        }
-        for key in ["configuration_owner", "composed_authority", "limitation"] {
-            show_review_fact(
-                &format!("  {}", key.replace('_', " ")),
-                &binding["independent_task_action_checks"][key],
-            );
-        }
-        show_review_fact(
-            "  Limits",
-            &binding["enforcement_and_effects"]["limitations"],
-        );
-    }
-    for key in ["alternatives", "limitations"] {
-        show_review_fact(&format!("  {}", key.replace('_', " ")), &assessment[key]);
-    }
-}
-
-fn show_decision_summary(view: &Value) {
-    let assessment = &view["assessment"];
-    if view["action"]["kind"] == "policy_change" {
-        show_policy_decision_summary(assessment);
-        if view["assessment_changed"] == true {
-            println!("Assessment changed since request. Review current state before deciding.");
-        }
-        return;
-    }
-    if assessment.get("risk_policy").is_none() && assessment.get("availability").is_none() {
-        // Other assessment owners retain their existing decision evidence.
-        for (label, field) in [
-            ("SafeYolo assessment (includes request data)", "assessment"),
-            ("Policy and reviewed guidance", "guidance"),
-        ] {
-            if let Some(value) = view.get(field).filter(|value| !value.is_null()) {
-                println!("{label}:");
-                show_evidence_fields(value, 2);
-            }
-        }
-        if view["assessment_changed"] == true {
-            println!("Assessment changed since request. Review current state before deciding.");
-        }
-        return;
-    }
-    println!("SafeYolo assessment:");
-    show_review_fact("  Availability", &assessment["availability"]);
-    show_review_fact("  Assessment", &assessment["message"]);
-    show_review_fact(
-        "  Current risk policy",
-        &assessment["risk_policy"]["effect"],
-    );
-    show_review_fact("  Possible effects", &assessment["enables"]);
-    for direct in assessment["model"]["direct"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
-        if direct["permission"]["proposed"] != true {
-            continue;
-        }
-        show_review_fact("  Proposed operation", &direct["permission"]["operation"]);
-        show_review_fact("  Coverage", &direct["coverage"]);
-        show_review_fact("  Persistent effects", &direct["persistent_effects"]);
-        show_review_fact("  Execution authority", &direct["execution_authority"]);
-        show_review_fact("  Unresolved effects", &direct["unresolved_effects"]);
-        show_review_fact("  Unresolved conditions", &direct["unresolved_conditions"]);
-    }
-    for (name, rule) in assessment["model"]["rules"]
-        .as_object()
-        .into_iter()
-        .flatten()
-    {
-        println!(
-            "  Combined effect {}: {}",
-            safe(name),
-            safe(text(&rule["status"]))
-        );
-        if rule["status"] != "non_match" {
-            show_review_fact("    Consequence", &rule["consequence"]);
-            show_review_fact(
-                "    Unverified prerequisites",
-                &rule["unverified_prerequisites"],
-            );
-            show_review_fact("    Limits", &rule["gaps"]);
-        }
-    }
-    for source in [assessment, &assessment["model"]] {
-        show_review_fact("  Unresolved conditions", &source["unresolved_conditions"]);
-        show_review_fact("  Limits", &source["limitations"]);
-    }
-    if let Some(authority) = assessment.get("docker_authority") {
-        println!("  Docker authority:");
-        show_evidence_fields(authority, 4);
-    }
-    println!("Policy and reviewed guidance:");
-    for field in ["other_controls", "uncertainty"] {
-        show_review_fact(
-            &format!("  {}", field.replace('_', " ")),
-            &view["guidance"][field],
-        );
-    }
-    show_review_fact(
-        "  Reviewed risk",
-        &view["guidance"]["reviewed_risk"]["description"],
-    );
-    if view["guidance"]["reviewed_risk"]["irreversible"] == true {
-        println!("  Reviewed risk: irreversible effects are possible.");
-    }
-    for alternative in assessment["alternatives"].as_array().into_iter().flatten() {
-        println!(
-            "  Alternative {} (goal suitability unverified):",
-            safe(text(&alternative["id"]))
-        );
-        for step in alternative["required_access"]
-            .as_array()
-            .into_iter()
-            .flatten()
-        {
-            println!(
-                "    {}: {}",
-                safe(text(&step["operation"])),
-                safe(text(&step["access"]))
-            );
-        }
-        // Native recipes use access/steps rather than required_access.
-        show_review_fact("    Access", &alternative["access"]);
-        show_review_fact(
-            "    Unverified prerequisites",
-            &alternative["unverified_prerequisites"],
-        );
-        show_review_fact("    Limits", &alternative["limitations"]);
-    }
-    if view["assessment_changed"] == true {
-        println!("Assessment changed since request. Review current state before deciding.");
-    }
-}
-
 fn show_approval_outcome(view: &Value) -> Result<(), Error> {
     println!(
         "Request {}: {}",
@@ -1169,403 +485,51 @@ fn show_approval_outcome(view: &Value) -> Result<(), Error> {
 }
 
 fn show_explanation(view: &Value) -> Result<(), Error> {
-    println!(
-        "Approval: {} | Status: {}\nObserved by SafeYolo:",
-        safe(text(&view["approval_id"])),
-        safe(text(&view["status"]))
+    let record = watch::extract_decision_record(view);
+    print!(
+        "{}",
+        safeyolo_proxy::operator_output::render_decision_tier2(&record)
     );
-    show_request_history(view)?;
-    show_decision_evidence(view);
-    if view["action"]["route_exception"] == true {
-        println!("Host-recorded route scope:");
-        show_evidence_fields(&view["action"], 2);
+    if let Some(why) = view["why_stopped"].as_str().filter(|s| !s.is_empty()) {
+        println!("\n  Why stopped:  {}", safe(why));
     }
-    let facts = &view["observed"];
-    if let Some(snapshot) = facts.get("snapshot") {
-        println!("  Full authored policy snapshot:");
-        show_evidence_fields(snapshot, 4);
-    }
-    for (label, key) in [
-        ("Agent", "agent"),
-        ("Agent ID", "agent_id"),
-        ("Worker run", "run_id"),
-        ("Room", "room_name"),
-        ("Room ID", "room_id"),
-        ("Deadline", "expires_at"),
-        ("Destination", "destination"),
-        ("Method", "request_method"),
-        ("Service", "service"),
-        ("Capability", "capability"),
-        ("Request source", "request_source"),
-    ] {
-        if let Some(value) = facts[key].as_str() {
-            println!("  {label}: {}", safe(value));
-        }
-    }
-    if let Some(port) = facts["port"].as_u64() {
-        println!("  Port: {port}");
-    }
-    if facts.get("room_id").is_some() {
-        for (label, key) in [
-            ("Requested rights", "permissions"),
-            ("New rights", "new_permissions"),
-            ("Decision audience", "participants"),
-            ("Current participants", "current_participants"),
-        ] {
-            if let Some(value) = facts.get(key) {
-                println!("  {label}: {}", context_json(value)?);
-            }
-        }
-        println!("  {}", safe(text(&facts["authority_delta"])));
-        if let Some(topic) = facts.get("topic") {
-            println!(
-                "  Topic (requester-selected data): {}",
-                context_json(topic)?
-            );
-        }
-    }
-    if facts.get("requested_disclosure").is_some() {
-        println!("Requested diagnostic disclosure:");
-        show_evidence_fields(&facts["requested_disclosure"], 2);
-        resources::show_disclosure_categories(&facts["requested_disclosure"]);
-        if !facts["operator_selection"].is_null() {
-            println!("Narrowed operator selection:");
-            show_evidence_fields(&facts["operator_selection"], 2);
-            resources::show_disclosure_categories(&facts["operator_selection"]);
-        }
-    }
-    if let Some(routes) = facts["configured_routes"].as_array() {
-        for route in routes.iter().take(3) {
-            println!(
-                "  Configured route: {} {}",
-                serde_json::to_string(&route["methods"])?,
-                safe(text(&route["path_pattern"]))
-            );
-        }
-        if routes.len() > 3 {
-            println!(
-                "  {} more configured routes (use --json).",
-                routes.len() - 3
-            );
-        }
-    }
-    if let Some(credentials) = facts["credential_fingerprints"].as_array() {
-        println!(
-            "  Credential fingerprints: {} (use --json for fingerprints)",
-            credentials.len()
-        );
-        if let Some(observations) = facts["credential_observations"].as_array() {
-            println!(
-                "  Credential detection: {}",
-                observations
-                    .iter()
-                    .map(|observation| format!(
-                        "{} in {} (rule {})",
-                        safe(text(&observation["credential_type"])),
-                        safe(text(&observation["header"])),
-                        safe(text(&observation["rule"]))
-                    ))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            );
-        }
-        for key in ["credential_classification_limit", "refusal_effect"] {
-            if let Some(value) = facts[key].as_str() {
-                println!("  {}", safe(value));
-            }
-        }
-    }
-    println!(
-        "Why was this stopped?\n  {}\nCurrent policy:\n  {}",
-        safe(text(&view["why_stopped"])),
-        safe(text(&view["current_policy"]))
-    );
-    println!("What approval would grant:");
     if view["selected_option"].is_object() {
         let selected = &view["selected_option"];
         println!(
-            "  Option {} ({}): {}",
+            "  Option ({}):  {}",
             safe(text(&selected["id"])),
-            safe(text(&selected["status"])),
             safe(text(&selected["effect"]))
         );
-        if let Some(expiry) = selected["credential_expires_at"].as_str() {
-            println!("  Selected credential expires: {}", safe(expiry));
-        }
-    } else {
-        println!("  Select one of the offered options:");
-        for option in view["options"].as_array().into_iter().flatten() {
-            println!(
-                "  {} ({}): {}",
-                safe(text(&option["id"])),
-                safe(text(&option["status"])),
-                safe(text(&option["effect"]))
-            );
-        }
-    }
-    for (label, field) in [
-        ("What approval would NOT grant", "non_grants"),
-        ("Unknown or omitted", "unknowns"),
-    ] {
-        println!("{label}:");
-        for item in view[field].as_array().into_iter().flatten() {
-            println!("  {}", safe(text(item)));
+    } else if let Some(options) = view["options"].as_array() {
+        let human_opts: Vec<&Value> = options
+            .iter()
+            .filter(|opt| !matches!(opt["id"].as_str(), Some("run" | "delegated_once")))
+            .collect();
+        if !human_opts.is_empty() {
+            println!("\n  Offered options:");
+            for opt in human_opts {
+                println!(
+                    "    • {} ({}): {}",
+                    safe(text(&opt["id"])),
+                    safe(text(&opt["status"])),
+                    safe(text(&opt["effect"]))
+                );
+            }
         }
     }
-    println!(
-        "Interpretation:\n  {}\nEvidence: {}",
-        safe(text(&view["interpretation"])),
-        safe(text(&view["evidence"]["details_command"]))
-    );
+    if let Some(unknowns) = view["unknowns"].as_array()
+        && !unknowns.is_empty()
+    {
+        println!("\n  Unknown or omitted:");
+        for item in unknowns {
+            println!("    • {}", safe(text(item)));
+        }
+    }
     Ok(())
-}
-
-fn show_credential_detection(action: &Value) {
-    let observations = action["credential_observations"]
-        .as_array()
-        .map(|observations| {
-            observations
-                .iter()
-                .map(|observation| {
-                    format!(
-                        "{} in {} (rule {})",
-                        safe(text(&observation["credential_type"])),
-                        safe(text(&observation["header"])),
-                        safe(text(&observation["rule"]))
-                    )
-                })
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
-        .filter(|observations| !observations.is_empty())
-        .unwrap_or_else(|| "unknown (not recorded)".into());
-    println!(
-        "Detected credential: {observations}. Pattern classification does not verify the account, credential origin or connector intent."
-    );
-    println!(
-        "Refusal keeps this request blocked; the client may lose this operation or need a retry. Later approval does not replay an ended request. Use ask/context for the agent's explanation (untrusted)."
-    );
 }
 
 pub(crate) fn show_approval(view: &Value) -> Result<(), Error> {
-    print!("{}", watch::primary(view));
-    Ok(())
-}
-
-fn show_approval_details(view: &Value) -> Result<(), Error> {
-    println!(
-        "Instance configuration: {}",
-        safe(&host_platform::config_path().display().to_string())
-    );
-    println!(
-        "Request: {}\nStatus: {}\nAgent: {} | Destination: {}",
-        safe(text(&view["request_id"])),
-        safe(text(&view["status"])),
-        safe(text(&view["agent"])),
-        safe(text(&view["approval"]["target"]))
-    );
-    if let Some(id) = view["approval_id"].as_str() {
-        println!("Approval: {}", safe(id));
-    }
-    show_request_history(view)?;
-    show_decision_summary(view);
-    let effect_is_option = view["options"].as_array().is_some_and(|options| {
-        options
-            .iter()
-            .any(|option| option["effect"] == view["effect"])
-    });
-    if !effect_is_option {
-        show_review_fact("SafeYolo effect", &view["effect"]);
-    }
-
-    if view["action"]["kind"] == "diagnostic_disclosure" {
-        println!("Local read-only diagnostic disclosure:");
-        let selected = view["result"]
-            .get("diagnostic_selection")
-            .or_else(|| view["result"].get("disclosure"))
-            .unwrap_or(&view["action"]["grant"]);
-        show_evidence_fields(selected, 2);
-        resources::show_disclosure_categories(selected);
-        println!(
-            "Fixed results retain at most 2000 rows / 4 MiB for seven days. Audit history is independent of access expiry. Current runtime/membership observations are not reconstructed history. No room send, guest administration, lifecycle or policy change is granted. Use approvals narrow-diagnostics APPROVAL_ID --file SELECTION.json to prepare a narrower scope before deciding; inspect its returned preview."
-        );
-    }
-    if view["action"]["kind"] == "policy_change" {
-        println!(
-            "Exact policy adoption: inspect the trusted consequences and changed authority above. Prior content remains available through approvals explain and explicit JSON; restore prepares a new decision against the current base."
-        );
-    }
-    if view["action"]["kind"] == "policy_snapshot" {
-        println!("Full authored policy snapshot:");
-        show_evidence_fields(&view["snapshot"], 2);
-    }
-
-    if view["action"]["kind"] == "operator_action" {
-        if let Some(audit) = view["audit_status"].as_str() {
-            println!("Audit: {}", safe(audit));
-        }
-        if view["action"]["action_id"] == safeyolo_proxy::operator_actions::WEB_PRESENT {
-            println!("SafeYolo operator action: Publish agent web port");
-            show_review_fact("Guest port", &view["action"]["parameters"]["guest_port"]);
-            show_review_fact("Audience", &view["action"]["parameters"]["audience"]);
-            show_review_fact(
-                "Tailnet port",
-                &view["action"]["parameters"]["tailnet_port"],
-            );
-        } else {
-            println!("SafeYolo operator action: Present agent desktop");
-            show_review_fact("Presentation", &view["action"]["presentation"]);
-        }
-        println!(
-            "Target: {}\nPreview lifetime: {} seconds",
-            safe(text(&view["action"]["agent"])),
-            view["action"]["parameters"]["ttl_seconds"]
-        );
-        if let Some(url) = view["action"]["parameters"]["browser_url"].as_str() {
-            println!(
-                "Guest browser URL (agent-selected data): {}",
-                context_json(&json!(url))?
-            );
-        }
-        if let Some(status) = view["result"]["status"].as_str() {
-            println!("Preview result: {}", safe(status));
-        }
-        if let Some(message) = view["result"]["diagnostic"]["message"].as_str() {
-            println!("{}", safe(message));
-        }
-        if let Some(url) = view["operator_preview"]["url"].as_str() {
-            println!(
-                "Operator preview: {}\nUnlock code: {}",
-                safe(url),
-                safe(text(&view["operator_preview"]["unlock_code"]))
-            );
-        }
-    }
-    if view["action"]["kind"] == "coord_access" {
-        for (label, field) in [
-            ("Room", "room_name"),
-            ("Room ID", "room_id"),
-            ("Worker run", "run"),
-            ("Rights", "permissions"),
-            ("Participants", "participants"),
-        ] {
-            println!("{label}: {}", context_json(&view["action"][field])?);
-        }
-        println!(
-            "Receive exposes retained history and native room objects. Send plus receive permits native work and signal mutations. page_operator permits paging. The offered run lifetime ends when the trusted worker run ends; delegation and grant expiry can end it earlier."
-        );
-    }
-    if view["action"]["kind"] == "coord_collaboration" {
-        for (label, field) in [
-            ("Room", "room_name"),
-            ("Participant audience", "participants"),
-            ("Topic (requester-selected data)", "topic"),
-        ] {
-            println!("{label}: {}", context_json(&view["action"][field])?);
-        }
-        println!(
-            "Deadline: {}",
-            context_json(&view["authority"]["expires_at"])?
-        );
-        println!(
-            "Rights: receive, send. The host operator retains ordinary room access. This request requires an operator decision."
-        );
-        if let Some(active) = view.get("active_participant_ids") {
-            println!(
-                "Currently active participant IDs: {}",
-                context_json(active)?
-            );
-        }
-    }
-    if let Some(options) = view["options"].as_array() {
-        for option in options {
-            println!(
-                "Option {} ({}): {}",
-                safe(text(&option["id"])),
-                safe(text(&option["status"])),
-                safe(text(&option["effect"]))
-            );
-        }
-    }
-    if view["action"]["kind"] == "credential_allow" {
-        show_credential_detection(&view["action"]);
-        println!(
-            "Credential fingerprints: {}",
-            serde_json::to_string(&view["action"]["credentials"])?
-        );
-        println!(
-            "Reject records a refusal and keeps the current policy denial. It grants no access."
-        );
-    }
-    if let Some(reason) = view["untrusted_reason_text"].as_str() {
-        // Escalation records wrap the agent's reason with source/context data.
-        // The ordinary view shows that reason; explicit JSON retains the wrapper.
-        let parsed = serde_json::from_str::<Value>(reason).ok();
-        let reason = parsed
-            .as_ref()
-            .and_then(|value| value["context"]["reason"].as_str())
-            .unwrap_or(reason);
-        // A quoted JSON string stays visibly separate, including forged
-        // Markdown/HTML headings and all terminal controls.
-        println!(
-            "{} (untrusted text): {}",
-            if view["action"]["kind"] == "operator_action"
-                || view["action"]["route_exception"] == true
-            {
-                "Agent-provided reason"
-            } else {
-                "Helper reason"
-            },
-            context_json(&json!(reason))?
-        );
-    }
-    if !view["result"].is_null() {
-        if view["result"]["status"] != view["status"] {
-            show_review_fact("Recorded outcome", &view["result"]["status"]);
-        }
-        show_review_fact("Next action", &view["result"]["next_action"]);
-    }
-    if let Some(id) = view["approval_id"].as_str() {
-        println!(
-            "Full evidence: safeyolo --config {} approvals explain {} (or show {} --json).",
-            safe(&safeyolo_proxy::host_lifecycle::shell_quote(
-                &host_platform::config_path().display().to_string()
-            )),
-            safe(id),
-            safe(id)
-        );
-    }
-    Ok(())
-}
-
-fn show_request_history(view: &Value) -> Result<(), Error> {
-    show_review_time("Requested at", &view["created_at"]);
-    if let Some(expiry) = view["expires_at"]
-        .as_i64()
-        .or_else(|| view["authority"]["expires_at"].as_i64())
-    {
-        show_review_time("Request expires at", &json!(expiry));
-    }
-    if let Some(count) = view["request_history"]["equivalent_request_count"].as_u64() {
-        println!(
-            "Equivalent requests: {count} | Approvals: {} | First requested: {} | Last requested: {} (UTC)",
-            view["request_history"]["approval_count"],
-            review_time(&view["request_history"]["first_requested_at"]),
-            review_time(&view["request_history"]["last_requested_at"])
-        );
-        if let Some(id) = view["request_history"]["last_refusal"]["approval_id"].as_str() {
-            println!(
-                "Last equivalent refusal: {} at {} (UTC)",
-                safe(id),
-                review_time(&view["request_history"]["last_refusal"]["decided_at"])
-            );
-        }
-    }
-    if let Some(status) = view["attention"]["operator"]["status"].as_str() {
-        println!("Operator attention: {}", safe(status));
-    }
+    print!("{}", watch::render_readonly_card(view));
     Ok(())
 }
 
@@ -1575,7 +539,25 @@ pub(crate) async fn resolve(
     decision: &str,
     agent: Option<&str>,
 ) -> Result<Value, Error> {
-    resolve_with_option(root, id, decision, agent, None).await
+    resolve_with_option(root, id, decision, agent, None, None, false).await
+}
+
+fn default_option_for_until(preview: &Value) -> Option<String> {
+    let available = preview["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|opt| opt["status"] == "available")
+        .filter_map(|opt| opt["id"].as_str())
+        .collect::<Vec<_>>();
+    if preview["action"]["kind"] == "gateway_route" && available.contains(&"remembered") {
+        return Some("remembered".into());
+    }
+    let candidates: Vec<&str> = available
+        .into_iter()
+        .filter(|id| !matches!(*id, "run" | "delegated_once" | "once" | "session"))
+        .collect();
+    (candidates.len() == 1).then(|| candidates[0].to_owned())
 }
 
 async fn resolve_with_option(
@@ -1584,9 +566,55 @@ async fn resolve_with_option(
     decision: &str,
     agent: Option<&str>,
     option: Option<&str>,
+    until: Option<&str>,
+    json_mode: bool,
 ) -> Result<Value, Error> {
     let preview = approval(root, id, agent).await?;
-    let resolved = resolve_preview(root, &preview, decision, agent, option).await?;
+    let (expires_at, chosen_option) = if let Some(raw_until) = until {
+        if decision != "approve" {
+            return Err("--until applies only to approvals approve".into());
+        }
+        let now_local = safeyolo_proxy::calendar_time::local_now();
+        let parsed = safeyolo_proxy::calendar_time::parse_natural_time(
+            raw_until,
+            now_local,
+            safeyolo_proxy::calendar_time::WorkHours::default(),
+        )
+        .map_err(|e| -> Error { e.into() })?;
+        let expires = match parsed {
+            safeyolo_proxy::calendar_time::ParsedTime::Never => {
+                if !json_mode {
+                    println!("Expires: never (until revoked)");
+                }
+                "never".to_owned()
+            }
+            safeyolo_proxy::calendar_time::ParsedTime::At(target) => {
+                if !json_mode {
+                    println!(
+                        "Expires: {}",
+                        safeyolo_proxy::calendar_time::format_local_echo(target, now_local)
+                    );
+                }
+                safeyolo_proxy::calendar_time::format_rfc3339_utc(target)
+                    .map_err(|e| -> Error { e.into() })?
+            }
+        };
+        let opt = option
+            .map(str::to_owned)
+            .or_else(|| default_option_for_until(&preview));
+        (Some(expires), opt)
+    } else {
+        (None, option.map(str::to_owned))
+    };
+    let resolved = resolve_preview_with_expiry(
+        root,
+        &preview,
+        decision,
+        agent,
+        chosen_option.as_deref(),
+        expires_at.as_deref(),
+    )
+    .await?;
     if matches!(
         resolved["status"].as_str(),
         Some("stale" | "expired" | "superseded")
@@ -2875,6 +1903,8 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
                         decision,
                         options.agent.as_deref(),
                         options.option.as_deref(),
+                        options.until.as_deref(),
+                        options.json,
                     )
                     .await?
                 }

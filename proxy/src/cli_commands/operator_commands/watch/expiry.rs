@@ -1,6 +1,10 @@
 use super::*;
+use safeyolo_proxy::calendar_time::{
+    ParsedTime, WorkHours, format_human_remaining, format_local_echo, local_now,
+    parse_natural_time, to_local,
+};
 use safeyolo_proxy::expiring_access::{ExpiringAccess, Extension};
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use time::OffsetDateTime;
 
 async fn list(config: &Path, agent: Option<&str>) -> Result<Vec<ExpiringAccess>, Error> {
     let route = agent.map_or_else(
@@ -25,31 +29,77 @@ async fn list(config: &Path, agent: Option<&str>) -> Result<Vec<ExpiringAccess>,
     Ok(items)
 }
 
-fn timestamp(seconds: i64) -> String {
+fn format_local_timestamp(seconds: i64) -> String {
     OffsetDateTime::from_unix_timestamp(seconds)
         .ok()
-        .and_then(|expiry| expiry.format(&Rfc3339).ok())
-        .unwrap_or_else(|| "Expiry unavailable".into())
+        .map(|dt| {
+            let local = to_local(dt);
+            format!(
+                "{:04}-{:02}-{:02} {:02}:{:02}",
+                local.year(),
+                u8::from(local.month()),
+                local.day(),
+                local.hour(),
+                local.minute()
+            )
+        })
+        .unwrap_or_else(|| "unknown time".into())
 }
 
-fn describe(entry: &ExpiringAccess) -> String {
+pub(crate) fn human_scope(entry: &ExpiringAccess) -> String {
+    if let Some(scope) = entry.scope.as_deref() {
+        let parts: Vec<&str> = scope.splitn(3, ' ').collect();
+        if let ["github-git", method, path] = parts.as_slice() {
+            if let Some(repo) = path.strip_prefix('/').and_then(|rest| {
+                rest.strip_suffix(".git/git-receive-pack")
+                    .or_else(|| rest.strip_suffix("/git-receive-pack"))
+            }) {
+                return format!("push {}", safe(repo));
+            }
+            if let Some(repo) = path.strip_prefix('/').and_then(|rest| {
+                rest.strip_suffix(".git/git-upload-pack")
+                    .or_else(|| rest.strip_suffix("/git-upload-pack"))
+                    .or_else(|| rest.strip_suffix(".git/info/refs"))
+            }) {
+                return format!("fetch {}", safe(repo));
+            }
+            return format!("github-git {} {}", safe(method), safe(path));
+        }
+        return safe(scope);
+    }
     let label = match entry.kind.as_str() {
-        "test_context" => "Test context",
-        "web_publication" => "Web publication",
-        "desktop_preview" => "Desktop preview",
-        _ => "Grant",
+        "test_context" => "test context",
+        "web_publication" => "web publication",
+        "desktop_preview" => "desktop preview",
+        _ => "grant",
     };
-    let mut description = format!("{label} for {}", safe(&entry.agent));
+    let mut description = label.to_owned();
     if let Some(port) = entry.guest_port {
-        write!(description, ", guest port {port}").unwrap();
+        write!(description, " port {port}").unwrap();
     }
     if let Some(audience) = entry.audience.as_deref() {
-        write!(description, ", {}", safe(audience)).unwrap();
-    }
-    if let Some(scope) = &entry.scope {
-        write!(description, ", {}", safe(scope)).unwrap();
+        write!(description, " ({})", safe(audience)).unwrap();
     }
     description
+}
+
+pub(crate) fn should_warn_expiring(entry: &ExpiringAccess, now: i64) -> bool {
+    let Some(end) = entry.expires_at else {
+        return false;
+    };
+    let remaining = end.saturating_sub(now);
+    if remaining <= 0 {
+        return false;
+    }
+    // Warn only when remaining time is <= 10m (or < 15% of original lifetime for shorter grants, floor 60s).
+    let threshold = match entry.created_at {
+        Some(created) if end > created => {
+            let pct15 = ((end - created) as f64 * 0.15) as i64;
+            pct15.clamp(60, 600)
+        }
+        _ => 600,
+    };
+    remaining <= threshold
 }
 
 pub(super) async fn notify(
@@ -63,17 +113,20 @@ pub(super) async fn notify(
             let now = OffsetDateTime::now_utc().unix_timestamp();
             let mut notices = String::new();
             let mut current = BTreeSet::new();
-            for entry in items.into_iter().filter(|item| {
-                item.expires_at
-                    .is_some_and(|end| (1..=3600).contains(&end.saturating_sub(now)))
-            }) {
+            for entry in items
+                .into_iter()
+                .filter(|item| should_warn_expiring(item, now))
+            {
                 let key = (entry.id.clone(), entry.revision);
                 if !seen.contains(&key) {
+                    let end = entry.expires_at.expect("finite expiry warning");
+                    let remaining = format_human_remaining(end.saturating_sub(now));
                     writeln!(
                         notices,
-                        "Expiring soon: {} at {}.",
-                        describe(&entry),
-                        timestamp(entry.expires_at.expect("finite expiry warning"))
+                        "Expiring soon: {} · {} ({remaining}, at {}).",
+                        safe(&entry.agent),
+                        human_scope(&entry),
+                        format_local_timestamp(end)
                     )
                     .unwrap();
                 }
@@ -106,41 +159,37 @@ pub(super) fn review(
         }
     };
     if items.is_empty() {
-        println!("No active expiring or session-bound items.");
+        println!("No active expiring access.");
         return Ok(());
     }
     let now = OffsetDateTime::now_utc().unix_timestamp();
-    for (index, item) in items.iter().enumerate() {
-        let Some(expires_at) = item.expires_at else {
-            println!(
-                "  {}  {}: {}",
-                index + 1,
-                describe(item),
-                item.end_condition.as_deref().unwrap_or("Session ends")
-            );
-            continue;
+    let labels: Vec<String> = items
+        .iter()
+        .map(|item| format!("{} · {}", safe(&item.agent), human_scope(item)))
+        .collect();
+    let max_width = labels
+        .iter()
+        .map(|label| label.chars().count())
+        .max()
+        .unwrap_or(0)
+        .min(54);
+    for (index, (item, label)) in items.iter().zip(&labels).enumerate() {
+        let timing = match item.expires_at {
+            Some(expires_at) => format_human_remaining(expires_at.saturating_sub(now).max(0)),
+            None => item
+                .end_condition
+                .as_deref()
+                .unwrap_or("session ends")
+                .to_owned(),
         };
-        let remaining = expires_at.saturating_sub(now).max(0);
-        println!(
-            "  {}  {} expires at {} ({} remaining) [{}]",
-            index + 1,
-            describe(item),
-            timestamp(expires_at),
-            safeyolo_proxy::desktop_present::web::format_ttl(
-                remaining.try_into().unwrap_or(u32::MAX)
-            ),
-            if item.max_add_seconds > 0 {
-                "Extend available"
-            } else {
-                "No extension available"
-            }
-        );
+        let suffix = if item.max_add_seconds == 0 || item.expires_at.is_none() {
+            "  [cannot extend]"
+        } else {
+            ""
+        };
+        println!("  {}  {label:<max_width$}  {timing}{suffix}", index + 1);
     }
-    let Some(answer) = line(
-        editor,
-        "Select an item with Extend available [number or Enter to return]: ",
-    )?
-    else {
+    let Some(answer) = line(editor, "Extend which item? [number, or Enter to return]: ")? else {
         return Ok(());
     };
     if answer.is_empty() {
@@ -155,15 +204,17 @@ pub(super) fn review(
         eprintln!("Select a displayed item number.");
         return Ok(());
     };
-    if item.max_add_seconds == 0 || item.expires_at.is_none() {
-        eprintln!(
-            "This item has no available extension. Its existing end condition still applies."
-        );
+    let Some(current_expires_at) = item.expires_at else {
+        eprintln!("This item cannot be extended.");
+        return Ok(());
+    };
+    if item.max_add_seconds == 0 {
+        eprintln!("This item cannot be extended.");
         return Ok(());
     }
     let Some(input) = line(
         editor,
-        "Time to add (for example 30m or 4h, Enter to cancel): ",
+        "Extend by duration or until time (e.g. 30m, 4h, 1d, fri 5pm; Enter to cancel): ",
     )?
     else {
         return Ok(());
@@ -171,29 +222,63 @@ pub(super) fn review(
     if input.is_empty() {
         return Ok(());
     }
-    let add_seconds = match safeyolo_proxy::desktop_present::web::parse_ttl(&input) {
-        Ok(seconds) => seconds,
-        Err(_) => {
-            eprintln!("Enter a positive duration such as 30m, 4h or 3d, or use whole seconds.");
+    let now_local = local_now();
+    let add_seconds: u32 = if let Some(dur) =
+        safeyolo_proxy::calendar_time::parse_duration_seconds(&input)
+    {
+        let Ok(secs) = u32::try_from(dur) else {
+            eprintln!(
+                "That extension exceeds the maximum allowed for this item. Type expiry to refresh."
+            );
             return Ok(());
+        };
+        secs
+    } else if let Ok(seconds) = safeyolo_proxy::desktop_present::web::parse_ttl(&input) {
+        seconds
+    } else {
+        match parse_natural_time(&input, now_local, WorkHours::default()) {
+            Ok(ParsedTime::At(target)) => {
+                let delta = target.unix_timestamp().saturating_sub(current_expires_at);
+                if delta <= 0 {
+                    eprintln!("That time is not later than the current expiry.");
+                    return Ok(());
+                }
+                let Ok(secs) = u32::try_from(delta) else {
+                    eprintln!(
+                        "That extension exceeds the maximum allowed for this item. Type expiry to refresh."
+                    );
+                    return Ok(());
+                };
+                secs
+            }
+            Ok(ParsedTime::Never) => {
+                eprintln!("Enter a finite duration or time such as 30m, 4h, 1d, or fri 5pm.");
+                return Ok(());
+            }
+            Err(err) => {
+                eprintln!("{err}");
+                return Ok(());
+            }
         }
     };
-    if add_seconds > item.max_add_seconds {
+    if add_seconds == 0 || add_seconds > item.max_add_seconds {
         eprintln!(
-            "That extension exceeds the amount available for this item. Type expiry to refresh."
+            "That extension exceeds the maximum allowed for this item. Type expiry to refresh."
         );
         return Ok(());
     }
-    let new_expiry = item
-        .expires_at
-        .expect("reviewed finite expiry")
-        .saturating_add(i64::from(add_seconds));
+    let new_expiry = current_expires_at.saturating_add(i64::from(add_seconds));
+    let new_dt = OffsetDateTime::from_unix_timestamp(new_expiry)
+        .map(to_local)
+        .unwrap_or(now_local);
     let prompt = format!(
-        "Extend {} until {}? [y/N]: ",
-        describe(item),
-        timestamp(new_expiry)
+        "Extend {} · {} until {}? [y/N]: ",
+        safe(&item.agent),
+        human_scope(item),
+        format_local_echo(new_dt, now_local)
     );
-    if line(editor, &prompt)?.as_deref() != Some("y") {
+    let confirm = line(editor, &prompt)?;
+    if !matches!(confirm.as_deref(), Some("y" | "yes")) {
         return Ok(());
     }
     let result = handle.block_on(native_client::admin(
@@ -206,15 +291,18 @@ pub(super) fn review(
     match result {
         Ok(body) => {
             let extension: Extension = serde_json::from_value(body["extension"].clone())?;
+            let end = extension
+                .current
+                .expires_at
+                .ok_or("Renewal returned no expiry")?;
+            let rem = format_human_remaining(
+                end.saturating_sub(OffsetDateTime::now_utc().unix_timestamp()),
+            );
             println!(
-                "{} now expires at {}.",
-                describe(&extension.current),
-                timestamp(
-                    extension
-                        .current
-                        .expires_at
-                        .ok_or("Renewal returned no expiry")?
-                )
+                "Extended {} · {} ({rem}, until {}).",
+                safe(&extension.current.agent),
+                human_scope(&extension.current),
+                format_local_timestamp(end)
             );
             if let Some(status) = body["audit_status"].as_str() {
                 eprintln!("{}", safe(status));
@@ -225,28 +313,57 @@ pub(super) fn review(
                 "Extension result unavailable. Type expiry to check current state. {}",
                 safe(&error.to_string())
             );
-            match handle.block_on(list(config, agent)) {
-                Ok(current) => match current.iter().find(|entry| entry.id == item.id) {
-                    Some(entry) => match entry.expires_at {
-                        Some(expiry) => println!(
-                            "Current expiry: {} at {}.",
-                            describe(entry),
-                            timestamp(expiry)
-                        ),
-                        None => println!(
-                            "Current end condition: {}.",
-                            entry.end_condition.as_deref().unwrap_or("Session ends")
-                        ),
-                    },
-                    None => println!(
-                        "The selected item is no longer active. A fresh authorized action is needed to restore access."
-                    ),
-                },
-                Err(_) => eprintln!(
-                    "Current expiry could not be loaded. Type expiry to refresh the same instance."
-                ),
-            }
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_entry(
+        scope: &str,
+        created_at: Option<i64>,
+        expires_at: Option<i64>,
+    ) -> ExpiringAccess {
+        ExpiringAccess {
+            id: "gateway-grant:grt-1".into(),
+            revision: 1,
+            kind: "gateway_grant".into(),
+            agent: "dron".into(),
+            expires_at,
+            end_condition: None,
+            guest_port: None,
+            audience: None,
+            max_add_seconds: 86_400,
+            created_at,
+            scope: Some(scope.into()),
+        }
+    }
+
+    #[test]
+    fn git_wire_protocol_scopes_render_as_human_actions() {
+        let push = sample_entry(
+            "github-git POST /owner/repo.git/git-receive-pack",
+            None,
+            Some(1000),
+        );
+        assert_eq!(human_scope(&push), "push owner/repo");
+        let fetch = sample_entry("github-git GET /owner/repo.git/info/refs", None, Some(1000));
+        assert_eq!(human_scope(&fetch), "fetch owner/repo");
+    }
+
+    #[test]
+    fn freshly_approved_one_hour_grant_does_not_immediately_warn() {
+        let now = 1_700_000_013;
+        let entry = sample_entry(
+            "github-git POST /owner/repo.git/git-receive-pack",
+            Some(1_700_000_000),
+            Some(1_700_003_600),
+        );
+        assert!(!should_warn_expiring(&entry, now));
+        // Warns once <= 9 minutes (15% of 1h) remain.
+        assert!(should_warn_expiring(&entry, 1_700_003_100));
+    }
 }

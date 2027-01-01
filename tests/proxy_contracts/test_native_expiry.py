@@ -108,10 +108,10 @@ def test_watch_expiry_review_cancel_stale_confirmation_and_current_result(deskto
     with terminal(instance, ["watch", "--no-color"], columns=160) as (process, master, until):
         until(b"\x1b[?2004h")
         os.write(master, b"expiry\n")
-        first = until(b"Select an item")
-        assert b"remaining" in first and b"private-watch-context" not in first
+        first = until(b"Extend which item?")
+        assert b"left" in first and b"private-watch-context" not in first
         os.write(master, b"1\n")
-        until(b"Time to add")
+        until(b"Extend by duration or until time")
         os.write(master, b"2m\n")
         until(b"[y/N]:")
         os.write(master, b"n\n")
@@ -119,9 +119,9 @@ def test_watch_expiry_review_cancel_stale_confirmation_and_current_result(deskto
         assert instance.admin("GET", "/admin/expiring-access")["items"][0]["revision"] == original["revision"]
 
         os.write(master, b"expiry\n")
-        until(b"Select an item")
+        until(b"Extend which item?")
         os.write(master, b"1\n")
-        until(b"Time to add")
+        until(b"Extend by duration or until time")
         os.write(master, b"2m\n")
         until(b"[y/N]:")
         concurrent = instance.admin("POST", "/admin/expiring-access", {
@@ -132,13 +132,13 @@ def test_watch_expiry_review_cancel_stale_confirmation_and_current_result(deskto
         assert instance.admin("GET", "/admin/expiring-access")["items"][0]["revision"] == concurrent["revision"]
 
         os.write(master, b"expiry\n")
-        until(b"Select an item")
+        until(b"Extend which item?")
         os.write(master, b"1\n")
-        until(b"Time to add")
+        until(b"Extend by duration or until time")
         os.write(master, b"2m\n")
         until(b"[y/N]:")
         os.write(master, b"y\n")
-        until(b"now expires at")
+        until(b"Extended ")
         os.write(master, b"q\n")
         assert wait_terminal_exit(process, master, bytearray(), timeout=5) == 0
     current = instance.admin("GET", "/admin/expiring-access")["items"][0]

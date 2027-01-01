@@ -33,16 +33,18 @@ async fn native_watch_no_follow_restores_inline_approve_and_deny() {
     terminal.until(0, "Choice [l]:").await;
     let output = terminal.output();
     assert!(
-        output.contains("worker -> ")
-            && output.contains("Permission: worker may connect to this host and port."),
+        output.contains("Network access")
+            && output.contains("worker -> ")
+            && output.contains("Allows:")
+            && output.contains("Connect to "),
         "{output}"
     );
     assert!(
         !output.contains("Requests\n") && !output.contains("CANONICAL OUTCOME"),
         "{output}"
     );
-    terminal.send("d\n");
-    terminal.until(0, "Denied.").await;
+    terminal.send("r\n");
+    terminal.until(0, "Rejected.").await;
     terminal.wait_success().await;
     assert_eq!(shown(&fixture, &pending.id()).await["status"], "rejected");
     let pending = fixture.network("helper", fixture.address).await;
@@ -50,12 +52,8 @@ async fn native_watch_no_follow_restores_inline_approve_and_deny() {
     let mut terminal =
         Terminal::start(fixture.root.path(), &["watch", "--no-follow", "--no-color"]);
     terminal.until(0, "Choice [l]:").await;
-    // There is no verified current run in this fixture: one available
-    // persistent option is displayed explicitly and uses the ordinary a key.
     assert!(
-        terminal
-            .output()
-            .contains("  a  Allow for helper until removed"),
+        terminal.output().contains("[a] Always") && terminal.output().contains("[1] 1 hour"),
         "{}",
         terminal.output()
     );
@@ -93,7 +91,12 @@ async fn native_watch_keeps_selected_input_arrivals_deferral_and_concurrent_outc
     terminal.until(0, "Choice [l]:").await;
     let invalid = terminal.mark();
     terminal.send("z\n");
-    terminal.until(invalid, "Choose a, d, l, e or q.").await;
+    terminal
+        .until(
+            invalid,
+            "Choose 1, 2, 3, a, t (or a duration like 2h/1d), r, d, l or q.",
+        )
+        .await;
     assert_eq!(shown(&fixture, &worker.id()).await["status"], "pending");
     // An entered decision belongs to the displayed immutable request even
     // when subscriber attention arrives before its Return key.
