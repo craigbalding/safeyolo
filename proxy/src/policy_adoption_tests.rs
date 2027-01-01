@@ -206,7 +206,10 @@ async fn catalogue_discovery_uses_actual_bytes_and_activates_coherent_gateway_de
             proxy.wait_for_policy_check().await;
         }
         assert!(proxy.reload_policy_if_changed().await.is_err());
-        assert!(Arc::ptr_eq(&retained, &proxy.runtime_for_test().read().unwrap()));
+        assert!(Arc::ptr_eq(
+            &retained,
+            &proxy.runtime_for_test().read().unwrap()
+        ));
         let deadline = proxy.policy_check_at.unwrap();
         assert!(deadline > tokio::time::Instant::now());
         let expected = format!("tick-{attempt}.invalid");

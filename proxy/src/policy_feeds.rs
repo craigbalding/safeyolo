@@ -7,13 +7,13 @@ pub(crate) mod status_projection;
 #[cfg(test)]
 pub(crate) mod tests;
 
+#[cfg(any(test, feature = "runtime-tests"))]
+pub use safeyolo_proxy::policy_feeds::test_support;
 pub use safeyolo_proxy::policy_feeds::{
     Configuration, Format, List, Metadata, Publication, Scope, Snapshot, Source, Stale, State,
     Unavailable, atomic, checks, configuration, digest, directory, load_list, now,
     parse_configuration, read_configuration, snapshot, snapshot_path, source_name, state, uri,
 };
-#[cfg(any(test, feature = "runtime-tests"))]
-pub use safeyolo_proxy::policy_feeds::test_support;
 
 use crate::Error;
 use serde_json::{Value, json};

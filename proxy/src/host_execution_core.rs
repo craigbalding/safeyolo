@@ -160,9 +160,7 @@ fn constraint(arg: &Argument, name: &str) -> Value {
 }
 
 #[doc(hidden)]
-pub fn catalogue_adoptions(
-    document: &Value,
-) -> Result<BTreeMap<String, CatalogueAdoption>, Error> {
+pub fn catalogue_adoptions(document: &Value) -> Result<BTreeMap<String, CatalogueAdoption>, Error> {
     let Some(values) = document.get("host_catalogues") else {
         return Ok(BTreeMap::new());
     };
@@ -499,7 +497,11 @@ pub mod gateway {
             Ok(principal)
         }
 
-        pub fn eligible_run(&self, runtime: &Runtime, run: &AgentRun) -> Result<Principal, Refusal> {
+        pub fn eligible_run(
+            &self,
+            runtime: &Runtime,
+            run: &AgentRun,
+        ) -> Result<Principal, Refusal> {
             let policy = runtime
                 .policy
                 .as_ref()

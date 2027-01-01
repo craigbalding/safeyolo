@@ -676,10 +676,18 @@ async fn push_two_instances_recovery_local_changes_and_real_scoped_response() {
     );
     let original_expiry = preview["authority"]["expires_at"].clone();
     publish(&kv, &advisory(5, 9)).await;
-    drive(&mut [&mut ap],&a,"unchanged finding revision reuses pending approval",||{
-        revision(&a,"advisories",&finding.id)==5
-            && safeyolo_jobs_signals::signals::status(&a).unwrap()["responses"][0]["selection"]["findings"][0]["revision"]==5
-    }).await;
+    drive(
+        &mut [&mut ap],
+        &a,
+        "unchanged finding revision reuses pending approval",
+        || {
+            revision(&a, "advisories", &finding.id) == 5
+                && safeyolo_jobs_signals::signals::status(&a).unwrap()["responses"][0]["selection"]
+                    ["findings"][0]["revision"]
+                    == 5
+        },
+    )
+    .await;
     assert_eq!(response(&a)["approval_id"], old);
     let preview: Value = serde_json::from_str(&success(
         cli(&a, &["approvals", "show", &old, "--json"]).await,

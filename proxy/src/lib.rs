@@ -806,9 +806,8 @@ impl Runtime {
             .map_or_else(approvals::outcome_port::default_outcomes, |runtime| {
                 runtime.approval_outcomes.clone()
             });
-        let job_runtime = previous.map_or_else(jobs::default_jobs, |runtime| {
-            runtime.job_runtime.clone()
-        });
+        let job_runtime =
+            previous.map_or_else(jobs::default_jobs, |runtime| runtime.job_runtime.clone());
         Self::load(
             config,
             default_via,

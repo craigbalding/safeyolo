@@ -324,7 +324,13 @@ impl Store {
         initial_status: &str,
     ) -> Result<Record> {
         let outcomes = super::outcome_port::default_outcomes();
-        self.submit_status_with(authority, request_id, policy, initial_status, outcomes.as_ref())
+        self.submit_status_with(
+            authority,
+            request_id,
+            policy,
+            initial_status,
+            outcomes.as_ref(),
+        )
     }
 
     #[doc(hidden)]
