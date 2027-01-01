@@ -443,8 +443,7 @@ fn render_receipt(out: &mut String, value: &Value, columns: usize) {
         .as_str()
         .filter(|s| !s.is_empty())
     {
-        let _ = writeln!(out, "  Agent-stated purpose (untrusted):");
-        out.push_str(&fence_untrusted(purpose, 4, columns));
+        render_agent_stated_purpose(out, None, purpose, columns);
     }
     if value["audit_event_id"].is_null() {
         let _ = writeln!(out, "  Audit: pending or unavailable");
@@ -455,6 +454,30 @@ fn render_receipt(out: &mut String, value: &Value, columns: usize) {
     }
     push_field(out, "  ", "Diagnostic", &value["diagnostic"]);
     push_field(out, "  ", "Recovery", &value["recovery"]);
+}
+
+fn render_agent_stated_purpose(
+    out: &mut String,
+    operation_id: Option<&str>,
+    purpose: &str,
+    columns: usize,
+) {
+    use std::fmt::Write;
+    let prefix = match operation_id {
+        Some(id) => format!("[{}] Agent-stated purpose: ", safe(id)),
+        None => "Agent-stated purpose: ".to_owned(),
+    };
+    let body_width = columns.saturating_sub(4 + prefix.chars().count()).max(20);
+    let fenced = fence_untrusted(purpose, 0, body_width + 2);
+    let mut lines = fenced.lines();
+    if let Some(first) = lines.next() {
+        let body = first.strip_prefix("| ").unwrap_or(first);
+        let _ = writeln!(out, "  | {prefix}{body}");
+    }
+    for cont in lines {
+        let body = cont.strip_prefix("| ").unwrap_or(cont);
+        let _ = writeln!(out, "    | {body}");
+    }
 }
 
 fn render_inspection(out: &mut String, value: &Value, columns: usize) {
@@ -706,6 +729,15 @@ fn render_receipts_list(value: &Value, columns: usize) -> String {
             &table_rows,
             columns,
         ));
+        for row in rows {
+            if let Some(purpose) = row["agent_stated_purpose"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+            {
+                let op_id = row["operation_id"].as_str().unwrap_or("unknown");
+                render_agent_stated_purpose(&mut out, Some(op_id), purpose, columns);
+            }
+        }
         let duplicate_ids: std::collections::BTreeSet<&str> = {
             let mut seen = std::collections::BTreeSet::new();
             let mut dups = std::collections::BTreeSet::new();
