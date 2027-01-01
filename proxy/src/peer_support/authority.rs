@@ -277,7 +277,7 @@ pub fn snapshot(
                 .as_object_mut()
                 .expect("grant")
                 .shift_remove("delegated");
-            let mut current = !grant.is_expired(now);
+            let mut current = !grant.is_expired(now) && grant.work_binding_active(Some(policy));
             if let Some(encoded) = &grant.delegated {
                 match serde_json::from_str::<crate::policy::delegation::IssuedAccess>(encoded)
                     .ok()

@@ -401,10 +401,18 @@ impl Policy {
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned);
-                let current = !crate::policy::delegation::expired(expires_at.as_deref());
+                let work_active = config
+                    .get("work_binding")
+                    .filter(|v| !v.is_null())
+                    .is_none_or(|raw| {
+                        serde_json::from_value::<crate::coord_rooms::work::WorkBinding>(raw.clone())
+                            .is_ok_and(|binding| binding.is_active(self))
+                    });
+                let current =
+                    !crate::policy::delegation::expired(expires_at.as_deref()) && work_active;
                 let mut fact = Fact { fact_id: String::new(), owner_instance_id: snapshot.owner_instance_id.clone(), source_type: "service_authorization".into(),
                     source_id: format!("{agent}/{service}"), revision, holder: holder.clone(), capability: effect,
-                    current, validity: if current { "declared service use; network, contract, credential and route checks still apply" } else { "expired service authorization" }.into(),
+                    current, validity: if current { "declared service use; network, contract, credential and route checks still apply" } else if !work_active { "service authorization bound to inactive Coord work" } else { "expired service authorization" }.into(),
                     peer_epoch: None, expires_at, observed_at: snapshot.observed_at, proposed: false };
                 fact.identify();
                 if !push(snapshot, fact) {

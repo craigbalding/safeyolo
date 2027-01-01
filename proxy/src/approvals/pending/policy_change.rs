@@ -95,6 +95,7 @@ fn current_grants(policy: &Policy, grants: &[crate::grants::Grant]) -> Vec<crate
         .iter()
         .filter(|grant| {
             !grant.is_expired(time::OffsetDateTime::now_utc())
+                && grant.work_binding_active(Some(policy))
                 && grant.delegated.as_ref().is_none_or(|encoded| {
                     serde_json::from_str::<crate::policy::delegation::IssuedAccess>(encoded)
                         .is_ok_and(|issued| issued.active(policy))

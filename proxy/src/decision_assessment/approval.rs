@@ -858,7 +858,7 @@ fn assess_approval_inner(policy: &Policy, view: &Value, for_explanation: bool) -
     let mut new_chains: Vec<String> = Vec::new();
     let mut extra_sections: Vec<EvidenceSection> = Vec::new();
 
-    let (title, subject, check_reverse_impact) = match kind {
+    let (title, mut subject, check_reverse_impact) = match kind {
         "network_allow" => {
             let host = action["host"]
                 .as_str()
@@ -1530,6 +1530,41 @@ fn assess_approval_inner(policy: &Policy, view: &Value, for_explanation: bool) -
             &mut gaps,
             &mut analysis_complete,
         );
+    }
+
+    if let Some(binding_val) = view["result"].get("work_binding")
+        && let Ok(binding) =
+            serde_json::from_value::<crate::coord_rooms::work::WorkBinding>(binding_val.clone())
+    {
+        if let DecisionSubject::SingleGrant { duration, .. } = &mut subject {
+            *duration = format!("While work {} is active", binding.short_label());
+        }
+        extra_sections.push(EvidenceSection {
+            heading: "Bound Coord work".into(),
+            lines: vec![
+                format!("Work ID: {}", binding.work_id),
+                format!("Room ID: {}", binding.room_id),
+                format!("Claim generation: {}", binding.claim_generation),
+            ],
+        });
+    }
+    if let Some(items) = view["active_work"].as_array()
+        && !items.is_empty()
+    {
+        let mut work_lines = Vec::new();
+        for item in items {
+            let short = item["short_label"].as_str().unwrap_or("");
+            let wid = item["work_id"].as_str().unwrap_or("");
+            let rid = item["room_id"].as_str().unwrap_or("");
+            let state = item["state"].as_str().unwrap_or("");
+            let title = item["title"].as_str().unwrap_or("");
+            work_lines.push(format!("{short} ({state}) {title}"));
+            work_lines.push(format!("  Work ID: {wid}  Room: {rid}"));
+        }
+        extra_sections.push(EvidenceSection {
+            heading: "Active Coord work".into(),
+            lines: work_lines,
+        });
     }
 
     // Build Tier-2 evidence cleanly without raw JSON trees.

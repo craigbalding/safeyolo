@@ -1258,6 +1258,7 @@ mod tests {
                 approval_id:"apr-0123456789abcdef0123456789abcdef".into(),
                 policy_revision:crate::approvals::pending::revision(&policy,&action).unwrap(),
                 action,expires_at:Some("2027-01-01T00:00:00Z".into()),option:"run".into(),
+                work_binding:None,
             };
             assert!(issued.source_applicable(&policy));
             document["agents"]["alice"]["network_grants"][&issued.approval_id] = value(serde_json::to_string(&issued).unwrap());

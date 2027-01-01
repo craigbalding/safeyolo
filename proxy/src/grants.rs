@@ -100,6 +100,8 @@ pub struct Grant {
     pub expires: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegated: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_binding: Option<crate::coord_rooms::work::WorkBinding>,
 }
 impl Grant {
     pub fn is_expired(&self, now: OffsetDateTime) -> bool {
@@ -107,6 +109,12 @@ impl Grant {
             return false;
         }
         parse_expiry(&self.expires).is_none_or(|expires| now >= expires)
+    }
+    pub fn work_binding_active(&self, policy: Option<&crate::policy::Policy>) -> bool {
+        match &self.work_binding {
+            None => true,
+            Some(binding) => policy.is_some_and(|policy| binding.is_active(policy)),
+        }
     }
     pub fn matches(&self, scope: RequestScope<'_>, now: OffsetDateTime) -> bool {
         !self.is_expired(now)
@@ -123,12 +131,13 @@ impl Grant {
 fn is_false(value: &bool) -> bool {
     !value
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum GrantExpiry {
     #[default]
     DefaultTtl,
     Until(OffsetDateTime),
     Permanent,
+    ForWork(crate::coord_rooms::work::WorkBinding),
 }
 #[derive(Debug, Clone, Copy)]
 pub struct RequestScope<'a> {
@@ -874,6 +883,20 @@ impl Store {
         self.add_grant_record(request, GrantExpiry::DefaultTtl, now, None, activate)
     }
 
+    pub fn add_grant_with_expiry(
+        &self,
+        request: GrantRequest,
+        expiry: GrantExpiry,
+        now: OffsetDateTime,
+        activate: impl FnMut(
+            &str,
+            PolicyActivation,
+            Option<PublishedGrants>,
+        ) -> std::result::Result<(), String>,
+    ) -> Result<GrantAddition> {
+        self.add_grant_record(request, expiry, now, None, activate)
+    }
+
     pub(crate) fn add_approval_grant_with_expiry(
         &self,
         request: GrantRequest,
@@ -937,20 +960,38 @@ impl Store {
                         serde_json::from_str::<crate::policy::delegation::IssuedAccess>(s).ok()
                     })
                     .and_then(|issued| issued.expires_at.as_deref().and_then(parse_expiry));
-                let expires = match (request.scope, expiry, delegated_expiry) {
-                    (GrantScope::Remembered, GrantExpiry::Permanent, None) => "never".to_owned(),
-                    (_, GrantExpiry::Permanent, Some(bound)) => timestamp(bound)?,
+                let (expires, work_binding) = match (request.scope, expiry, delegated_expiry) {
+                    (GrantScope::Remembered, GrantExpiry::Permanent, None) => {
+                        ("never".to_owned(), None)
+                    }
+                    (GrantScope::Remembered, GrantExpiry::ForWork(binding), None) => {
+                        binding.validate().map_err(invalid)?;
+                        ("never".to_owned(), Some(binding))
+                    }
+                    (GrantScope::Remembered, GrantExpiry::ForWork(binding), Some(bound)) => {
+                        binding.validate().map_err(invalid)?;
+                        (timestamp(bound)?, Some(binding))
+                    }
+                    (_, GrantExpiry::ForWork(_), _) => {
+                        return Err(invalid(
+                            "work-scoped route grants require a remembered grant scope",
+                        ));
+                    }
+                    (_, GrantExpiry::Permanent, Some(bound)) => (timestamp(bound)?, None),
                     (_, GrantExpiry::Until(until), bound) => {
                         if until <= now {
                             return Err(invalid("grant expiry must be in the future"));
                         }
-                        timestamp(bound.map_or(until, |b| b.min(until)))?
+                        (timestamp(bound.map_or(until, |b| b.min(until)))?, None)
                     }
                     (_, GrantExpiry::DefaultTtl, bound) => {
                         let default_end = now
                             .checked_add(Duration::seconds(ttl_seconds))
                             .ok_or_else(|| invalid("grant expiry overflow"))?;
-                        timestamp(bound.map_or(default_end, |b| b.min(default_end)))?
+                        (
+                            timestamp(bound.map_or(default_end, |b| b.min(default_end)))?,
+                            None,
+                        )
                     }
                     (_, GrantExpiry::Permanent, None) => {
                         return Err(invalid("only remembered grants can have no expiry"));
@@ -958,6 +999,7 @@ impl Store {
                 };
                 let grant = Grant {
                     delegated,
+                    work_binding,
                     grant_id: identifier("grt"),
                     agent: request.agent,
                     service: request.service,
@@ -995,6 +1037,10 @@ impl Store {
                     record.result["created"] = serde_json::json!(grant.created);
                     record.result["expires"] = serde_json::json!(grant.expires);
                     record.result["persistence"] = serde_json::json!(persistence);
+                    if let Some(binding) = &grant.work_binding {
+                        record.result["lifetime"] = serde_json::json!("work");
+                        record.result["work_binding"] = serde_json::json!(binding);
+                    }
                     crate::approvals::pending::save_receipt(document, record)?;
                 }
                 Ok(GrantAddition { grant, persistence })
@@ -1201,7 +1247,7 @@ impl Store {
         scope: RequestScope<'_>,
         now: OffsetDateTime,
     ) -> Result<Option<GrantLease>> {
-        self.check_grant_matching(None, scope, now, None, |_| true)
+        self.check_grant_matching(None, scope, now, None, None, |_| true)
     }
 
     pub fn check_active_grant(
@@ -1209,6 +1255,7 @@ impl Store {
         view: &PublishedGrants,
         scope: RequestScope<'_>,
         now: OffsetDateTime,
+        policy: Option<&crate::policy::Policy>,
         authority: Option<(
             &crate::policy::Policy,
             &crate::host_runs::AgentRun,
@@ -1216,7 +1263,10 @@ impl Store {
             Option<&str>,
         )>,
     ) -> Result<Option<GrantLease>> {
-        self.check_grant_matching(Some(view), scope, now, authority, |_| true)
+        let effective_policy = policy.or_else(|| authority.map(|(p, _, _, _)| p));
+        self.check_grant_matching(Some(view), scope, now, effective_policy, authority, |_| {
+            true
+        })
     }
 
     pub(crate) fn check_grant_matching(
@@ -1224,6 +1274,7 @@ impl Store {
         view: Option<&PublishedGrants>,
         scope: RequestScope<'_>,
         now: OffsetDateTime,
+        policy: Option<&crate::policy::Policy>,
         authority: Option<(
             &crate::policy::Policy,
             &crate::host_runs::AgentRun,
@@ -1232,6 +1283,7 @@ impl Store {
         )>,
         matches_authority: impl Fn(&Grant) -> bool,
     ) -> Result<Option<GrantLease>> {
+        let effective_policy = policy.or_else(|| authority.map(|(p, _, _, _)| p));
         let lease = |(grant, reservation)| GrantLease {
             grant,
             reservation,
@@ -1248,6 +1300,7 @@ impl Store {
                 }))
                 .find(|grant| {
                     grant.matches(scope, now)
+                        && grant.work_binding_active(effective_policy)
                         && matches_authority(grant)
                         && match grant.delegated.as_deref() {
                             None => true,
@@ -1371,8 +1424,29 @@ fn gateway_expiry_view(
     policy: &crate::policy::Policy,
     now: OffsetDateTime,
 ) -> Option<crate::expiring_access::ExpiringAccess> {
-    if grant.is_expired(now) {
+    if grant.is_expired(now) || !grant.work_binding_active(Some(policy)) {
         return None;
+    }
+    if let Some(binding) = &grant.work_binding
+        && grant.expires == "never"
+        && grant.delegated.is_none()
+    {
+        return Some(crate::expiring_access::ExpiringAccess {
+            id: format!("gateway-grant:{}", grant.grant_id),
+            revision: crate::expiring_access::expiry_revision(grant),
+            kind: "gateway_grant".into(),
+            agent: grant.agent.clone(),
+            expires_at: None,
+            end_condition: Some(format!(
+                "Work {} completes or is cancelled",
+                binding.short_label()
+            )),
+            guest_port: None,
+            audience: None,
+            max_add_seconds: 0,
+            created_at: parse_expiry(&grant.created).map(|created| created.unix_timestamp()),
+            scope: Some(format!("{} {} {}", grant.service, grant.method, grant.path)),
+        });
     }
     if grant.scope == GrantScope::Remembered
         && grant.expires == "never"
@@ -1401,17 +1475,24 @@ fn gateway_expiry_view(
         end_condition: match grant.scope {
             GrantScope::Once => Some("One-time grant ends when consumed".into()),
             GrantScope::Session => Some("Proxy session ends".into()),
-            GrantScope::Remembered => None,
+            GrantScope::Remembered => grant
+                .work_binding
+                .as_ref()
+                .map(|binding| format!("Work {} completes or is cancelled", binding.short_label())),
         },
         guest_port: None,
         audience: None,
-        max_add_seconds: grant
-            .delegated
-            .as_deref()
-            .and_then(|encoded| {
-                serde_json::from_str::<crate::policy::delegation::IssuedAccess>(encoded).ok()
-            })
-            .map_or(u32::MAX, |issued| issued.max_extension(policy, end, now)),
+        max_add_seconds: if grant.work_binding.is_some() {
+            0
+        } else {
+            grant
+                .delegated
+                .as_deref()
+                .and_then(|encoded| {
+                    serde_json::from_str::<crate::policy::delegation::IssuedAccess>(encoded).ok()
+                })
+                .map_or(u32::MAX, |issued| issued.max_extension(policy, end, now))
+        },
         created_at: parse_expiry(&grant.created).map(|created| created.unix_timestamp()),
         scope: Some(format!("{} {} {}", grant.service, grant.method, grant.path)),
     })

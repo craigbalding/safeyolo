@@ -22,6 +22,7 @@ pub(crate) fn prepared(policy: &Policy, action: &Value, grants: &[Grant]) -> Res
             grant.agent == action["agent"]
                 && grant.service == service.name
                 && !grant.is_expired(time::OffsetDateTime::now_utc())
+                && grant.work_binding_active(Some(policy))
                 && grant.delegated.as_ref().is_none_or(|encoded| {
                     serde_json::from_str::<crate::policy::delegation::IssuedAccess>(encoded)
                         .is_ok_and(|issued| {
@@ -102,6 +103,7 @@ pub(crate) fn whole_policy(policy: &Policy, grants: &[Grant]) -> Result<Value, E
                 grant.agent == agent
                     && grant.service == name
                     && !grant.is_expired(time::OffsetDateTime::now_utc())
+                    && grant.work_binding_active(Some(policy))
                     && grant.delegated.as_ref().is_none_or(|encoded| {
                         serde_json::from_str::<crate::policy::delegation::IssuedAccess>(encoded)
                             .is_ok_and(|issued| issued.source_applicable(policy))
