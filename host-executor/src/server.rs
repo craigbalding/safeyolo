@@ -234,6 +234,20 @@ pub fn command(args: Vec<String>) -> Result<(), Refusal> {
             "target {}: complete catalogue validated; no command launched",
             settings.target.target_id
         );
+        let capabilities = settings.native.platform_capabilities();
+        if let Some(abi) = capabilities.landlock_abi {
+            if capabilities.linux_tcp_bind_port_enforcement {
+                println!(
+                    "target {}: Linux Landlock ABI v{abi} attested (exact TCP bind port enforcement supported; bind IP addresses still require listener_handoff)",
+                    settings.target.target_id
+                );
+            } else {
+                println!(
+                    "target {}: Linux Landlock ABI v{abi} observed (older than ABI v4; exact TCP bind port enforcement unavailable)",
+                    settings.target.target_id
+                );
+            }
+        }
         for (id, operation) in &settings.target.package.operations {
             #[cfg(unix)]
             if settings.target.allowed_verbs.contains(&Verb::File)

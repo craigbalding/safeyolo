@@ -51,7 +51,7 @@ pub(super) fn assess(package: &Package, permissions: &[Permission]) -> Result<Va
             "gaps":[
                 "These are potential consequences of native authority, not a claim that the selected program performs them. Arbitrary program behavior and ambient dependencies remain uncharacterised.",
                 "The enclosing target assessment supplies effective grants, narrower budgets and validity. Operation ceilings do not replace those constraints.",
-                "Selectors are not an enforcement guarantee. Use the selected target's native qualification and recorded enforcement report; broader modes can reach beyond declared addresses or ports. Current enforcement and reach remain unobserved.",
+                "Selectors are not an enforcement guarantee unless the target attests kernel enforcement. On Linux with Landlock ABI v4+, declared TCP bind ports are enforced (not bind IP addresses; exact IP+port pinning uses listener_handoff); use the selected target's native qualification and recorded enforcement report. Current enforcement and reach remain unobserved.",
                 "File changes and disclosures can persist. Grant expiry or revocation does not undo them; explicit target deadlines and cancellation govern admitted jobs."
             ]
         })))

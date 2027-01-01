@@ -548,10 +548,23 @@ ports. Raw sockets and Unix sockets remain unavailable. Linux executable
 operations with a declared destination must select ordinary outbound.
 
 A separate TCP listener operation uses `network_ipc` and a numeric listener
-selector. Self-binding permits TCP bind, listen and accept on any available
-local address and port. The filter denies connect and TCP Fast Open. An
-inherited listener applies the existing exact binding and socket handoff.
-Operations with neither authority remain disconnected.
+selector. On Linux 6.7+ kernels with Landlock ABI v4+ (`LANDLOCK_ACCESS_NET_BIND_TCP` /
+`LANDLOCK_ACCESS_NET_CONNECT_TCP`), target qualification probes and attests
+Landlock v4+ availability (`platform_capabilities.linux_tcp_bind_port_enforcement`),
+enables exact TCP bind port filtering for declared listener ports, and fails
+closed at validation and launch if Landlock v4+ cannot be enforced (never
+silently downgrading to unrestricted TCP). When a declared listener sets
+`port: 0`, Landlock permits `bind(0)` kernel ephemeral allocation
+(`ip_local_port_range`) while still denying unapproved explicit nonzero ports;
+when only nonzero ports are declared, both unapproved nonzero ports and
+`bind(0)` fail with `EACCES`. Landlock v4 filters TCP ports only, not bind IP
+addresses or network interfaces; exact IP+port pinning continues to use
+`listener_handoff`. On older Linux kernels without Landlock ABI v4+, self-binding
+permits TCP bind, listen and accept on any available local address and port
+(unless `enforce_tcp_bind_ports: true` is set, which fails closed). The filter
+denies connect and TCP Fast Open. An inherited listener (`listener_handoff`)
+applies the existing exact binding and socket handoff. Operations with neither
+authority remain disconnected.
 
 Discovery and proposals return the target-generated `network_enforcement`
 disclosure separately from authored effects and agent rationale. Native

@@ -240,6 +240,8 @@ pub struct Discovery {
     pub authority_valid_until: u64,
     pub operations: Vec<OperationDiscovery>,
     pub catalogue: Option<CatalogueStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform_capabilities: Option<crate::enrolment::PlatformCapabilities>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]

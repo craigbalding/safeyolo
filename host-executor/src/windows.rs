@@ -42,6 +42,11 @@ impl WindowsRuntime {
                 "native listener descriptor handoff is currently supported on Unix targets",
             )?;
             require(
+                !operation.execution.network.enforce_tcp_bind_ports,
+                RefusalCode::Unavailable,
+                "exact TCP bind port enforcement requires Linux Landlock ABI v4+; Windows Job Objects do not enforce TCP ports",
+            )?;
+            require(
                 operation.execution.broader
                     == [
                         BroaderBound::Filesystem,
