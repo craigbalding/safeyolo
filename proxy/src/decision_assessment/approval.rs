@@ -98,7 +98,7 @@ fn extract_untrusted_context(view: &Value, actor_name: &str) -> Option<Untrusted
     }
     Some(UntrustedContext {
         speaker: actor_name.to_owned(),
-        text,
+        text: super::host::truncate_untrusted(&text, super::host::MAX_UNTRUSTED_INTENT_CHARS),
     })
 }
 
@@ -1288,25 +1288,126 @@ fn assess_approval_inner(policy: &Policy, view: &Value, for_explanation: bool) -
             )
         }
         "host_operation" => {
-            let target = action["host_binding"]
-                .as_str()
+            let binding_name = action["host_binding"].as_str().unwrap_or("");
+            let live_binding = (!binding_name.is_empty())
+                .then(|| policy.host_bindings().ok()?.remove(binding_name))
+                .flatten();
+            let target = live_binding
+                .as_ref()
+                .map(|b| b.target.target_id.as_str())
                 .or_else(|| action["task_action"]["action"]["target"].as_str())
-                .unwrap_or("host target");
+                .or_else(|| (!binding_name.is_empty()).then_some(binding_name))
+                .unwrap_or("host target")
+                .to_owned();
             let op = action["capability"].as_str().unwrap_or("operation");
             let duration = action["task_action"]["constraints"]["expiry"]
                 .as_str()
                 .map(|exp| format!("until {}", format_utc_minute(exp)))
+                .or_else(|| {
+                    action["request"]["expires_at"]
+                        .as_i64()
+                        .and_then(|s| {
+                            super::policy_diff::format_timestamp_ms(s.saturating_mul(1000))
+                        })
+                        .map(|exp| format!("until {}", format_utc_minute(&exp)))
+                })
                 .unwrap_or_else(|| "single invocation".into());
-            allows.push(format!("Run host operation \"{op}\" on {target}"));
-            if let Some(net) = action["network_review"].as_str() {
-                allows.push(format!("Host network: {net}"));
+
+            let live_op = live_binding
+                .as_ref()
+                .and_then(|b| b.target.package.operations.get(op));
+            let mut target_principal = None;
+            let mut tier2_lines = vec![format!("Binding: {binding_name} -> target {target}")];
+
+            if let Some(op_def) = live_op {
+                let exec = super::policy_diff::sanitize_line(&op_def.execution.executable);
+                let principal =
+                    super::policy_diff::sanitize_line(&op_def.execution.identity.principal);
+                if !principal.is_empty() {
+                    target_principal = Some(PrincipalRef::local(principal.clone(), "", ""));
+                    allows.push(format!(
+                        "Run host operation \"{op}\" on {target} as {principal} ({exec})"
+                    ));
+                } else {
+                    allows.push(format!("Run host operation \"{op}\" on {target} ({exec})"));
+                }
+                tier2_lines.push(format!("Executable: {exec}"));
+                let fs_val =
+                    serde_json::to_value(&op_def.execution.filesystem).unwrap_or(Value::Null);
+                let net_val =
+                    serde_json::to_value(&op_def.execution.network).unwrap_or(Value::Null);
+                let broader_vals: Vec<String> = op_def
+                    .execution
+                    .broader
+                    .iter()
+                    .filter_map(|b| serde_json::to_value(b).ok()?.as_str().map(str::to_owned))
+                    .collect();
+                let broader_refs: Vec<&str> = broader_vals.iter().map(String::as_str).collect();
+                let caps_val = live_binding
+                    .as_ref()
+                    .and_then(|b| serde_json::to_value(&b.target_platform_capabilities).ok());
+
+                let files = super::host::summarize_files(&fs_val, &broader_refs);
+                allows.push(files.tier1_line);
+                tier2_lines.extend(files.tier2_lines);
+
+                let net =
+                    super::host::summarize_network(&net_val, &broader_refs, caps_val.as_ref());
+                allows.push(net.tier1_line);
+                tier2_lines.extend(net.tier2_lines);
+
+                if files.has_writes {
+                    allows.push(
+                        "Persistence: file changes persist after invocation; expiry does not stop admitted jobs"
+                            .into(),
+                    );
+                }
+                let res = &op_def.execution.resources;
+                tier2_lines.push(format!(
+                    "Resource bounds: timeout {}s, output cap {} bytes, memory cap {} bytes, max processes {}",
+                    res.timeout_seconds, res.output_bytes, res.memory_bytes, res.processes
+                ));
+            } else {
+                allows.push(format!("Run host operation \"{op}\" on {target}"));
+                if let Some(net) = action["network_review"].as_str() {
+                    allows.push(format!(
+                        "Network: {}",
+                        super::policy_diff::sanitize_line(net)
+                    ));
+                }
             }
+
+            let invocation_args = action["task_action"]["action"]["invocation"]["arguments"]
+                .as_object()
+                .or_else(|| action["request"]["action"]["invocation"]["arguments"].as_object());
+            if let Some(args) = invocation_args
+                && !args.is_empty()
+            {
+                let mut pairs: Vec<String> = args
+                    .iter()
+                    .map(|(k, v)| {
+                        let k_clean = super::policy_diff::sanitize_line(k);
+                        let v_clean = super::policy_diff::sanitize_line(&v.to_string());
+                        format!("{k_clean}={v_clean}")
+                    })
+                    .collect();
+                pairs.sort();
+                let joined = pairs.join(", ");
+                tier2_lines.push(format!("Arguments: {joined}"));
+                let compact = super::host::truncate_untrusted(&joined, 120);
+                allows.push(format!("Arguments: {compact}"));
+            }
+
+            extra_sections.push(EvidenceSection {
+                heading: "Host execution details".into(),
+                lines: tier2_lines,
+            });
             (
                 "Run code on host".to_owned(),
                 DecisionSubject::SingleGrant {
                     actor: actor_ref.clone(),
-                    target_label: target.to_owned(),
-                    target_principal: None,
+                    target_label: target,
+                    target_principal,
                     credential: None,
                     duration,
                 },
@@ -1497,7 +1598,10 @@ fn assess_approval_inner(policy: &Policy, view: &Value, for_explanation: bool) -
                     lines: id_lines,
                 },
             );
-            if matches!(status, DecisionStatus::Pending | DecisionStatus::Challenged) {
+            if matches!(
+                record.status,
+                DecisionStatus::Pending | DecisionStatus::Challenged
+            ) {
                 record.options = view["options"]
                     .as_array()
                     .into_iter()
@@ -1519,7 +1623,7 @@ fn assess_approval_inner(policy: &Policy, view: &Value, for_explanation: bool) -
             record.untrusted_context = if for_explanation {
                 None
             } else {
-                extract_untrusted_context(view, actor_name)
+                extract_untrusted_context(view, actor_name).or(record.untrusted_context)
             };
             record.acknowledgment = json!({
                 "approval_id": approval_id,
