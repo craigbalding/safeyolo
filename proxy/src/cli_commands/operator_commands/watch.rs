@@ -305,13 +305,41 @@ fn invalid_message(mode: &ApprovalMode) -> String {
     message("invalid", &[("choices", choices)])
 }
 
+fn needs_policy_hydration(view: &Value) -> Option<String> {
+    if view["action"]["kind"] == "policy_change" && view.get("assessment").is_none() {
+        view["approval_id"].as_str().map(str::to_owned)
+    } else {
+        None
+    }
+}
+
 impl PendingRequests {
     fn replace(&mut self, mut current: BTreeMap<String, Value>, fresh: bool) {
         if let Some(agent) = &self.agent {
             current.retain(|_, view| view["agent"] == *agent);
         }
+        let presented_number = self.presented.as_ref().map(|p| p.number);
         self.numbered.retain(|number, previous| {
-            if let Some(value) = current.remove(text(&previous["approval_id"])) {
+            if let Some(mut value) = current.remove(text(&previous["approval_id"])) {
+                if value["action"]["kind"] == "policy_change"
+                    && value.get("assessment").is_none()
+                    && previous.get("assessment").is_some()
+                    && value["authority_digest"] == previous["authority_digest"]
+                {
+                    if previous["status"] != "pending" {
+                        // Never resurrect a hydrated stale/resolved policy_change back to pending.
+                        return true;
+                    }
+                    if presented_number == Some(*number) {
+                        value["assessment"] = previous["assessment"].clone();
+                        if let Some(record) = previous.get("decision_record") {
+                            value["decision_record"] = record.clone();
+                        }
+                        if let Some(state) = previous.get("observed_policy_state") {
+                            value["observed_policy_state"] = state.clone();
+                        }
+                    }
+                }
                 *previous = value;
                 true
             } else {
@@ -324,6 +352,22 @@ impl PendingRequests {
             self.numbered.insert(self.next_number, value);
         }
         self.current = fresh;
+    }
+
+    fn single_unhydrated_policy_change(&self) -> Option<(usize, String)> {
+        if self.presented.is_some() || self.listed || !self.current {
+            return None;
+        }
+        let ready = self
+            .numbered
+            .iter()
+            .filter(|(number, view)| !self.deferred.contains(number) && view["status"] == "pending")
+            .collect::<Vec<_>>();
+        if let [(number, view)] = ready.as_slice() {
+            needs_policy_hydration(view).map(|id| (**number, id))
+        } else {
+            None
+        }
     }
 
     fn draw(&mut self) -> String {
@@ -488,6 +532,11 @@ fn details(
         "{}",
         safeyolo_proxy::operator_output::render_decision_tier2(&record)
     );
+    let toml_diff = if view["action"]["kind"] == "policy_change" {
+        safeyolo_proxy::decision_assessment::render_redacted_toml_diff(&view["assessment"])
+    } else {
+        None
+    };
     if let Some(count) = view["request_history"]["equivalent_request_count"].as_u64()
         && count > 1
     {
@@ -503,14 +552,22 @@ fn details(
                 .as_str()
                 .is_some_and(|delivery| delivery != "unavailable")
     });
-    if usable {
-        println!("  [c] Ask the agent for context   [b] Back");
-    } else {
-        println!("{}", message("details_choices", &[]));
+    match (toml_diff.is_some(), usable) {
+        (true, true) => {
+            println!("  [t] Redacted TOML diff   [c] Ask the agent for context   [b] Back");
+        }
+        (true, false) => println!("  [t] Redacted TOML diff   [b] Back"),
+        (false, true) => println!("  [c] Ask the agent for context   [b] Back"),
+        (false, false) => println!("{}", message("details_choices", &[])),
     }
     loop {
         match line(editor, &message("details_prompt", &[]))?.as_deref() {
             None | Some("" | "b") => return Ok(()),
+            Some("t") if toml_diff.is_some() => {
+                if let Some(diff) = &toml_diff {
+                    println!("\n{diff}");
+                }
+            }
             Some("c") if usable => match handle.block_on(approval_context(
                 config,
                 id,
@@ -523,7 +580,16 @@ fn details(
                 Ok(_) => println!("{}", message("context_requested", &[])),
                 Err(_) => println!("{}", message("context_unavailable", &[])),
             },
-            _ => println!("Choose b{}.", if usable { " or c" } else { "" }),
+            _ => {
+                let mut opts = vec!["b"];
+                if toml_diff.is_some() {
+                    opts.push("t");
+                }
+                if usable {
+                    opts.push("c");
+                }
+                println!("Choose {}.", opts.join(" or "));
+            }
         }
     }
 }
@@ -931,9 +997,25 @@ pub(super) async fn run_scoped(
                 ..PendingRequests::default()
             }));
             if let Some(snapshot) = snapshot {
-                let mut pending = requests.lock().map_err(|_| "pending view unavailable")?;
-                pending.replace(snapshot, true);
-                let output = pending.draw();
+                let hydrate_target = {
+                    let mut pending = requests.lock().map_err(|_| "pending view unavailable")?;
+                    pending.replace(snapshot, true);
+                    pending.single_unhydrated_policy_change()
+                };
+                if let Some((num, id)) = hydrate_target
+                    && let Ok(full) = handle.block_on(approval(&config, &id, None))
+                {
+                    let mut pending = requests.lock().map_err(|_| "pending view unavailable")?;
+                    if let Some(slot) = pending.numbered.get_mut(&num)
+                        && slot["approval_id"] == full["approval_id"]
+                    {
+                        *slot = full;
+                    }
+                }
+                let output = {
+                    let mut pending = requests.lock().map_err(|_| "pending view unavailable")?;
+                    pending.draw()
+                };
                 if output.is_empty() {
                     println!("{}", message(if once { "empty" } else { "idle" }, &[]));
                 }
@@ -957,11 +1039,36 @@ pub(super) async fn run_scoped(
             } else {
                 None
             };
-            let receiver = if !once {
+            let (hydrator, receiver) = if !once {
+                let (hydrate_tx, mut hydrate_rx) =
+                    tokio::sync::mpsc::unbounded_channel::<(usize, String)>();
+                let mut hydrate_printer = editor.create_external_printer()?;
+                let hydrate_requests = requests.clone();
+                let hydrate_source = config.clone();
+                let hydrator = handle.spawn(async move {
+                    while let Some((num, id)) = hydrate_rx.recv().await {
+                        let fetched = approval(&hydrate_source, &id, None).await.ok();
+                        let output = {
+                            let Ok(mut pending) = hydrate_requests.lock() else {
+                                break;
+                            };
+                            if let Some(full) = fetched
+                                && let Some(slot) = pending.numbered.get_mut(&num)
+                                && slot["approval_id"] == full["approval_id"]
+                            {
+                                *slot = full;
+                            }
+                            pending.draw()
+                        };
+                        if !output.is_empty() {
+                            let _ = hydrate_printer.print(output);
+                        }
+                    }
+                });
                 let mut printer = editor.create_external_printer()?;
                 let received = requests.clone();
                 let source = config.clone();
-                Some(handle.spawn(async move {
+                let receiver = handle.spawn(async move {
                     // Approval and stream recovery can follow the same fresh snapshot.
                     let mut empty_announced = false;
                     follow(&source, false, |update| {
@@ -974,7 +1081,13 @@ pub(super) async fn run_scoped(
                                     if !pending.numbered.is_empty() {
                                         empty_announced = false;
                                     }
-                                    pending.draw()
+                                    if let Some(target) = pending.single_unhydrated_policy_change()
+                                    {
+                                        let _ = hydrate_tx.send(target);
+                                        String::new()
+                                    } else {
+                                        pending.draw()
+                                    }
                                 }
                                 WatchUpdate::Display(output) => output,
                                 WatchUpdate::StreamUnavailable(notice) => {
@@ -1015,19 +1128,18 @@ pub(super) async fn run_scoped(
                         Ok(())
                     })
                     .await
-                }))
+                });
+                (Some(hydrator), Some(receiver))
             } else {
-                None
+                (None, None)
             };
             let result = (|| -> Result<(), Error> {
                 loop {
                     if once {
                         let pending = requests.lock().map_err(|_| "pending view unavailable")?;
-                        if pending
-                            .numbered
-                            .keys()
-                            .all(|number| pending.deferred.contains(number))
-                        {
+                        if pending.numbered.iter().all(|(number, view)| {
+                            pending.deferred.contains(number) || view["status"] != "pending"
+                        }) {
                             break;
                         }
                     }
@@ -1063,7 +1175,44 @@ pub(super) async fn run_scoped(
                         } else if answer == "q" {
                             None
                         } else if let Ok(number) = answer.parse::<usize>() {
-                            pending.numbered.get(&number).cloned().map(|view| {
+                            if let Some(initial_view) = pending.numbered.get(&number).cloned() {
+                                let hydrate_id = if initial_view["action"]["kind"]
+                                    == "policy_change"
+                                {
+                                    initial_view["approval_id"].as_str().map(str::to_owned)
+                                } else {
+                                    None
+                                };
+                                drop(pending);
+                                let view = if let Some(id) = hydrate_id
+                                    && let Ok(full) = handle.block_on(approval(&config, &id, None))
+                                {
+                                    full
+                                } else {
+                                    initial_view
+                                };
+                                let mut pending =
+                                    requests.lock().map_err(|_| "pending view unavailable")?;
+                                let still_present = pending
+                                    .numbered
+                                    .get_mut(&number)
+                                    .filter(|slot| slot["approval_id"] == view["approval_id"]);
+                                let Some(slot) = still_present else {
+                                    println!(
+                                        "{}",
+                                        message("resolved", &[("number", &number.to_string())])
+                                    );
+                                    continue;
+                                };
+                                *slot = view.clone();
+                                if view["status"] != "pending" {
+                                    let status_str =
+                                        safe(view["status"].as_str().unwrap_or("unavailable"));
+                                    println!(
+                                        "Request #{number} is no longer pending ({status_str})."
+                                    );
+                                    continue;
+                                }
                                 let presented_at = local_now();
                                 let presented = PresentedApproval {
                                     number,
@@ -1081,8 +1230,10 @@ pub(super) async fn run_scoped(
                                     )
                                 );
                                 let _ = std::io::stdout().flush();
-                                (presented, None)
-                            })
+                                Some((presented, None))
+                            } else {
+                                None
+                            }
                         } else {
                             None
                         }
@@ -1102,12 +1253,31 @@ pub(super) async fn run_scoped(
                             break;
                         }
                         let snapshot = handle.block_on(approval_snapshot(&config))?;
-                        let mut pending =
-                            requests.lock().map_err(|_| "pending view unavailable")?;
-                        pending.presented = None;
-                        pending.listed = false;
-                        pending.replace(snapshot, true);
-                        print!("{}", pending.draw());
+                        let hydrate_target = {
+                            let mut pending =
+                                requests.lock().map_err(|_| "pending view unavailable")?;
+                            pending.presented = None;
+                            pending.listed = false;
+                            pending.replace(snapshot, true);
+                            pending.single_unhydrated_policy_change()
+                        };
+                        if let Some((num, id)) = hydrate_target
+                            && let Ok(full) = handle.block_on(approval(&config, &id, None))
+                        {
+                            let mut pending =
+                                requests.lock().map_err(|_| "pending view unavailable")?;
+                            if let Some(slot) = pending.numbered.get_mut(&num)
+                                && slot["approval_id"] == full["approval_id"]
+                            {
+                                *slot = full;
+                            }
+                        }
+                        let output = {
+                            let mut pending =
+                                requests.lock().map_err(|_| "pending view unavailable")?;
+                            pending.draw()
+                        };
+                        print!("{output}");
                     } else if once {
                         eprintln!("Choose a displayed request number, l or q.");
                     } else {
@@ -1116,11 +1286,9 @@ pub(super) async fn run_scoped(
                     std::io::stdout().flush()?;
                     if once {
                         let pending = requests.lock().map_err(|_| "pending view unavailable")?;
-                        if pending
-                            .numbered
-                            .keys()
-                            .all(|number| pending.deferred.contains(number))
-                        {
+                        if pending.numbered.iter().all(|(number, view)| {
+                            pending.deferred.contains(number) || view["status"] != "pending"
+                        }) {
                             break;
                         }
                     }
@@ -1129,6 +1297,9 @@ pub(super) async fn run_scoped(
             })();
             if let Some(notices) = expiry_notices {
                 notices.abort();
+            }
+            if let Some(hydrator) = hydrator {
+                hydrator.abort();
             }
             if let Some(receiver) = receiver {
                 receiver.abort();
@@ -1270,5 +1441,46 @@ mod tests {
             approval_mode(&rem_only, monday_morning()),
             ApprovalMode::TimedOrAlways { base_option: Some(ref id), .. } if id == "remembered"
         ));
+    }
+
+    #[test]
+    fn replace_never_resurrects_hydrated_stale_policy_change() {
+        let mut pending = PendingRequests::default();
+        let summary = json!({
+            "approval_id": "apr-stale-pc",
+            "authority_digest": "dig-1",
+            "status": "pending",
+            "agent": "worker",
+            "action": {"kind": "policy_change", "agent": "worker"},
+            "options": [{"id": "apply", "status": "available", "effect": "Apply"}]
+        });
+        let mut initial = BTreeMap::new();
+        initial.insert("apr-stale-pc".into(), summary.clone());
+        pending.replace(initial, true);
+        assert_eq!(
+            pending.single_unhydrated_policy_change(),
+            Some((1, "apr-stale-pc".into()))
+        );
+
+        // Hydrate slot 1 as stale.
+        let hydrated_stale = json!({
+            "approval_id": "apr-stale-pc",
+            "authority_digest": "dig-1",
+            "status": "stale",
+            "agent": "worker",
+            "action": {"kind": "policy_change", "agent": "worker"},
+            "assessment": {"valid": true},
+            "options": [{"id": "apply", "status": "stale", "effect": "Apply"}]
+        });
+        pending.numbered.insert(1, hydrated_stale);
+        assert!(pending.draw().is_empty());
+
+        // Subsequent summary snapshot from GET /admin/approvals still says pending.
+        let mut refresh = BTreeMap::new();
+        refresh.insert("apr-stale-pc".into(), summary);
+        pending.replace(refresh, true);
+        assert_eq!(pending.numbered[&1]["status"], "stale");
+        assert!(pending.single_unhydrated_policy_change().is_none());
+        assert!(pending.draw().is_empty());
     }
 }

@@ -6,7 +6,9 @@
 //! one canonical `DecisionRecord` with resolved human principal names.
 
 mod approval;
+pub mod policy_diff;
 pub use approval::{assess_approval_explanation_record, assess_approval_record};
+pub use policy_diff::{assess_policy_assessment_record, render_redacted_toml_diff};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
