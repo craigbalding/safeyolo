@@ -312,6 +312,7 @@ EMBEDDED_PROXY_INPUTS = {"install.sh", "contrib/codex-command.sh", "contrib/safe
 # http.rs and http/traffic.rs. Their mixed production parents stay native inputs.
 PROXY_LIBRARY_TEST_INPUTS = {
     "proxy/src/host_platform/tests.rs",
+    "proxy/src/http_proxy/vz_stop_tests.rs",
     "proxy/src/tls_identity/tests.rs",
     "proxy/src/tls_identity/server/tests.rs",
 }
@@ -530,6 +531,8 @@ COMPONENT_PRIVATE_TESTS = {
 
 
 def private_component_test(path: str) -> tuple[str, ...]:
+    if path in PROXY_LIBRARY_TEST_INPUTS:
+        return ()
     # These HTTP modules contain only tests selected by cfg(test).
     if path.startswith("proxy/src/http_proxy/") and (
         "tests" in Path(path).parts or path.endswith(("tests.rs", "_tests.rs"))
@@ -999,6 +1002,8 @@ def proxy_library_check(key: str) -> dict:
         "run": command if not is_macos else (
             "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib -- -D warnings\n"
             + command + "\n"
+            "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --no-deps --all-targets -- -D warnings\n"
+            "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib -- vz_stop_tests::\n"
         ),
     }
 
@@ -1572,7 +1577,12 @@ def macos_coord_inputs_match(workflow: dict) -> bool:
     library = fallback["Test the affected proxy library after a shared build"]
     owner = runtime_steps["Test the changed macOS proxy dependency closure"]
     test = library["run"]
-    expected_library = command(library) | {"run": test.replace(" test ", " clippy ", 1) + " -- -D warnings\n" + test + "\n"}
+    expected_library = command(library) | {"run": (
+        test.replace(" test ", " clippy ", 1) + " -- -D warnings\n"
+        + test + "\n"
+        "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --no-deps --all-targets -- -D warnings\n"
+        "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib -- vz_stop_tests::\n"
+    )}
     direct = macos["Test affected Coord and direct MCP contracts on macOS"]
     adapter = fallback["Test native MCP input, output and refusal contracts"]
     unit = fallback["Test Coord implementation without root integration targets"]

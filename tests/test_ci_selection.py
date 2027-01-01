@@ -3407,7 +3407,7 @@ def test_storage_process_test_reuses_the_proxy_or_builds_only_the_proxy(tmp_path
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("fixture", [
     "proxy/src/coord_rooms/federation/tests.rs", "proxy/src/http_proxy/http/circuit_audit_tests.rs",
-    "proxy/src/host_platform/tests.rs",
+    "proxy/src/host_platform/tests.rs", "proxy/src/http_proxy/vz_stop_tests.rs",
     "proxy/src/http_proxy/http/traffic/local_tests.rs", "proxy/src/http_proxy/http/traffic/tests.rs",
     "proxy/src/http_proxy/http/traffic/upgrade_stats_tests.rs",
 ])
@@ -3421,7 +3421,7 @@ def test_private_library_fixtures_keep_mixed_production_proof(history, event, fi
     git(root, "add", ".")
     git(root, "commit", "-qm", "private fixture and its production boundary")
     selected = run_native(root, base, event)
-    if fixture.startswith("proxy/src/http_proxy/"):
+    if fixture.startswith("proxy/src/http_proxy/") and fixture != "proxy/src/http_proxy/vz_stop_tests.rs":
         assert selected["http_proxy_tests"] == selected["component_tests"] == "true"
         if not production:
             assert selected == {"http_proxy_tests": "true", "component_tests": "true"}
