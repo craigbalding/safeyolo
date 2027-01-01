@@ -59,87 +59,15 @@ pub fn evidence(value: &Value, indent: usize) {
 }
 
 pub fn table(headers: &[&str], rows: &[Vec<String>]) {
-    let mut size = std::mem::MaybeUninit::<libc::winsize>::zeroed();
-    let columns =
-        if unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, size.as_mut_ptr()) } == 0 {
-            usize::from(unsafe { size.assume_init() }.ws_col).max(1)
-        } else {
-            100
-        };
-    print!("{}", table_text(headers, rows, columns));
+    print!(
+        "{}",
+        operator_output::render_table(headers, rows, operator_output::terminal_columns())
+    );
 }
 
+#[cfg(test)]
 fn table_text(headers: &[&str], rows: &[Vec<String>], columns: usize) -> String {
-    let mut widths: Vec<_> = headers
-        .iter()
-        .enumerate()
-        .map(|(i, header)| {
-            rows.iter()
-                .filter_map(|row| row.get(i))
-                .map(|cell| cell.chars().count())
-                .max()
-                .unwrap_or(0)
-                .max(header.chars().count())
-        })
-        .collect();
-    while widths.iter().sum::<usize>() + widths.len().saturating_sub(1) * 2 > columns {
-        let Some((index, _)) = widths
-            .iter()
-            .enumerate()
-            .filter(|(index, width)| **width > headers[*index].chars().count().max(1))
-            .max_by_key(|(_, width)| **width)
-        else {
-            break;
-        };
-        widths[index] -= 1;
-    }
-    let mut output = String::new();
-    let mut print_row = |row: &[String]| {
-        let cells = row
-            .iter()
-            .enumerate()
-            .map(|(index, cell)| {
-                let chars = cell.chars().collect::<Vec<_>>();
-                if chars.is_empty() {
-                    vec![String::new()]
-                } else {
-                    chars
-                        .chunks(widths[index].max(1))
-                        .map(|part| part.iter().collect::<String>())
-                        .collect::<Vec<_>>()
-                }
-            })
-            .collect::<Vec<_>>();
-        for line in 0..cells.iter().map(Vec::len).max().unwrap_or(0) {
-            let last = cells
-                .iter()
-                .rposition(|cell| cell.get(line).is_some_and(|text| !text.is_empty()))
-                .unwrap_or(0);
-            for (index, cell) in cells.iter().enumerate().take(last + 1) {
-                if index > 0 {
-                    output.push_str("  ");
-                }
-                let text = cell.get(line).map(String::as_str).unwrap_or("");
-                output.push_str(text);
-                output.push_str(&" ".repeat(if index == last {
-                    0
-                } else {
-                    widths[index].saturating_sub(text.chars().count())
-                }));
-            }
-            output.push('\n');
-        }
-    };
-    print_row(
-        &headers
-            .iter()
-            .map(|value| (*value).to_owned())
-            .collect::<Vec<_>>(),
-    );
-    for row in rows {
-        print_row(row);
-    }
-    output
+    operator_output::render_table(headers, rows, columns)
 }
 
 /// Named columns keep internal records out of ordinary output. Callers select

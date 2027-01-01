@@ -1431,6 +1431,17 @@ async fn configure_support_and_approvals_non_interactive_and_decision_record_pre
             .len(),
         5
     );
+    let human_grants = cli(fixture.root.path(), &["support", "grants"]).await;
+    assert!(
+        human_grants.status.success(),
+        "{}",
+        String::from_utf8_lossy(&human_grants.stderr)
+    );
+    let grants_text = String::from_utf8(human_grants.stdout).unwrap();
+    assert!(grants_text.contains("ops-full"), "{grants_text}");
+    assert!(grants_text.contains("helper"), "{grants_text}");
+    assert!(grants_text.contains("worker"), "{grants_text}");
+    assert!(!grants_text.contains('{'), "{grants_text}");
 
     // 4. Previewing an approval delegation where helper (who already has guest_admin on worker)
     //    reviews worker surfaces a live common_control conflict in DecisionRecord and Tier-1 card.
@@ -2655,6 +2666,51 @@ async fn native_helper_reads_prepares_and_human_resolves_without_evidence_copyin
     )
     .await;
     assert_eq!(diagnostic["diagnostic"]["decision"], "require_approval");
+    let human_show = cli(
+        root,
+        &[
+            "helper",
+            "show",
+            &id,
+            "--socket",
+            socket,
+            "--token-file",
+            token,
+        ],
+    )
+    .await;
+    assert!(
+        human_show.status.success(),
+        "{}",
+        String::from_utf8_lossy(&human_show.stderr)
+    );
+    let show_text = String::from_utf8(human_show.stdout).unwrap();
+    let expected_host = fixture.address.ip().to_string();
+    assert!(show_text.contains("worker"), "{show_text}");
+    assert!(show_text.contains(&expected_host), "{show_text}");
+    assert!(!show_text.contains('{'), "{show_text}");
+    let human_diag = cli(
+        root,
+        &[
+            "helper",
+            "diagnostic",
+            &id,
+            "--socket",
+            socket,
+            "--token-file",
+            token,
+        ],
+    )
+    .await;
+    assert!(
+        human_diag.status.success(),
+        "{}",
+        String::from_utf8_lossy(&human_diag.stderr)
+    );
+    let diag_text = String::from_utf8(human_diag.stdout).unwrap();
+    assert!(diag_text.contains("require_approval"), "{diag_text}");
+    assert!(diag_text.contains(&expected_host), "{diag_text}");
+    assert!(!diag_text.contains('{'), "{diag_text}");
     let peer = cli(
         root,
         &[
@@ -4315,6 +4371,124 @@ capabilities:
     );
 
     fixture.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn configure_connection_dry_run_is_read_only_and_json_is_clean() {
+    let temp = tempfile::tempdir().unwrap();
+    let owner = temp.path().join("owner");
+    let source = temp.path().join("source");
+    for (dir, id) in [
+        (&owner, "sy-11111111111111111111111111111111"),
+        (&source, "sy-22222222222222222222222222222222"),
+    ] {
+        fs::create_dir_all(dir.join("data")).unwrap();
+        fs::write(dir.join("data/instance_id"), format!("{id}\n")).unwrap();
+        fs::write(dir.join("config.toml"), "").unwrap();
+    }
+
+    // 1. Human --mode tls --dry-run must complete without stdin and write zero files under owner/data/.
+    let human_broker = cli(
+        &owner,
+        &[
+            "configure",
+            "connection",
+            "broker",
+            "--source",
+            source.to_str().unwrap(),
+            "--mode",
+            "tls",
+            "--listen",
+            "127.0.0.1",
+            "--client-port",
+            "4222",
+            "--dry-run",
+        ],
+    )
+    .await;
+    assert!(
+        human_broker.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&human_broker.stdout),
+        String::from_utf8_lossy(&human_broker.stderr)
+    );
+    let human_text = String::from_utf8(human_broker.stdout).unwrap();
+    assert!(human_text.contains("Connection review"), "{human_text}");
+    assert!(human_text.contains("Dry run"), "{human_text}");
+    assert!(!owner.join("data/broker-tls").exists());
+    assert!(!owner.join("data/federation").exists());
+
+    // 2. --json --dry-run must emit pure valid JSON (no mixed human prose) and remain read-only.
+    let json_broker = cli(
+        &owner,
+        &[
+            "configure",
+            "connection",
+            "broker",
+            "--source",
+            source.to_str().unwrap(),
+            "--mode",
+            "tls",
+            "--listen",
+            "127.0.0.1",
+            "--client-port",
+            "4222",
+            "--dry-run",
+            "--json",
+        ],
+    )
+    .await;
+    assert!(
+        json_broker.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&json_broker.stdout),
+        String::from_utf8_lossy(&json_broker.stderr)
+    );
+    let parsed_broker: Value = serde_json::from_slice(&json_broker.stdout).unwrap_or_else(|e| {
+        panic!(
+            "invalid JSON from broker --dry-run --json: {e}\n{}",
+            String::from_utf8_lossy(&json_broker.stdout)
+        )
+    });
+    assert_eq!(parsed_broker["action"], "broker");
+    assert_eq!(parsed_broker["dry_run"], true);
+    assert_eq!(parsed_broker["applied"], false);
+    assert_eq!(parsed_broker["mode"], "tls");
+    assert!(!owner.join("data/broker-tls").exists());
+    assert!(!owner.join("data/federation").exists());
+
+    // 3. activate --dry-run --json must emit pure valid JSON.
+    let json_activate = cli(
+        &owner,
+        &[
+            "configure",
+            "connection",
+            "activate",
+            "--client-port",
+            "4222",
+            "--monitor-port",
+            "8222",
+            "--dry-run",
+            "--json",
+        ],
+    )
+    .await;
+    assert!(
+        json_activate.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&json_activate.stdout),
+        String::from_utf8_lossy(&json_activate.stderr)
+    );
+    let parsed_activate: Value =
+        serde_json::from_slice(&json_activate.stdout).unwrap_or_else(|e| {
+            panic!(
+                "invalid JSON from activate --dry-run --json: {e}\n{}",
+                String::from_utf8_lossy(&json_activate.stdout)
+            )
+        });
+    assert_eq!(parsed_activate["action"], "activate");
+    assert_eq!(parsed_activate["dry_run"], true);
+    assert_eq!(parsed_activate["applied"], false);
 }
 
 #[path = "native_operator_cli/follow.rs"]

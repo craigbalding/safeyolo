@@ -210,128 +210,317 @@ async fn current(root: &Path, approvals: bool, name: &str) -> Result<(Value, Val
         .unwrap_or((Value::Null, Value::Null)))
 }
 
-fn show_agents(label: &str, agents: &Value) {
-    let agents: Vec<_> = agents
+fn format_duration_seconds(seconds: u64) -> String {
+    if seconds.is_multiple_of(86_400) && seconds >= 86_400 {
+        let days = seconds / 86_400;
+        if days == 1 {
+            "1 day".into()
+        } else {
+            format!("{days} days")
+        }
+    } else if seconds.is_multiple_of(3_600) && seconds >= 3_600 {
+        let hours = seconds / 3_600;
+        if hours == 1 {
+            "1 hour".into()
+        } else {
+            format!("{hours} hours")
+        }
+    } else if seconds.is_multiple_of(60) && seconds >= 60 {
+        let mins = seconds / 60;
+        if mins == 1 {
+            "1 minute".into()
+        } else {
+            format!("{mins} minutes")
+        }
+    } else if seconds == 1 {
+        "1 second".into()
+    } else {
+        format!("{seconds} seconds")
+    }
+}
+
+fn format_agent_list(agents: &Value) -> String {
+    let items: Vec<String> = agents
         .as_array()
         .into_iter()
         .flatten()
         .map(|a| {
-            format!(
-                "{} ({})",
-                safe(text(&a["name"])),
-                safe(text(&a["agent_id"]))
-            )
+            let name = a["name"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .or_else(|| a["agent_id"].as_str())
+                .unwrap_or("unknown");
+            if let Some(inst) = a["instance_id"].as_str().filter(|s| !s.is_empty()) {
+                format!("{}@{}", safe(name), safe(inst))
+            } else {
+                safe(name)
+            }
         })
         .collect();
-    println!(
-        "{label}: {}",
-        if agents.is_empty() {
-            "none selected".into()
-        } else {
-            agents.join(", ")
+    if items.is_empty() {
+        "none".into()
+    } else {
+        items.join(", ")
+    }
+}
+
+fn format_factory_directions(directions: &Value) -> Option<String> {
+    if directions.is_null() {
+        return None;
+    }
+    if let Some(items) = directions.as_array() {
+        if items.is_empty() {
+            return None;
         }
-    );
+        let parts: Vec<String> = items
+            .iter()
+            .map(|entry| {
+                let factory = entry["factory"]
+                    .as_str()
+                    .or_else(|| entry["name"].as_str())
+                    .unwrap_or("factory");
+                let raw_kinds = if entry.get("types").is_some() {
+                    &entry["types"]
+                } else {
+                    &entry["directions"]
+                };
+                let kinds = strings(raw_kinds);
+                if kinds.is_empty() {
+                    safe(factory)
+                } else {
+                    format!("{} ({})", safe(factory), safe(&kinds))
+                }
+            })
+            .collect();
+        return Some(parts.join("; "));
+    }
+    if let Some(obj) = directions.as_object() {
+        if obj.is_empty() {
+            return None;
+        }
+        let parts: Vec<String> = obj
+            .iter()
+            .map(|(k, v)| {
+                let detail = strings(v);
+                if detail.is_empty() {
+                    safe(k)
+                } else {
+                    format!("{} ({})", safe(k), safe(&detail))
+                }
+            })
+            .collect();
+        return Some(parts.join("; "));
+    }
+    None
+}
+
+fn format_compact_value(value: &Value) -> String {
+    match value {
+        Value::Null => "none".into(),
+        Value::String(s) => safe(s),
+        Value::Bool(b) => if *b { "yes" } else { "no" }.into(),
+        Value::Number(n) => n.to_string(),
+        Value::Array(items) => {
+            let parts: Vec<String> = items.iter().map(format_compact_value).collect();
+            if parts.is_empty() {
+                "none".into()
+            } else {
+                parts.join(", ")
+            }
+        }
+        Value::Object(map) => {
+            let parts: Vec<String> = map
+                .iter()
+                .filter(|(_, v)| !v.is_null())
+                .map(|(k, v)| {
+                    format!(
+                        "{}: {}",
+                        safe(&k.replace('_', " ")),
+                        format_compact_value(v)
+                    )
+                })
+                .collect();
+            if parts.is_empty() {
+                "none".into()
+            } else {
+                parts.join(", ")
+            }
+        }
+    }
 }
 
 fn show_authority(value: &Value) -> Result<(), Error> {
     let report = &value["authority"]["considered"];
     if report.is_null() {
-        println!("Authority composition: unavailable; unknown reach is not empty reach.");
+        println!("Authority composition: unavailable.");
         return Ok(());
     }
+    let labels = super::principal_label_map(value);
+    let local_owner = report["coverage"]
+        .as_array()
+        .and_then(|c| c.first())
+        .and_then(|c| c["owner"]["instance_id"].as_str());
     println!("Authority composition: {}", safe(text(&report["summary"])));
     for coverage in report["coverage"].as_array().into_iter().flatten() {
-        println!(
-            "  Owner {}: {}, observed {}, all agents: {}",
-            safe(text(&coverage["owner"]["instance_id"])),
-            safe(text(&coverage["status"])),
-            context_json(&coverage["observed_at"])?,
-            context_json(&coverage["all_agents"])?
-        );
+        let owner = safe(text(&coverage["owner"]["instance_id"]));
+        let status = safe(text(&coverage["status"]));
+        let observed =
+            safeyolo_proxy::operator_output::format_unix_millis(&coverage["observed_at"])
+                .unwrap_or_else(|| "unknown".into());
+        println!("  Owner {owner}: {status} (observed {observed})");
     }
-    for label in ["added", "removed", "remaining", "unresolved_frontier"] {
-        if let Some(items) = report[label].as_array() {
-            for item in items {
-                println!("  {label}: {}", context_json(item)?);
+    for (heading, key) in [
+        ("Added", "added"),
+        ("Removed", "removed"),
+        ("Unchanged", "remaining"),
+        ("Unresolved frontier", "unresolved_frontier"),
+    ] {
+        if let Some(items) = report[key].as_array() {
+            if items.is_empty() {
+                continue;
             }
-        } else if report.get(label).is_some() {
-            println!("  {label}: unknown");
+            for item in items {
+                let raw_summary = item["explanation"]
+                    .as_str()
+                    .or_else(|| item.as_str())
+                    .map(safe)
+                    .unwrap_or_else(|| format_compact_value(item));
+                let summary = super::replace_principal_uuids(&raw_summary, local_owner, &labels);
+                println!("  {heading}: {summary}");
+            }
+        } else if report.get(key).is_some() {
+            println!("  {heading}: incomplete (evaluation budget reached)");
         }
     }
-    for label in ["before", "after"] {
-        if let Some(control) = report[label].get("common_control")
-            && control.as_array().is_some_and(|items| !items.is_empty())
+    for (heading, key) in [("Before", "before"), ("After", "after")] {
+        if let Some(items) = report[key]["common_control"].as_array()
+            && !items.is_empty()
         {
-            println!("  {label} reviewer control: {}", context_json(control)?);
+            for conflict in items {
+                let controller =
+                    super::format_principal_ref(&conflict["controller"], local_owner, &labels);
+                let reviewer =
+                    super::format_principal_ref(&conflict["reviewer"], local_owner, &labels);
+                let beneficiary =
+                    super::format_principal_ref(&conflict["beneficiary"], local_owner, &labels);
+                println!(
+                    "  {heading} reviewer conflict: {controller} controls both reviewer {reviewer} and beneficiary {beneficiary}"
+                );
+            }
         }
     }
     Ok(())
 }
 
-pub(super) fn show_record(value: &Value, approvals: bool) -> Result<(), Error> {
+pub(super) fn format_record(value: &Value, approvals: bool, indent: &str) -> Result<String, Error> {
+    use std::fmt::Write;
+    let mut out = String::new();
     if value.is_null() {
-        println!("None configured.");
-        return Ok(());
+        let _ = writeln!(out, "{indent}None configured.");
+        return Ok(out);
     }
     if approvals {
-        show_agents("Reviewers (each can decide alone)", &value["reviewers"]);
-        for reviewer in value["reviewers"].as_array().into_iter().flatten() {
-            println!(
-                "  Reviewer {} owner: {}",
-                safe(text(&reviewer["name"])),
-                safe(
-                    reviewer["instance_id"]
-                        .as_str()
-                        .unwrap_or("this selected owner")
-                )
-            );
-        }
-        show_agents("Beneficiaries", &value["beneficiaries"]);
-        println!(
-            "Approval scopes: {}\nIssued-permission lifetime: {}\nGateway once: {}",
-            context_json(&value["scopes"])?,
-            value["grant_seconds"].as_u64().map_or_else(
-                || "current worker run (other permission-specific limits still apply)".into(),
-                |s| format!("{s} seconds")
-            ),
-            value["gateway_once"]
+        let _ = writeln!(
+            out,
+            "{indent}Reviewers: {}",
+            format_agent_list(&value["reviewers"])
         );
+        let _ = writeln!(
+            out,
+            "{indent}Beneficiaries: {}",
+            format_agent_list(&value["beneficiaries"])
+        );
+        let scopes: Vec<String> = value["scopes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(scope_summary)
+            .collect();
+        let _ = writeln!(
+            out,
+            "{indent}Scopes: {}",
+            if scopes.is_empty() {
+                "none".into()
+            } else {
+                scopes.join("; ")
+            }
+        );
+        let lifetime = value["grant_seconds"]
+            .as_u64()
+            .map(format_duration_seconds)
+            .unwrap_or_else(|| "current worker run".into());
+        let _ = writeln!(out, "{indent}Issued-permission lifetime: {lifetime}");
+        let gateway_mode = if value["gateway_once"] == true {
+            "one use"
+        } else {
+            "remembered within delegation limits"
+        };
+        let _ = writeln!(out, "{indent}Gateway decisions: {gateway_mode}");
     } else {
-        println!(
-            "Owner: {}\nSupport: {} ({}) on {}",
-            safe(text(&value["instance_id"])),
-            safe(text(&value["support"]["name"])),
-            safe(text(&value["support"]["agent_id"])),
-            safe(
-                value["support_instance_id"]
-                    .as_str()
-                    .unwrap_or(text(&value["instance_id"]))
-            )
+        let support_name = value["support"]["name"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .or_else(|| value["support"]["agent_id"].as_str())
+            .unwrap_or("unknown");
+        let owner = value["instance_id"].as_str().unwrap_or("");
+        let support_label = match value["support_instance_id"]
+            .as_str()
+            .filter(|s| !s.is_empty() && *s != owner)
+        {
+            Some(remote) => format!("{}@{}", safe(support_name), safe(remote)),
+            None => safe(support_name),
+        };
+        let _ = writeln!(
+            out,
+            "{indent}Access: {support_label} -> {}",
+            format_agent_list(&value["targets"])
         );
-        show_agents("Targets", &value["targets"]);
-        println!(
-            "Inspection: included\nGuest administration: {}\nExact guest logs: {}\nLifecycle actions: {}\nNotices: {}\nSignal rooms: {}",
-            value["guest_admin"],
-            strings(&value["guest_logs"]),
-            strings(&value["lifecycle"]),
-            strings(&value["notifications"]),
-            strings(&value["signal_rooms"])
+        let guest_admin = value["guest_admin"] == true;
+        let _ = writeln!(
+            out,
+            "{indent}Guest administration: {}",
+            if guest_admin { "yes" } else { "no" }
         );
-        if value.get("factory_directions").is_some() {
-            println!(
-                "Factory directions: {}",
-                context_json(&value["factory_directions"])?
-            );
+        let logs = strings(&value["guest_logs"]);
+        if !logs.is_empty() {
+            let _ = writeln!(out, "{indent}Guest logs: {}", safe(&logs));
+        }
+        let lifecycle = strings(&value["lifecycle"]);
+        let _ = writeln!(
+            out,
+            "{indent}Lifecycle: {}",
+            if lifecycle.is_empty() {
+                "none".into()
+            } else {
+                safe(&lifecycle)
+            }
+        );
+        let notices = strings(&value["notifications"]);
+        if !notices.is_empty() {
+            let _ = writeln!(out, "{indent}Notices: {}", safe(&notices));
+        }
+        let rooms = strings(&value["signal_rooms"]);
+        if !rooms.is_empty() {
+            let _ = writeln!(out, "{indent}Signal rooms: {}", safe(&rooms));
+        }
+        if let Some(directions) = format_factory_directions(&value["factory_directions"]) {
+            let _ = writeln!(out, "{indent}Factory directions: {directions}");
         }
     }
-    println!(
-        "Authority lifetime: {}",
+    let _ = writeln!(
+        out,
+        "{indent}Expires: {}",
         safe(
             value["expires_at"]
                 .as_str()
-                .unwrap_or("standing until changed or revoked")
+                .unwrap_or("never (until revoked)")
         )
     );
+    Ok(out)
+}
+
+pub(super) fn show_record(value: &Value, approvals: bool) -> Result<(), Error> {
+    print!("{}", format_record(value, approvals, "")?);
     Ok(())
 }
 
@@ -401,7 +590,7 @@ fn scope_summary(scope: &Value) -> String {
             "room_scope",
             &[("permissions", &strings(&scope["permissions"]))],
         ),
-        _ => context_json(scope).unwrap_or_else(|_| "scope unavailable".into()),
+        _ => format_compact_value(scope),
     }
 }
 fn delegation_summary(value: &Value) -> String {
@@ -551,10 +740,13 @@ fn decision_preview(value: &Value, approvals: bool) -> Result<(), Error> {
             "factory_directions",
         ] {
             if let Some(items) = after[field].as_array().filter(|items| !items.is_empty()) {
-                let formatted = if items.iter().all(Value::is_string) {
+                let formatted = if field == "factory_directions" {
+                    format_factory_directions(&after[field])
+                        .unwrap_or_else(|| format_compact_value(&after[field]))
+                } else if items.iter().all(Value::is_string) {
                     safe(&strings(&after[field]))
                 } else {
-                    context_json(&after[field])?
+                    format_compact_value(&after[field])
                 };
                 println!("  {}: {}", field.replace('_', " "), formatted);
             }
@@ -611,10 +803,9 @@ pub(super) fn show_preview(value: &Value, approvals: bool) -> Result<(), Error> 
         println!("{}", safe(effect));
     }
     if let Some(remaining) = value.get("independent_access") {
-        println!(
-            "Independent access after revocation: {}",
-            context_json(remaining)?
-        );
+        let mut buf = String::new();
+        super::render_independent_access(&mut buf, remaining);
+        print!("{buf}");
     }
     if let Some(revocation) = value["revocation"].as_str() {
         println!("{}", safe(revocation));
@@ -1139,7 +1330,10 @@ async fn submit_apply(
                     .as_str()
                     .is_some_and(|state| !matches!(state, "recorded" | "delivered" | "complete"))
                 {
-                    println!("Audit delivery: {}", context_json(&saved["audit_status"])?);
+                    println!(
+                        "Audit delivery: {}",
+                        format_compact_value(&saved["audit_status"])
+                    );
                 }
             }
             Ok(true)
@@ -1200,13 +1394,10 @@ async fn submit_apply(
             if refusal.body.get("after").is_some() {
                 show_preview(&refusal.body, approvals)?;
             }
-            if !yes(
+            Ok(!yes(
                 label("label_prepare_a_new_preview_for_the_same_requested_identities_and_powers"),
                 false,
-            )? {
-                return Ok(true);
-            }
-            Ok(false)
+            )?)
         }
     }
 }
@@ -2244,7 +2435,7 @@ async fn pending_scope(
             "{}: {} — {}",
             index + 1,
             safe(text(&entry["agent"])),
-            context_json(&entry["summary"])?
+            format_compact_value(&entry["summary"])
         );
     }
     let index = ask(label("label_request_number"), "")?.parse::<usize>()?;
@@ -2630,7 +2821,7 @@ async fn run_inner(root: &Path, arguments: &[String]) -> Result<(), Error> {
             println!("Commander device revoked.");
             Ok(())
         }
-        ["connection"] => connection::run(root).await,
+        ["connection", ..] => connection::run(root, &arguments[1..]).await,
         ["support", ..] => support(root, &arguments[1..]).await,
         ["approvals", ..] => approvals(root, &arguments[1..]).await,
         ["revoke-support", name] => {

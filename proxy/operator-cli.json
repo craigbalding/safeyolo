@@ -8944,16 +8944,107 @@
     },
     {
       "path": "configure connection",
-      "args": "",
-      "purpose": "Set up or verify an operator connection.",
-      "options": [],
+      "args": "[ACTION]",
+      "purpose": "Set up, import, activate or verify an operator connection.",
+      "options": [
+        [
+          [
+            "--route"
+          ],
+          "NAME",
+          "Saved home route name (for verify or import)."
+        ],
+        [
+          [
+            "--source"
+          ],
+          "PATH",
+          "Source instance directory or public identity file (for broker)."
+        ],
+        [
+          [
+            "--mode"
+          ],
+          "MODE",
+          "Endpoint protection mode: tls, tailscale, or loopback (for broker)."
+        ],
+        [
+          [
+            "--listen"
+          ],
+          "IP",
+          "Broker listen IP address (for broker)."
+        ],
+        [
+          [
+            "--client-port"
+          ],
+          "PORT",
+          "Broker client TCP port (for broker or activate)."
+        ],
+        [
+          [
+            "--monitor-port"
+          ],
+          "PORT",
+          "Loopback monitor TCP port (for activate)."
+        ],
+        [
+          [
+            "--url"
+          ],
+          "URL",
+          "Source-visible broker URL (for broker)."
+        ],
+        [
+          [
+            "--handoff"
+          ],
+          "DIR",
+          "Private output directory for the generated handoff (for broker)."
+        ],
+        [
+          [
+            "--from"
+          ],
+          "DIR",
+          "Private handoff directory to import (for import)."
+        ],
+        [
+          [
+            "--rotate-credential"
+          ],
+          null,
+          "Rotate the source's broker credential (for broker)."
+        ],
+        [
+          [
+            "--yes"
+          ],
+          null,
+          "Apply without an interactive confirmation prompt."
+        ],
+        [
+          [
+            "--dry-run"
+          ],
+          null,
+          "Preview the connection change without applying."
+        ]
+      ],
+      "conflicts": [
+        [
+          "--yes",
+          "--dry-run"
+        ]
+      ],
       "aliases": [],
-      "example": "configure connection",
+      "example": "configure connection verify",
       "json": true,
       "handler": "ConfigureConnection",
       "positionals": [
         0,
-        0
+        1
       ]
     },
     {
@@ -11223,34 +11314,32 @@
       "label_broker_private_key_pem": "Broker private key PEM",
       "label_trusted_broker_ca_pem": "Trusted broker CA PEM",
       "label_dedicated_ca_lifetime_in_days": "Dedicated CA lifetime in days",
-      "label_owner_held_ca_signing_key_organizational_renewal_can_use_import_instead": "Owner-held CA signing key (organizational renewal can use import instead)",
+      "label_ca_signing_key": "CA signing key",
       "label_broker_leaf_lifetime_in_days": "Broker leaf lifetime in days",
-      "label_broker_listen_ip_address_only_this_explicit_selection_changes_the_listener": "Broker listen IP address (only this explicit selection changes the listener)",
-      "label_rotate_this_source_s_broker_credential_old_support_approval_grants_then_need_an_explicit_new_grant": "Rotate this source's broker credential? Old support/approval grants then need an explicit new grant",
+      "label_broker_listen_ip": "Broker listen IP",
+      "label_rotate_broker_credential": "Rotate this source's broker credential? (existing grants will need a new grant)",
       "label_broker_client_port": "Broker client port",
       "label_source_visible_broker_url": "Source-visible broker URL",
       "label_private_handoff_directory": "Private handoff directory",
       "label_saved_home_route_name": "Saved home route name",
       "label_connection_action": "Connection action",
       "label_route": "Route",
-      "label_loopback_monitor_port": "Loopback monitor port",
-      "label_restart_this_owner_s_services": "Restart this owner's services?"
+      "label_loopback_monitor_port": "Loopback monitor port"
     },
     "connection": {
-      "menu": "Connection - this instance\n  broker    Prepare the destination listener and trusted handoff\n  import    Adopt a handoff addressed to this source\n  activate  Restart this owner's proxy and Coord\n  verify    Inspect a local endpoint or saved route\n  q         Quit",
+      "menu": "Connection - this instance\n  1  Verify    Inspect a local endpoint or saved route\n  2  Broker    Prepare the destination listener and trusted handoff\n  3  Import    Adopt a handoff addressed to this source\n  4  Activate  Restart this owner's proxy and Coord\n  q  Quit",
       "destination": "Destination: {owner} - {root}",
       "protection": "Endpoint protection\n  t  TLS - dedicated broker certificate and trusted CA\n  n  Tailscale - this host's existing enrolled node\n  l  Loopback - same-host sources only\n  q  Cancel",
       "protection_prompt": "Protection [{default}]: ",
       "review": "Connection review\n  Direction: {source} -> {owner}; no reverse route\n  Listener before: {before}\n  Listener after: {listen}:{client_port} ({protection})\n  Source endpoint: {endpoint}\n  Protection: {validation}",
       "ca": "  CA fingerprint: {digest}\n  CA trust changed: {change}",
-      "credential": "  Peer credential: {change}\n  Permissions added: broker authentication only; no room, support or approval grant\n  Private keys: retained on {owner}; not included in the handoff\n  Activation: restart {owner}'s proxy and Coord; requests/feeds may be interrupted",
-      "choices": "  a  Save configuration and trust\n  d  Exact values and certificate details\n  q  Cancel",
+      "credential": "  Peer credential: {change}\n  Private keys: retained on {owner}; not included in the handoff\n  Activation: restart {owner}'s proxy and Coord; requests/feeds may be interrupted",
+      "choices": "  [a] Apply (save configuration and trust)   [e] Edit a field   [d] Details   [q] Cancel",
       "cancelled": "No broker configuration or trust applied.\nGenerated material kept on {owner}. Resume: {command} configure connection",
       "saved": "Broker configuration and source trust saved. Activation still required.",
-      "handoff": "Private handoff saved: {path}\nContains the scoped broker credential and public CA; keep it private.\nOn {source}: {command} configure connection, then import.\nOn {owner}: {command} configure connection, then activate with ports {client_port}/{monitor_port}.",
+      "handoff": "Private handoff saved: {path}\nContains the scoped broker credential and public CA; keep it private.\nOn {source}: {command} configure connection import --from {path}\nOn {owner}: {command} configure connection activate --client-port {client_port} --monitor-port {monitor_port}",
       "self": "Select a different initialized source instance. No broker configuration or trust applied.",
-      "import_address": "Handoff addressed to: {source} - this instance\nDestination: {owner}\nUse only a handoff received through your trusted administrative channel.",
-      "import_review": "Connection review\n  Source: {source} - {root}\n  Route {name} before: {before}\n  Destination: {owner} - {destination_root}\n  Endpoint: {endpoint}\n  Protection: {protection}\n  CA trust rotation: {change}\n  Credential: scoped broker credential, retained privately on {source}\n  Activation: next request; no local listener or reverse route added\n  Permissions added: no room, support or approval grant\n  Route removal, trust revocation and grant revocation are separate operations.\n  a  Install this destination and trust\n  d  Exact values and certificate details\n  q  Cancel",
+      "import_review": "Connection review\n  Source: {source} - {root}\n  Route {name} before: {before}\n  Destination: {owner} - {destination_root}\n  Endpoint: {endpoint}\n  Protection: {protection}\n  CA trust rotation: {change}\n  Credential: scoped broker credential, retained privately on {source}\n  Activation: next request; no local listener or reverse route added\n  [a] Apply (install destination and trust)   [e] Edit a field   [d] Details   [q] Cancel",
       "import_cancelled": "Route {name} not changed. Private handoff kept.\nResume: {command} configure connection",
       "import_wrong": "Handoff is not addressed to this instance. No route installed. Obtain this source's handoff through the trusted administrative channel.",
       "route_saved": "Route {name} saved; ready for the next request.",
@@ -11261,7 +11350,7 @@
       "ports_invalid": "Client and monitor ports must be distinct and nonzero. No services stopped.",
       "local_ready": "Local broker: authenticated and connected.",
       "local_unavailable": "Local broker unavailable. Saved connection retained.\nInspect: {command} coord status",
-      "route_status": "Route {name}: configured; effective on the next request\nEndpoint protection: {protection}\nBroker authentication: {authentication}\nDestination identity and request/reply: {identity}\nNotification delivery: unverified",
+      "route_status": "Route {name}: configured; effective on the next request\nEndpoint protection: {protection}\nBroker authentication: {authentication}\nDestination identity and request/reply: {identity}",
       "proxy_stop_failed": "Activation stopped: proxy stop failed; Coord was not changed. Inspect: {command} status",
       "proxy_start_failed": "Coord active on {client_port}/{monitor_port}; proxy startup failed. Inspect: {command} status",
       "tls_material_prompt": "TLS material [generate/renew/import/reuse; default {default}]: ",
@@ -12685,7 +12774,171 @@
       "test-context",
       "helper",
       "dispatch"
-    ]
+    ],
+    "sections": {
+      "": [
+        [
+          "Everyday",
+          [
+            "agent",
+            "status",
+            "watch",
+            "start",
+            "stop",
+            "inspect",
+            "logs",
+            "doctor",
+            "resources",
+            "upgrade"
+          ]
+        ],
+        [
+          "Configure & security",
+          [
+            "configure",
+            "credentials",
+            "services",
+            "policy",
+            "approvals",
+            "tls",
+            "mount",
+            "init",
+            "config"
+          ]
+        ],
+        [
+          "Diagnostics & evidence",
+          [
+            "diagnose",
+            "observations",
+            "traffic",
+            "signals",
+            "support"
+          ]
+        ],
+        [
+          "Collaboration & automation",
+          [
+            "coord",
+            "factory",
+            "project",
+            "job",
+            "demo",
+            "lab",
+            "guest"
+          ]
+        ],
+        [
+          "Internal & plumbing",
+          [
+            "cli",
+            "codex",
+            "dispatch",
+            "guest-command",
+            "helper",
+            "host",
+            "host-package",
+            "instance",
+            "ssh-proxy",
+            "test-context"
+          ]
+        ]
+      ],
+      "agent": [
+        [
+          "Everyday",
+          [
+            "add",
+            "list",
+            "start",
+            "stop",
+            "attach",
+            "shell",
+            "status",
+            "watch"
+          ]
+        ],
+        [
+          "Configuration & mounts",
+          [
+            "config",
+            "auth",
+            "mount",
+            "unmount",
+            "mounts",
+            "publish",
+            "unpublish",
+            "publications",
+            "lifecycle",
+            "present"
+          ]
+        ],
+        [
+          "Management & recovery",
+          [
+            "launch",
+            "create",
+            "rename",
+            "remove",
+            "cleanup",
+            "diag",
+            "recover"
+          ]
+        ],
+        [
+          "Compatibility aliases",
+          [
+            "run",
+            "configure",
+            "diagnostics"
+          ]
+        ]
+      ],
+      "coord": [
+        [
+          "Everyday",
+          [
+            "room",
+            "send",
+            "chat",
+            "watch",
+            "history",
+            "catch-up",
+            "brief",
+            "status"
+          ]
+        ],
+        [
+          "Work & signals",
+          [
+            "work",
+            "proposals",
+            "signal",
+            "state",
+            "completion-notes",
+            "dispatch-trigger"
+          ]
+        ],
+        [
+          "Access & federation",
+          [
+            "grant",
+            "revoke",
+            "federation",
+            "mattermost",
+            "inventory",
+            "records"
+          ]
+        ],
+        [
+          "Broker runtime",
+          [
+            "start",
+            "stop"
+          ]
+        ]
+      ]
+    }
   },
   "global_options": {
     "--config": "FILE",
