@@ -72,9 +72,13 @@ def test_host_assessment_cli_reports_full_proposal_current_ceiling_and_unavailab
     proposed = tmp_path / "proposed.json"
     proposed.write_text(json.dumps(grant))
     command = [str(binary), "services", "assess-host", str(configuration), "issuer", "current"]
-    result = subprocess.run([*command, "--proposed-grant", str(proposed)],
+    result = subprocess.run([*command, "--proposed-grant", str(proposed), "--json"],
                             check=True, capture_output=True, text=True, timeout=30)
     assessment = json.loads(result.stdout)
+    human = subprocess.run([*command, "--proposed-grant", str(proposed)],
+                           check=True, capture_output=True, text=True, timeout=30)
+    assert "Host authority" in human.stdout and "windows-a" in human.stdout
+    assert "Allows:" in human.stdout
     assert assessment["target_id"] == "windows-a"
     assert assessment["principal"] == grant["principal"]
     assert assessment["effective_grants"][0]["operations"]["service-restart"]["budgets"]["calls"] == 1

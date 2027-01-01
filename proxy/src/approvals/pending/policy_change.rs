@@ -965,7 +965,18 @@ pub(crate) fn operator_view(
                     current["input_identity"] == data.assessment["input_identity"]
                 }) && base_current(&runtime, &source, &record)?;
                 view["reviewed_inputs_match_current"] = json!(matches);
-                if !matches {
+                if crate::decision_assessment::host::changed_expired_host_grants(
+                    &data.assessment,
+                    crate::host_execution::now() as i64,
+                )
+                .is_some()
+                {
+                    view["status"] = json!("expired");
+                    view["approval"]["required"] = json!(false);
+                    for option in view["options"].as_array_mut().into_iter().flatten() {
+                        option["status"] = json!("expired");
+                    }
+                } else if !matches {
                     view["status"] = json!("stale");
                     view["approval"]["required"] = json!(false);
                     for option in view["options"].as_array_mut().into_iter().flatten() {
@@ -1109,6 +1120,17 @@ pub(crate) fn resolve(
                 stale.set(true);
                 return Err(invalid(
                     "policy candidate is stale; prepare a fresh candidate and human review",
+                ));
+            }
+            if crate::decision_assessment::host::changed_expired_host_grants(
+                &assessment,
+                crate::host_execution::now() as i64,
+            )
+            .is_some()
+            {
+                stale.set(true);
+                return Err(invalid(
+                    "host grant expired; target enrollment and vault key remain reusable, but a fresh host grant and policy candidate must be submitted",
                 ));
             }
             if !dependencies_ready(&data, &assessment) {

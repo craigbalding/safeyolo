@@ -20,7 +20,7 @@ const DIFF_CONTEXT_LINES: usize = 3;
 
 /// Sanitize untrusted text for terminal display, stripping ANSI CSI/OSC escapes
 /// and directional/control characters while keeping printable text readable.
-fn sanitize_line(input: &str) -> String {
+pub(super) fn sanitize_line(input: &str) -> String {
     strip_terminal_escapes(input)
         .chars()
         .filter(|c| {
@@ -589,7 +589,7 @@ fn format_host_operation_binding(entry: &Value) -> String {
             if let Some(calls) = scope["budgets"]["calls"].as_u64() {
                 details.push(format!("call limit {calls}"));
             }
-            if let Some(principal) = host_operation_principal(entry, op_name) {
+            if let Some(principal) = super::host::host_operation_principal(entry, op_name) {
                 details.push(format!("principal {principal}"));
             }
             if details.is_empty() {
@@ -611,154 +611,32 @@ fn format_host_operation_binding(entry: &Value) -> String {
     format!("{binding}: {agent} -> target {target} (operations: {ops_text})")
 }
 
-fn host_operation_principal(entry: &Value, op_name: &str) -> Option<String> {
-    let eff = &entry["enforcement_and_effects"]["effective_authority"];
-    for direct_list in [
-        eff["model"]["direct"].as_array(),
-        eff["native_authority"]["model"]["direct"].as_array(),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        for item in direct_list {
-            let matches_op = item["permission"]["operation"].as_str() == Some(op_name)
-                || item["operation"].as_str() == Some(op_name)
-                || item["path"].as_str() == Some(&format!("/operations/{op_name}"));
-            if !matches_op {
-                continue;
-            }
-            if let Some(val) = item["scopes"]["account"]["principal"]["value"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-            {
-                return Some(sanitize_line(val));
-            }
-            if let Some(auth) = item["execution_authority"].as_str() {
-                if let Some(rest) = auth.split("execution principal ").nth(1) {
-                    let principal = rest.split(';').next().unwrap_or(rest).trim();
-                    if !principal.is_empty() {
-                        return Some(sanitize_line(principal));
-                    }
-                }
-                if let Some(rest) = auth.split("\"principal\":\"").nth(1) {
-                    let principal = rest.split('"').next().unwrap_or(rest).trim();
-                    if !principal.is_empty() {
-                        return Some(sanitize_line(principal));
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
-fn host_operation_executables(entry: &Value) -> Vec<(String, String)> {
-    let mut found = BTreeMap::new();
-    let eff = &entry["enforcement_and_effects"]["effective_authority"];
-    for direct_list in [
-        eff["native_authority"]["model"]["direct"].as_array(),
-        eff["model"]["direct"].as_array(),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        for item in direct_list {
-            let op_name = item["permission"]["operation"]
-                .as_str()
-                .or_else(|| item["operation"].as_str())
-                .or_else(|| {
-                    item["path"]
-                        .as_str()
-                        .and_then(|p| p.strip_prefix("/operations/"))
-                });
-            let Some(op_name) = op_name else {
-                continue;
-            };
-            if let Some(auth) = item["execution_authority"].as_str()
-                && let Some(rest) = auth.split("Executable: ").nth(1)
-            {
-                let exec = rest.split(". Read paths:").next().unwrap_or(rest).trim();
-                if !exec.is_empty() {
-                    found
-                        .entry(sanitize_line(op_name))
-                        .or_insert_with(|| sanitize_line(exec));
-                }
-            }
-        }
-    }
-    found.into_iter().collect()
-}
-
+#[cfg(test)]
 fn format_host_operation_details(entry: &Value) -> Vec<String> {
-    let mut lines = vec![format_host_operation_binding(entry)];
-    for (op_name, exec) in host_operation_executables(entry) {
-        lines.push(format!("  Operation {op_name} executable: {exec}"));
-    }
-    let endpoint = &entry["target_transport"];
-    match endpoint["transport"].as_str() {
-        Some("https") => {
-            let host = sanitize_line(endpoint["host"].as_str().unwrap_or("unknown"));
-            let port = endpoint["port"]
-                .as_u64()
-                .map(|p| p.to_string())
-                .unwrap_or_else(|| "unknown".into());
-            let trust = match endpoint["certificate_pem"].as_str() {
-                Some(pem) => {
-                    let digest = ring::digest::digest(&ring::digest::SHA256, pem.as_bytes());
-                    let hash: String = digest
-                        .as_ref()
-                        .iter()
-                        .map(|byte| format!("{byte:02x}"))
-                        .collect();
-                    format!("pinned certificate; SHA256 of PEM: {hash}")
-                }
-                None => "no certificate recorded".into(),
-            };
-            lines.push(format!("  Transport: HTTPS to {host}:{port} ({trust})"));
-        }
-        Some("unix") => {
-            let socket = sanitize_line(endpoint["socket"].as_str().unwrap_or("unknown"));
-            let uid = endpoint["executor_uid"]
-                .as_u64()
-                .map(|u| u.to_string())
-                .unwrap_or_else(|| "unknown".into());
-            lines.push(format!(
-                "  Transport: Unix socket {socket} (executor UID {uid})"
-            ));
-        }
-        _ => {}
-    }
-    if let Some(custody) = entry["credential_custody"].as_str() {
-        lines.push(format!("  Credential custody: {}", sanitize_line(custody)));
-    }
-    if let Some(caps) = entry["recorded_target_network_enforcement"]
-        .get("platform_capabilities")
-        .and_then(Value::as_object)
-    {
-        let landlock_abi = caps.get("landlock_abi").and_then(Value::as_u64);
-        let tcp_enforced = caps
-            .get("linux_tcp_bind_port_enforcement")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        if tcp_enforced {
-            let abi_suffix = landlock_abi
-                .map(|abi| format!(" (ABI v{abi})"))
-                .unwrap_or_default();
-            lines.push(format!(
-                "  Linux TCP bind port enforcement: Landlock{abi_suffix} enforces declared TCP ports (port-only; bind IP address pinning requires listener_handoff)"
-            ));
-        } else if let Some(abi) = landlock_abi {
-            lines.push(format!(
-                "  Linux TCP bind port enforcement: unavailable (Landlock ABI v{abi} < v4; self-bound TCP listeners are direction-only)"
-            ));
+    super::host::project_host_binding(entry, format_host_operation_binding(entry), false)
+        .tier2_lines
+}
+
+fn format_delta_value(value: &Value) -> String {
+    match value {
+        Value::Null => "none".into(),
+        Value::Bool(b) => if *b { "true" } else { "false" }.into(),
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => sanitize_line(s),
+        Value::Array(items) => items
+            .iter()
+            .map(format_delta_value)
+            .collect::<Vec<_>>()
+            .join(", "),
+        Value::Object(map) => {
+            let mut entries: Vec<String> = map
+                .iter()
+                .map(|(k, v)| format!("{}={}", sanitize_line(k), format_delta_value(v)))
+                .collect();
+            entries.sort();
+            entries.join(", ")
         }
     }
-    if let Some(expires_at) = entry["full_grant"]["expires_at"].as_i64()
-        && let Some(formatted) = format_timestamp_ms(expires_at.saturating_mul(1000))
-    {
-        lines.push(format!("  Grant expires: {formatted}"));
-    }
-    lines
 }
 
 fn summarize_host_grant_deltas(binding: &str, before: &Value, after: &Value) -> Vec<String> {
@@ -794,8 +672,8 @@ fn summarize_host_grant_deltas(binding: &str, before: &Value, after: &Value) -> 
                         deltas.push(format!(
                             "Host binding {binding}: {op_clean} argument {} changed from {} to {}",
                             sanitize_line(arg),
-                            sanitize_line(&b.to_string()),
-                            sanitize_line(&a.to_string()),
+                            format_delta_value(b),
+                            format_delta_value(a),
                         ));
                     }
                 }
@@ -803,15 +681,15 @@ fn summarize_host_grant_deltas(binding: &str, before: &Value, after: &Value) -> 
             if prev["resources"] != after_scope["resources"] {
                 deltas.push(format!(
                     "Host binding {binding}: {op_clean} resources changed from {} to {}",
-                    sanitize_line(&prev["resources"].to_string()),
-                    sanitize_line(&after_scope["resources"].to_string()),
+                    format_delta_value(&prev["resources"]),
+                    format_delta_value(&after_scope["resources"]),
                 ));
             }
             if prev["budgets"] != after_scope["budgets"] {
                 deltas.push(format!(
                     "Host binding {binding}: {op_clean} budgets changed from {} to {}",
-                    sanitize_line(&prev["budgets"].to_string()),
-                    sanitize_line(&after_scope["budgets"].to_string()),
+                    format_delta_value(&prev["budgets"]),
+                    format_delta_value(&after_scope["budgets"]),
                 ));
             }
         }
@@ -832,7 +710,7 @@ fn summarize_host_grant_deltas(binding: &str, before: &Value, after: &Value) -> 
     deltas
 }
 
-fn format_timestamp_ms(ms: i64) -> Option<String> {
+pub(super) fn format_timestamp_ms(ms: i64) -> Option<String> {
     let dt = time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000).ok()?;
     dt.replace_nanosecond(0)
         .ok()?
@@ -854,7 +732,7 @@ pub fn assess_policy_assessment_record(
     let saved_matches_active = current_state["saved_matches_active"].as_bool();
     let inputs_match = current_state["captured_inputs_match_active"].as_bool();
 
-    let status = status_override.unwrap_or_else(|| {
+    let mut status = status_override.unwrap_or_else(|| {
         if base_matches_active == Some(false) || base_matches_saved == Some(false) {
             DecisionStatus::Stale {
                 reason: "Policy changed since snapshot".into(),
@@ -869,13 +747,43 @@ pub fn assess_policy_assessment_record(
         .map(Vec::as_slice)
         .unwrap_or(&[]);
 
+    // Collect host_operations before/after upfront so redundant `host_bindings.<name>`
+    // structural lines are suppressed when the richer host projection covers them.
+    let before_host_ops: BTreeMap<String, &Value> = assessment["host_operations"]["before"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| Some((sanitize_line(e["binding"].as_str()?), e)))
+        .collect();
+    let after_host_ops: BTreeMap<String, &Value> = assessment["host_operations"]["after"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| Some((sanitize_line(e["binding"].as_str()?), e)))
+        .collect();
+    let projected_host_bindings: BTreeSet<String> = before_host_ops
+        .keys()
+        .chain(after_host_ops.keys())
+        .cloned()
+        .collect();
+
     let mut changed_sections = Vec::new();
     let mut seen_sections = BTreeSet::new();
-    let mut all_change_lines = Vec::new();
+    let mut generic_change_lines = Vec::new();
+    let mut host_tier1_lines = Vec::new();
     let mut seen_change_lines = BTreeSet::new();
 
     for change in structural {
         let segs = path_segments(change);
+        let redundant_host_binding = segs.len() >= 2
+            && segs[0] == "host_bindings"
+            && projected_host_bindings.contains(&segs[1]);
+        if redundant_host_binding {
+            if seen_sections.insert("host operations".into()) {
+                changed_sections.push("host operations".into());
+            }
+            continue;
+        }
         if let Some(sec) = section_label(&segs)
             && seen_sections.insert(sec.clone())
         {
@@ -883,7 +791,7 @@ pub fn assess_policy_assessment_record(
         }
         for summary in summarize_structural_changes(change) {
             if seen_change_lines.insert(summary.clone()) {
-                all_change_lines.push(summary);
+                generic_change_lines.push(summary);
             }
         }
     }
@@ -901,57 +809,71 @@ pub fn assess_policy_assessment_record(
                     changed_sections.push("services".into());
                 }
                 if seen_change_lines.insert(line.clone()) {
-                    all_change_lines.push(line);
+                    generic_change_lines.push(line);
                 }
             }
         }
     }
 
-    // Project host_operations binding deltas cleanly into changed summaries.
-    let before_host_ops: BTreeMap<String, &Value> = assessment["host_operations"]["before"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|e| Some((sanitize_line(e["binding"].as_str()?), e)))
-        .collect();
-    let after_host_ops: BTreeMap<String, &Value> = assessment["host_operations"]["after"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|e| Some((sanitize_line(e["binding"].as_str()?), e)))
-        .collect();
+    // Project host_operations binding deltas cleanly into Tier-1 allows (exempt from
+    // generic structural truncation so writable paths, network, and expiry stay visible)
+    // and complete Tier-2 details.
     let mut host_op_lines = Vec::new();
+    let mut host_watch_out = Vec::new();
+    let mut changed_host_after = Vec::new();
     for (name, after_entry) in &after_host_ops {
         let formatted = format_host_operation_binding(after_entry);
-        host_op_lines.extend(format_host_operation_details(after_entry));
-        if before_host_ops.get(name) != Some(after_entry) {
+        let changed = before_host_ops.get(name) != Some(after_entry);
+        let header = if before_host_ops.contains_key(name) {
+            format!("Host binding updated — {formatted}")
+        } else {
+            format!("Host binding added — {formatted}")
+        };
+        let projected = super::host::project_host_binding(after_entry, header, changed);
+        host_op_lines.extend(projected.tier2_lines);
+        if changed {
+            changed_host_after.push(*after_entry);
+            if seen_sections.insert("host operations".into()) {
+                changed_sections.push("host operations".into());
+            }
+            host_watch_out.extend(projected.watch_out);
             if let Some(before_entry) = before_host_ops.get(name) {
                 let deltas = summarize_host_grant_deltas(name, before_entry, after_entry);
                 if deltas.is_empty() {
-                    let line = format!("Host binding updated — {formatted}");
-                    if seen_change_lines.insert(line.clone()) {
-                        all_change_lines.push(line);
+                    for line in projected.tier1_allows {
+                        if seen_change_lines.insert(line.clone()) {
+                            host_tier1_lines.push(line);
+                        }
                     }
                 } else {
                     for line in deltas {
                         if seen_change_lines.insert(line.clone()) {
-                            all_change_lines.push(line);
+                            host_tier1_lines.push(line);
+                        }
+                    }
+                    for line in projected.tier1_allows.into_iter().skip(1) {
+                        if seen_change_lines.insert(line.clone()) {
+                            host_tier1_lines.push(line);
                         }
                     }
                 }
             } else {
-                let line = format!("Host binding added — {formatted}");
-                if seen_change_lines.insert(line.clone()) {
-                    all_change_lines.push(line);
+                for line in projected.tier1_allows {
+                    if seen_change_lines.insert(line.clone()) {
+                        host_tier1_lines.push(line);
+                    }
                 }
             }
         }
     }
     for name in before_host_ops.keys() {
         if !after_host_ops.contains_key(name) {
+            if seen_sections.insert("host operations".into()) {
+                changed_sections.push("host operations".into());
+            }
             let line = format!("Host binding removed — {name}");
             if seen_change_lines.insert(line.clone()) {
-                all_change_lines.push(line);
+                host_tier1_lines.push(line);
             }
         }
     }
@@ -960,17 +882,23 @@ pub fn assess_policy_assessment_record(
         changed_sections.push("No structural changes".into());
     }
 
-    let mut allows: Vec<String> = all_change_lines
+    let mut all_change_lines = generic_change_lines.clone();
+    all_change_lines.extend(host_tier1_lines.iter().cloned());
+
+    let mut allows: Vec<String> = generic_change_lines
         .iter()
         .take(TIER1_ALLOWS_LIMIT)
         .cloned()
         .collect();
-    if all_change_lines.len() > TIER1_ALLOWS_LIMIT {
-        let extra = all_change_lines.len() - TIER1_ALLOWS_LIMIT;
+    if generic_change_lines.len() > TIER1_ALLOWS_LIMIT {
+        let extra = generic_change_lines.len() - TIER1_ALLOWS_LIMIT;
         allows.push(format!(
             "+ {extra} more change(s) (inspect details to see all)"
         ));
     }
+    // Host-authority lines (executable, writable files, network, persistence, expiry)
+    // are always shown in Tier 1 without truncation.
+    allows.extend(host_tier1_lines);
     if allows.is_empty() {
         allows.push("No policy changes relative to the selected snapshot".into());
     }
@@ -1181,6 +1109,45 @@ pub fn assess_policy_assessment_record(
             });
         }
     }
+    for note in host_watch_out {
+        push_unique_gap(
+            &mut gaps,
+            AssessmentGap {
+                kind: GapKind::Other,
+                message: note,
+            },
+        );
+    }
+    let wall_now_secs = crate::host_execution::now() as i64;
+    let now_secs = current_state["observed_at_ms"]
+        .as_i64()
+        .map(|ms| (ms / 1000).max(wall_now_secs))
+        .unwrap_or(wall_now_secs);
+    if let Some((earliest_exp, expired_names)) =
+        super::host::changed_expired_host_grants(assessment, now_secs)
+    {
+        let ended_at = format_timestamp_ms(earliest_exp.saturating_mul(1000))
+            .unwrap_or_else(|| format!("unix:{earliest_exp}"));
+        if matches!(
+            status,
+            DecisionStatus::Pending | DecisionStatus::Challenged | DecisionStatus::Stale { .. }
+        ) {
+            status = DecisionStatus::Expired {
+                ended_at: ended_at.clone(),
+            };
+        }
+        analysis_complete = false;
+        push_unique_gap(
+            &mut gaps,
+            AssessmentGap {
+                kind: GapKind::Other,
+                message: format!(
+                    "Host grant expired ({}) at {ended_at}; target enrollment and vault key remain reusable, but a fresh host grant and policy candidate must be submitted.",
+                    expired_names.join(", ")
+                ),
+            },
+        );
+    }
     for (name, entry) in &after_host_ops {
         let target = sanitize_line(entry["target_id"].as_str().unwrap_or("target"));
         let ee = &entry["enforcement_and_effects"];
@@ -1191,11 +1158,18 @@ pub fn assess_policy_assessment_record(
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "target effect assessment unavailable".into());
             analysis_complete = false;
+            let message = if reason.to_ascii_lowercase().contains("stale") {
+                format!(
+                    "Host binding {name} ({target}): {reason}; refresh target authority snapshot and submit a fresh candidate (enrolled target key remains reusable)."
+                )
+            } else {
+                format!("Host binding {name} ({target}): {reason}")
+            };
             push_unique_gap(
                 &mut gaps,
                 AssessmentGap {
                     kind: GapKind::Other,
-                    message: format!("Host binding {name} ({target}): {reason}"),
+                    message,
                 },
             );
         }
@@ -1666,7 +1640,7 @@ pub fn assess_policy_assessment_record(
         gaps,
         analysis_complete,
         options: Vec::new(),
-        untrusted_context: None,
+        untrusted_context: super::host::extract_host_untrusted_intent(&changed_host_after),
         acknowledgment: json!({
             "assessment_id": assessment["assessment_id"],
             "candidate_revision": assessment["candidate_revision"],

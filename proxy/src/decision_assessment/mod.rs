@@ -6,8 +6,10 @@
 //! one canonical `DecisionRecord` with resolved human principal names.
 
 mod approval;
+pub(crate) mod host;
 pub mod policy_diff;
 pub use approval::{assess_approval_explanation_record, assess_approval_record};
+pub use host::assess_host_decision_record;
 pub use policy_diff::{assess_policy_assessment_record, render_redacted_toml_diff};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};

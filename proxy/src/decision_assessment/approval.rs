@@ -84,7 +84,8 @@ fn parse_status(view: &Value) -> DecisionStatus {
 fn extract_untrusted_context(view: &Value, actor_name: &str) -> Option<UntrustedContext> {
     let raw = view["untrusted_reason_text"]
         .as_str()
-        .or_else(|| view["details"]["untrusted_reason_text"].as_str())?;
+        .or_else(|| view["details"]["untrusted_reason_text"].as_str())
+        .or_else(|| view["action"]["request"]["untrusted_rationale"].as_str())?;
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
@@ -98,7 +99,7 @@ fn extract_untrusted_context(view: &Value, actor_name: &str) -> Option<Untrusted
     }
     Some(UntrustedContext {
         speaker: actor_name.to_owned(),
-        text,
+        text: super::host::truncate_untrusted(&text, super::host::MAX_UNTRUSTED_INTENT_CHARS),
     })
 }
 
@@ -1288,29 +1289,193 @@ fn assess_approval_inner(policy: &Policy, view: &Value, for_explanation: bool) -
             )
         }
         "host_operation" => {
-            let target = action["host_binding"]
-                .as_str()
+            let binding_name = action["host_binding"].as_str().unwrap_or("");
+            let expected_binding_rev = action["binding_revision"].as_str();
+            let raw_live_binding = (!binding_name.is_empty())
+                .then(|| policy.host_bindings().ok()?.remove(binding_name))
+                .flatten();
+            let live_binding = raw_live_binding.filter(|b| {
+                expected_binding_rev.is_some_and(|rev| crate::host_execution::revision(b) == rev)
+            });
+            let target = live_binding
+                .as_ref()
+                .map(|b| b.target.target_id.as_str())
                 .or_else(|| action["task_action"]["action"]["target"].as_str())
-                .unwrap_or("host target");
+                .or_else(|| (!binding_name.is_empty()).then_some(binding_name))
+                .unwrap_or("host target")
+                .to_owned();
             let op = action["capability"].as_str().unwrap_or("operation");
+            let format_unix_expiry = |secs: i64| {
+                super::policy_diff::format_timestamp_ms(secs.saturating_mul(1000))
+                    .map(|exp| format!("until {}", format_utc_minute(&exp)))
+            };
             let duration = action["task_action"]["constraints"]["expiry"]
                 .as_str()
                 .map(|exp| format!("until {}", format_utc_minute(exp)))
+                .or_else(|| {
+                    action["task_action"]["constraints"]["expiry"]
+                        .as_i64()
+                        .and_then(format_unix_expiry)
+                })
+                .or_else(|| {
+                    action["request"]["expires_at"]
+                        .as_i64()
+                        .and_then(format_unix_expiry)
+                })
                 .unwrap_or_else(|| "single invocation".into());
-            allows.push(format!("Run host operation \"{op}\" on {target}"));
-            if let Some(net) = action["network_review"].as_str() {
-                allows.push(format!("Host network: {net}"));
+
+            let live_op = live_binding
+                .as_ref()
+                .and_then(|b| b.target.package.operations.get(op));
+            let mut target_principal = None;
+            let mut tier2_lines = vec![format!("Binding: {binding_name} -> target {target}")];
+
+            if let Some(op_def) = live_op {
+                let exec = super::policy_diff::sanitize_line(&op_def.execution.executable);
+                let principal =
+                    super::policy_diff::sanitize_line(&op_def.execution.identity.principal);
+                if !principal.is_empty() {
+                    target_principal = Some(PrincipalRef::local(principal.clone(), "", ""));
+                    allows.push(format!(
+                        "Run host operation \"{op}\" on {target} as {principal} ({exec})"
+                    ));
+                } else {
+                    allows.push(format!("Run host operation \"{op}\" on {target} ({exec})"));
+                }
+                tier2_lines.push(format!("Executable: {exec}"));
+                let fs_val =
+                    serde_json::to_value(&op_def.execution.filesystem).unwrap_or(Value::Null);
+                let net_val =
+                    serde_json::to_value(&op_def.execution.network).unwrap_or(Value::Null);
+                let broader_vals: Vec<String> = op_def
+                    .execution
+                    .broader
+                    .iter()
+                    .filter_map(|b| serde_json::to_value(b).ok()?.as_str().map(str::to_owned))
+                    .collect();
+                let broader_refs: Vec<&str> = broader_vals.iter().map(String::as_str).collect();
+                let caps_val = live_binding
+                    .as_ref()
+                    .and_then(|b| serde_json::to_value(&b.target_platform_capabilities).ok());
+
+                let files = super::host::summarize_files(&fs_val, &broader_refs);
+                allows.push(files.tier1_line);
+                tier2_lines.extend(files.tier2_lines);
+
+                let net =
+                    super::host::summarize_network(&net_val, &broader_refs, caps_val.as_ref());
+                allows.push(net.tier1_line);
+                tier2_lines.extend(net.tier2_lines);
+
+                let del_val = serde_json::to_value(&op_def.execution.delegated_services)
+                    .unwrap_or(Value::Null);
+                let (extra_t1, extra_t2) =
+                    super::host::summarize_broader_and_delegated(&broader_refs, &del_val);
+                allows.extend(extra_t1);
+                tier2_lines.extend(extra_t2);
+
+                if files.has_writes {
+                    allows.push(
+                        "Persistence: file changes persist after invocation; expiry does not stop admitted jobs"
+                            .into(),
+                    );
+                }
+                if net.has_listener {
+                    let channel = match live_binding.as_ref().map(|b| &b.endpoint) {
+                        Some(crate::host_execution::gateway::Endpoint::Https { .. }) => {
+                            "control-channel TLS"
+                        }
+                        Some(crate::host_execution::gateway::Endpoint::Unix { .. }) => {
+                            "control-channel Unix socket"
+                        }
+                        None => "control-channel transport",
+                    };
+                    push_unique_gap(
+                        &mut gaps,
+                        AssessmentGap {
+                            kind: GapKind::Other,
+                            message: format!(
+                                "Host binding {binding_name} ({target}): {channel} authenticates executor, not the application service"
+                            ),
+                        },
+                    );
+                }
+                let res = &op_def.execution.resources;
+                tier2_lines.push(format!(
+                    "Resource bounds: timeout {}s, output cap {} bytes, memory cap {} bytes, max processes {}",
+                    res.timeout_seconds, res.output_bytes, res.memory_bytes, res.processes
+                ));
+            } else {
+                allows.push(format!("Run host operation \"{op}\" on {target}"));
+                if let Some(net) = action["network_review"].as_str() {
+                    allows.push(format!(
+                        "Network: {}",
+                        super::policy_diff::sanitize_line(net)
+                    ));
+                }
+                analysis_complete = false;
+                push_unique_gap(
+                    &mut gaps,
+                    AssessmentGap {
+                        kind: GapKind::Other,
+                        message: format!(
+                            "Matching host binding revision for \"{binding_name}\" is not currently loaded; exact executable, file, and network ceilings could not be verified."
+                        ),
+                    },
+                );
             }
+
+            if let Some(resource_id) = action["task_action"]["action"]["invocation"]["resource_id"]
+                .as_str()
+                .or_else(|| action["request"]["action"]["invocation"]["resource_id"].as_str())
+                .filter(|s| !s.is_empty())
+            {
+                let clean = super::policy_diff::sanitize_line(resource_id);
+                allows.push(format!("Resource: {clean}"));
+                tier2_lines.push(format!("Resource ID: {clean}"));
+            }
+
+            let invocation_args = action["task_action"]["action"]["invocation"]["arguments"]
+                .as_object()
+                .or_else(|| action["request"]["action"]["invocation"]["arguments"].as_object());
+            if !for_explanation
+                && let Some(args) = invocation_args
+                && !args.is_empty()
+            {
+                let mut pairs: Vec<String> = args
+                    .iter()
+                    .map(|(k, v)| {
+                        let k_clean = super::policy_diff::sanitize_line(k);
+                        let v_clean = match v {
+                            Value::String(s) => super::policy_diff::sanitize_line(s),
+                            Value::Bool(b) => if *b { "true" } else { "false" }.into(),
+                            Value::Number(n) => n.to_string(),
+                            Value::Null => "none".into(),
+                            other => super::policy_diff::sanitize_line(&other.to_string()),
+                        };
+                        format!("{k_clean}={v_clean}")
+                    })
+                    .collect();
+                pairs.sort();
+                let joined = pairs.join(", ");
+                tier2_lines.push(format!("Arguments: {joined}"));
+                allows.push(format!("Arguments: {joined}"));
+            }
+
+            extra_sections.push(EvidenceSection {
+                heading: "Host execution details".into(),
+                lines: tier2_lines,
+            });
             (
                 "Run code on host".to_owned(),
                 DecisionSubject::SingleGrant {
                     actor: actor_ref.clone(),
-                    target_label: target.to_owned(),
-                    target_principal: None,
+                    target_label: target,
+                    target_principal,
                     credential: None,
                     duration,
                 },
-                false,
+                true,
             )
         }
         "operator_action" => {
@@ -1497,7 +1662,10 @@ fn assess_approval_inner(policy: &Policy, view: &Value, for_explanation: bool) -
                     lines: id_lines,
                 },
             );
-            if matches!(status, DecisionStatus::Pending | DecisionStatus::Challenged) {
+            if matches!(
+                record.status,
+                DecisionStatus::Pending | DecisionStatus::Challenged
+            ) {
                 record.options = view["options"]
                     .as_array()
                     .into_iter()
@@ -1519,7 +1687,7 @@ fn assess_approval_inner(policy: &Policy, view: &Value, for_explanation: bool) -
             record.untrusted_context = if for_explanation {
                 None
             } else {
-                extract_untrusted_context(view, actor_name)
+                extract_untrusted_context(view, actor_name).or(record.untrusted_context)
             };
             record.acknowledgment = json!({
                 "approval_id": approval_id,
@@ -1688,6 +1856,7 @@ fn assess_approval_inner(policy: &Policy, view: &Value, for_explanation: bool) -
             | "service_authorize"
             | "gateway_route"
             | "contract_binding"
+            | "host_operation"
             | "operator_action"
             | "coord_collaboration"
             | "coord_access"
@@ -2281,5 +2450,91 @@ agent_id = "ag-22222222222222222222222222222222"
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn host_operation_explain_redacts_arguments_and_flags_mismatched_binding_revision() {
+        let policy = Policy::parse(
+            r#"
+version = "2.0"
+[hosts]
+"*" = { egress = "deny" }
+[agents.worker]
+agent_id = "ag-11111111111111111111111111111111"
+"#,
+            crate::policy::Format::Toml,
+        )
+        .unwrap();
+        let view = json!({
+            "approval_id": "apr-host-op-1",
+            "status": "pending",
+            "agent": "worker",
+            "action": {
+                "kind": "host_operation",
+                "agent": "worker",
+                "host_binding": "demo-web",
+                "binding_revision": "stale-rev-xyz",
+                "capability": "serve",
+                "request": {
+                    "expires_at": 4_102_444_800_i64,
+                    "untrusted_rationale": "Caller rationale",
+                    "action": {
+                        "invocation": {
+                            "resource_id": "site-alpha",
+                            "arguments": {"secret_path": "/srv/demo/private.txt"}
+                        }
+                    }
+                }
+            },
+            "options": [
+                {"id": "once", "status": "available", "effect": "Approve this host operation once"}
+            ]
+        });
+
+        let shown = assess_approval_record(&policy, &view);
+        assert!(!shown.analysis_complete);
+        assert!(
+            shown
+                .gaps
+                .iter()
+                .any(|g| g.message.contains("Matching host binding revision")),
+            "{:?}",
+            shown.gaps
+        );
+        assert!(
+            shown
+                .allows
+                .iter()
+                .any(|l| l.contains("Resource: site-alpha")),
+            "{:?}",
+            shown.allows
+        );
+        assert!(
+            shown
+                .allows
+                .iter()
+                .any(|l| l.contains("secret_path=/srv/demo/private.txt")),
+            "{:?}",
+            shown.allows
+        );
+        assert_eq!(
+            shown.untrusted_context.as_ref().map(|u| u.text.as_str()),
+            Some("Caller rationale")
+        );
+
+        let explained = assess_approval_explanation_record(&policy, &view);
+        assert!(explained.untrusted_context.is_none());
+        assert!(
+            !explained
+                .allows
+                .iter()
+                .any(|l| l.contains("/srv/demo/private.txt")),
+            "explain must redact raw caller arguments: {:?}",
+            explained.allows
+        );
+        assert_eq!(
+            explained.options[0].label, "Approve this host operation once",
+            "host_operation must be in known_kind so explain never prints Unknown grant meaning"
+        );
     }
 }
