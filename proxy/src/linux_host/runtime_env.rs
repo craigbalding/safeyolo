@@ -174,7 +174,7 @@ pub fn restricted() -> Result<bool, Error> {
 
 pub fn namespace_command(root: &Path, program: &str) -> io::Result<Command> {
     let restricts = restricted().map_err(io::Error::other)?;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "runtime-tests"))]
     let restricts = match std::env::var("SAFEYOLO_TEST_FAILED_START_LAUNCH").as_deref() {
         Ok("direct") => false,
         Ok("apparmor" | "missing-entry") => true,

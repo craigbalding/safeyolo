@@ -24,7 +24,7 @@ pub async fn run(config: PathBuf, args: &[String]) -> Result<i32, Error> {
     let arguments = crate::operator_output::without_json(args);
     let args = arguments.as_slice();
     let config = normalize_config_path(&config)?;
-    host_platform::in_config(config, run_inner(args)).await
+    host_platform::in_config(config, Box::pin(run_inner(args))).await
 }
 
 /// Rebuild derived listeners from current runs before native proxy startup.

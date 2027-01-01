@@ -697,7 +697,7 @@ mod tests {
                 "reviewers":[{"name":bob.name,"agent_id":bob.id}],
                 "beneficiaries":[{"name":alice.name,"agent_id":alice.id}],
                 "scopes":[{"type":"network_egress","host":"example.com","ports":[443],"all_ports":false,"actions":["request"]}],
-                "expires_at":"2027-01-01T00:00:00Z","grant_seconds":120,"gateway_once":true,"acknowledgment":null
+                "expires_at":"2099-01-01T00:00:00Z","grant_seconds":120,"gateway_once":true,"acknowledgment":null
             })).unwrap();
             delegation.acknowledgment = Some(delegation.revision());
             let path = policy_path().unwrap();
@@ -706,7 +706,7 @@ mod tests {
             let mut support: crate::policy::support::Grant = serde_json::from_value(json!({
                 "instance_id":"test-instance","support":{"name":bob.name,"agent_id":bob.id},
                 "targets":[{"name":alice.name,"agent_id":alice.id}],"guest_admin":false,
-                "guest_logs":[],"lifecycle":[],"expires_at":"2027-01-01T00:00:00Z","acknowledgment":null
+                "guest_logs":[],"lifecycle":[],"expires_at":"2099-01-01T00:00:00Z","acknowledgment":null
             })).unwrap();
             support.acknowledgment = Some(support.revision());
             document["support_grants"]["support"] = value(serde_json::to_string(&support).unwrap());
@@ -719,7 +719,7 @@ mod tests {
                 reviewer:delegation.reviewers[0].clone(),beneficiary:serde_json::from_value(run).unwrap(),
                 approval_id:"apr-0123456789abcdef0123456789abcdef".into(),
                 policy_revision:crate::approvals::pending::revision(&policy,&action).unwrap(),
-                action,expires_at:Some("2027-01-01T00:00:00Z".into()),option:"run".into(),
+                action,expires_at:Some("2099-01-01T00:00:00Z".into()),option:"run".into(),
             };
             assert!(issued.source_applicable(&policy));
             document["agents"]["alice"]["network_grants"][&issued.approval_id] = value(serde_json::to_string(&issued).unwrap());

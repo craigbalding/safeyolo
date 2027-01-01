@@ -123,200 +123,214 @@ async fn vz_stop_cli_and_admin_preserve_uncertain_runtime_and_handles() {
             let root = temp.path().canonicalize().unwrap();
             let config_path = root.as_path().join("config.toml");
             std::fs::write(&config_path, "admin_port = 0\n").unwrap();
-            in_config(config_path.clone(), async {
-                let mut child = spawn_vz_stop_test_helper(root.as_path(), Some(fault)).await;
-                let pid = child.id().unwrap() as i32;
-                let birth = vm_process_token("alice", pid).unwrap();
-                let id = "ag-0123456789abcdef0123456789abcdef";
-                std::fs::write(
-                    root.as_path().join("policy.toml"),
-                    format!("[agents.alice]\nagent_id = '{id}'\n"),
-                )
-                .unwrap();
-                std::fs::create_dir_all(root.as_path().join("agents/alice/config-share")).unwrap();
-                std::fs::write(
-                    root.as_path()
-                        .join("agents/alice/config-share/host-launch-context.json"),
-                    r#"{"generation":"0123456789abcdef0123456789abcdef"}"#,
-                )
-                .unwrap();
-                safeyolo_proxy::host_runs::save(
-                    "alice",
-                    &serde_json::json!({
-                        "state": "running",
-                        "run_id": "0123456789abcdef0123456789abcdef",
-                        "backend_pid": pid,
-                        "backend_token": birth,
-                        "helper_instance": "owned-test"
-                    }),
-                )
-                .unwrap();
-                let saved = [
-                    "agents/alice/vm.pid",
-                    "agents/alice/vm.token",
-                    "agents/alice/runtime.json",
-                ]
-                .map(|path| (path, std::fs::read(root.as_path().join(path)).unwrap()));
-                let sockets = [
-                    "data/vm-control/alice.sock",
-                    "data/shell-sockets/alice.sock",
-                ]
-                .map(|path| {
-                    (
-                        path,
-                        std::fs::metadata(root.as_path().join(path)).unwrap().ino(),
+            in_config(
+                config_path.clone(),
+                Box::pin(async {
+                    let mut child = spawn_vz_stop_test_helper(root.as_path(), Some(fault)).await;
+                    let pid = child.id().unwrap() as i32;
+                    let birth = vm_process_token("alice", pid).unwrap();
+                    let id = "ag-0123456789abcdef0123456789abcdef";
+                    std::fs::write(
+                        root.as_path().join("policy.toml"),
+                        format!("[agents.alice]\nagent_id = '{id}'\n"),
                     )
-                });
-                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-                std::fs::write(
-                    root.as_path().join("data/ready.json"),
-                    format!(
-                        r#"{{"admin_port":{}}}"#,
-                        listener.local_addr().unwrap().port()
-                    ),
-                )
-                .unwrap();
-                std::fs::write(root.as_path().join("data/admin_token"), "owned-test-token")
                     .unwrap();
-                // Give the live test process the ordinary proxy identity so
-                // agent stop takes the CLI -> authenticated Admin route.
-                std::os::unix::fs::symlink(
-                    std::env::current_exe().unwrap(),
-                    root.as_path().join("bin/safeyolo-proxy"),
-                )
-                .unwrap();
-                safeyolo_proxy::guest_commands::write_json(
-                    &root.as_path().join("data/proxy-process.json"),
-                    &serde_json::json!({"pid": pid, "token": birth}),
-                )
-                .unwrap();
-                assert!(safeyolo_proxy::host_commands::proxy_live());
-                with_vz_test_identity_fault(pid, root.as_path().join("identity-fault"), async {
-                    let config = safeyolo_proxy::native_config::read(&config_path).unwrap();
-                    let host = safeyolo_proxy::command_centre::Host::from_config(&config)
-                        .unwrap()
+                    std::fs::create_dir_all(root.as_path().join("agents/alice/config-share"))
                         .unwrap();
-                    let tasks = safeyolo_proxy::tasks::Registry::default();
-                    let serve = async {
-                        let (socket, _) = tokio::time::timeout(
-                            std::time::Duration::from_secs(3),
-                            listener.accept(),
+                    std::fs::write(
+                        root.as_path()
+                            .join("agents/alice/config-share/host-launch-context.json"),
+                        r#"{"generation":"0123456789abcdef0123456789abcdef"}"#,
+                    )
+                    .unwrap();
+                    safeyolo_proxy::host_runs::save(
+                        "alice",
+                        &serde_json::json!({
+                            "state": "running",
+                            "run_id": "0123456789abcdef0123456789abcdef",
+                            "backend_pid": pid,
+                            "backend_token": birth,
+                            "helper_instance": "owned-test"
+                        }),
+                    )
+                    .unwrap();
+                    let saved = [
+                        "agents/alice/vm.pid",
+                        "agents/alice/vm.token",
+                        "agents/alice/runtime.json",
+                    ]
+                    .map(|path| (path, std::fs::read(root.as_path().join(path)).unwrap()));
+                    let sockets = [
+                        "data/vm-control/alice.sock",
+                        "data/shell-sockets/alice.sock",
+                    ]
+                    .map(|path| {
+                        (
+                            path,
+                            std::fs::metadata(root.as_path().join(path)).unwrap().ino(),
                         )
-                        .await
-                        .expect("stop did not reach Admin")
+                    });
+                    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                    std::fs::write(
+                        root.as_path().join("data/ready.json"),
+                        format!(
+                            r#"{{"admin_port":{}}}"#,
+                            listener.local_addr().unwrap().port()
+                        ),
+                    )
+                    .unwrap();
+                    std::fs::write(root.as_path().join("data/admin_token"), "owned-test-token")
                         .unwrap();
-                        hyper::server::conn::http1::Builder::new()
-                            .serve_connection(
-                                hyper_util::rt::TokioIo::new(socket),
-                                hyper::service::service_fn(|request| async {
-                                    let response = safeyolo_admin_api::respond_with_context(
-                                        request,
-                                        "owned-test-token",
-                                        safeyolo_admin_api::OperatorContext {
-                                            tasks: &tasks,
-                                            policy: None,
-                                            circuits: None,
-                                            stats: None,
-                                            view: None,
-                                            policy_path: None,
-                                            instance_id: None,
-                                            command_centre: Some(&host),
-                                            operator_modes: None,
-                                            agent_activity: None,
-                                            listeners: &[],
-                                            audit: None,
-                                            client_ip: None,
-                                            passthrough: None,
-                                            service_audit: None,
-                                            task_state: None,
-                                            shutdown: None,
-                                        },
+                    // Give the live test process the ordinary proxy identity so
+                    // agent stop takes the CLI -> authenticated Admin route.
+                    std::os::unix::fs::symlink(
+                        std::env::current_exe().unwrap(),
+                        root.as_path().join("bin/safeyolo-proxy"),
+                    )
+                    .unwrap();
+                    safeyolo_proxy::guest_commands::write_json(
+                        &root.as_path().join("data/proxy-process.json"),
+                        &serde_json::json!({"pid": pid, "token": birth}),
+                    )
+                    .unwrap();
+                    assert!(safeyolo_proxy::host_commands::proxy_live());
+                    with_vz_test_identity_fault(
+                        pid,
+                        root.as_path().join("identity-fault"),
+                        Box::pin(async {
+                            let config = safeyolo_proxy::native_config::read(&config_path).unwrap();
+                            let host = safeyolo_proxy::command_centre::Host::from_config(&config)
+                                .unwrap()
+                                .unwrap();
+                            let tasks = safeyolo_proxy::tasks::Registry::default();
+                            let serve = Box::pin(async {
+                                let (socket, _) = tokio::time::timeout(
+                                    std::time::Duration::from_secs(3),
+                                    listener.accept(),
+                                )
+                                .await
+                                .expect("stop did not reach Admin")
+                                .unwrap();
+                                hyper::server::conn::http1::Builder::new()
+                                    .serve_connection(
+                                        hyper_util::rt::TokioIo::new(socket),
+                                        hyper::service::service_fn(|request| async {
+                                            let response =
+                                                Box::pin(safeyolo_admin_api::respond_with_context(
+                                                    request,
+                                                    "owned-test-token",
+                                                    safeyolo_admin_api::OperatorContext {
+                                                        tasks: &tasks,
+                                                        policy: None,
+                                                        circuits: None,
+                                                        stats: None,
+                                                        view: None,
+                                                        policy_path: None,
+                                                        instance_id: None,
+                                                        command_centre: Some(&host),
+                                                        operator_modes: None,
+                                                        agent_activity: None,
+                                                        listeners: &[],
+                                                        audit: None,
+                                                        client_ip: None,
+                                                        passthrough: None,
+                                                        service_audit: None,
+                                                        task_state: None,
+                                                        shutdown: None,
+                                                    },
+                                                ))
+                                                .await
+                                                .unwrap();
+                                            assert_eq!(
+                                                response.status(),
+                                                hyper::StatusCode::INTERNAL_SERVER_ERROR
+                                            );
+                                            Ok::<_, std::convert::Infallible>(
+                                                response.into_response(),
+                                            )
+                                        }),
                                     )
                                     .await
                                     .unwrap();
-                                    assert_eq!(
-                                        response.status(),
-                                        hyper::StatusCode::INTERNAL_SERVER_ERROR
-                                    );
-                                    Ok::<_, std::convert::Infallible>(response.into_response())
+                            });
+                            let request = Box::pin(async {
+                                if caller == "cli" {
+                                    Box::pin(safeyolo_host_lifecycle::host_commands::run(
+                                        config_path.clone(),
+                                        &["agent".into(), "stop".into(), "alice".into()],
+                                    ))
+                                    .await
+                                    .unwrap_err()
+                                    .to_string()
+                                } else {
+                                    Box::pin(safeyolo_proxy::native_client::admin(
+                                        &config_path,
+                                        &format!("/admin/agents/{id}/stop"),
+                                        hyper::Method::POST,
+                                        serde_json::Value::Null,
+                                        std::time::Duration::from_secs(20),
+                                    ))
+                                    .await
+                                    .unwrap_err()
+                                    .to_string()
+                                }
+                            });
+                            let (error, ()) =
+                                tokio::time::timeout(std::time::Duration::from_secs(20), async {
+                                    tokio::join!(request, serve)
+                                })
+                                .await
+                                .unwrap();
+                            assert!(error.contains("API 500"), "{caller}/{fault}: {error}");
+                            assert!(
+                                error
+                                    .contains("VZ helper absence is unconfirmed; refusing SIGKILL"),
+                                "{caller}/{fault}: {error}"
+                            );
+                            assert!(
+                                error.contains(if fault == "unavailable" {
+                                    "stage=proc_pidinfo return=0"
+                                } else {
+                                    "stage=birth_mismatch"
                                 }),
-                            )
-                            .await
-                            .unwrap();
-                    };
-                    let request = async {
-                        if caller == "cli" {
-                            safeyolo_host_lifecycle::host_commands::run(
-                                config_path.clone(),
-                                &["agent".into(), "stop".into(), "alice".into()],
-                            )
-                            .await
-                            .unwrap_err()
-                            .to_string()
-                        } else {
-                            safeyolo_proxy::native_client::admin(
-                                &config_path,
-                                &format!("/admin/agents/{id}/stop"),
-                                hyper::Method::POST,
-                                serde_json::Value::Null,
-                                std::time::Duration::from_secs(20),
-                            )
-                            .await
-                            .unwrap_err()
-                            .to_string()
-                        }
-                    };
-                    let (error, ()) =
-                        tokio::time::timeout(std::time::Duration::from_secs(20), async {
-                            tokio::join!(request, serve)
-                        })
-                        .await
-                        .unwrap();
-                    assert!(error.contains("API 500"), "{caller}/{fault}: {error}");
-                    assert!(
-                        error.contains("VZ helper absence is unconfirmed; refusing SIGKILL"),
-                        "{caller}/{fault}: {error}"
-                    );
-                    assert!(
-                        error.contains(if fault == "unavailable" {
-                            "stage=proc_pidinfo return=0"
-                        } else {
-                            "stage=birth_mismatch"
+                                "{error}"
+                            );
+                            assert!(child.try_wait().unwrap().is_none());
+                            assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
+                            assert_eq!(
+                                std::fs::read_to_string(root.as_path().join("signals")).unwrap(),
+                                "1"
+                            );
+                            for (path, bytes) in saved {
+                                assert_eq!(
+                                    std::fs::read(root.as_path().join(path)).unwrap(),
+                                    bytes,
+                                    "{path}"
+                                );
+                            }
+                            for (path, inode) in sockets {
+                                assert_eq!(
+                                    std::fs::metadata(root.as_path().join(path)).unwrap().ino(),
+                                    inode,
+                                    "{path}"
+                                );
+                                assert!(
+                                    std::os::unix::net::UnixStream::connect(
+                                        root.as_path().join(path)
+                                    )
+                                    .is_ok(),
+                                    "{path}"
+                                );
+                            }
+                            let guard = remove_stopped_vz_sockets("alice").unwrap_err().to_string();
+                            assert!(guard.contains("live listener"), "{guard}");
+                            assert!(guard.contains(&format!("peer_pid={pid}")), "{guard}");
+                            child.kill().await.unwrap();
                         }),
-                        "{error}"
-                    );
-                    assert!(child.try_wait().unwrap().is_none());
-                    assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
-                    assert_eq!(
-                        std::fs::read_to_string(root.as_path().join("signals")).unwrap(),
-                        "1"
-                    );
-                    for (path, bytes) in saved {
-                        assert_eq!(
-                            std::fs::read(root.as_path().join(path)).unwrap(),
-                            bytes,
-                            "{path}"
-                        );
-                    }
-                    for (path, inode) in sockets {
-                        assert_eq!(
-                            std::fs::metadata(root.as_path().join(path)).unwrap().ino(),
-                            inode,
-                            "{path}"
-                        );
-                        assert!(
-                            std::os::unix::net::UnixStream::connect(root.as_path().join(path))
-                                .is_ok(),
-                            "{path}"
-                        );
-                    }
-                    let guard = remove_stopped_vz_sockets("alice").unwrap_err().to_string();
-                    assert!(guard.contains("live listener"), "{guard}");
-                    assert!(guard.contains(&format!("peer_pid={pid}")), "{guard}");
-                    child.kill().await.unwrap();
-                })
-                .await;
-            })
+                    )
+                    .await;
+                }),
+            )
             .await;
         }
     }
