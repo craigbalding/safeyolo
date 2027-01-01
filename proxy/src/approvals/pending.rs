@@ -1403,7 +1403,7 @@ pub fn current_view(
             serde_json::from_value(view["result"]["issued_access"].clone()).map_err(unavailable)?;
         let effective = if issued.action["kind"] == "gateway_route" {
             match gateway_grants {
-                Some(store) => store
+                Some(ref store) => store
                     .list_grants_for_agent(
                         &issued.beneficiary.agent,
                         time::OffsetDateTime::now_utc(),
@@ -1483,6 +1483,33 @@ pub fn current_view(
             );
         }
     }
+    if view["status"] == "approved"
+        && view["result"].get("issued_access").is_none()
+        && let Some(raw_binding) = view["result"].get("work_binding")
+        && let Ok(binding) =
+            serde_json::from_value::<crate::coord_rooms::work::WorkBinding>(raw_binding.clone())
+    {
+        let mut active = binding.is_active(policy);
+        if active && record.authority.action["kind"] == "gateway_route" {
+            let now = time::OffsetDateTime::now_utc();
+            active = gateway_grants.as_ref().is_some_and(|store| {
+                store
+                    .list_grants_for_agent(
+                        record.authority.action["agent"].as_str().unwrap_or(""),
+                        now,
+                    )
+                    .ok()
+                    .is_some_and(|entries| {
+                        entries.iter().any(|entry| {
+                            !entry.expired
+                                && view["result"]["grant_id"] == entry.grant.grant_id
+                                && entry.grant.work_binding.as_ref() == Some(&binding)
+                        })
+                    })
+            });
+        }
+        view["grant_active"] = json!(active);
+    }
     if view["status"] == "approved" && record.authority.action["kind"] == "coord_collaboration" {
         let participants = outcomes.coord_collaboration_active_participants(
             policy,
@@ -1492,6 +1519,24 @@ pub fn current_view(
         )?;
         view["grant_active"] = json!(!participants.is_empty());
         view["active_participant_ids"] = json!(participants);
+    }
+    if view["status"] == "pending"
+        && matches!(
+            record.authority.action["kind"].as_str(),
+            Some(
+                "gateway_route"
+                    | "network_allow"
+                    | "credential_allow"
+                    | "contract_binding"
+                    | "service_authorize"
+            )
+        )
+        && let Some(agent_id) = record.authority.action["agent_id"].as_str()
+    {
+        let active_work = crate::coord_rooms::work::active_work_for_agent(policy, agent_id);
+        if !active_work.is_empty() {
+            view["active_work"] = json!(active_work);
+        }
     }
     if let Ok(record_json) = serde_json::to_value(
         crate::decision_assessment::assess_approval_record(policy, &view),
@@ -1674,26 +1719,41 @@ pub(crate) fn check_saved_grants(
         && route_challenge::assessment_current(&saved, record, grants)?)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RequestedExpiry {
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum RequestedLifetime {
     Default,
     Never,
     Until(time::OffsetDateTime),
+    ForWork(String),
 }
 
-fn parse_requested_expiry(
-    raw: Option<&str>,
+fn parse_requested_lifetime(
+    expires_at: Option<&str>,
+    work_id: Option<&str>,
     decision: super::network_action::Decision,
-) -> Result<RequestedExpiry> {
-    let Some(raw) = raw else {
-        return Ok(RequestedExpiry::Default);
+) -> Result<RequestedLifetime> {
+    if expires_at.is_some() && work_id.is_some() {
+        return Err(invalid("specify either expires_at or work_id, not both"));
+    }
+    if let Some(raw_work_id) = work_id {
+        if !matches!(decision, super::network_action::Decision::Approve) {
+            return Err(invalid("work_id applies only to approve decisions"));
+        }
+        let trimmed = raw_work_id.trim();
+        if trimmed.is_empty() {
+            return Err(invalid("work_id must be nonempty"));
+        }
+        return Ok(RequestedLifetime::ForWork(trimmed.to_owned()));
+    }
+    let Some(raw) = expires_at else {
+        return Ok(RequestedLifetime::Default);
     };
     if !matches!(decision, super::network_action::Decision::Approve) {
         return Err(invalid("expires_at applies only to approve decisions"));
     }
     let trimmed = raw.trim();
     if trimmed.eq_ignore_ascii_case("never") {
-        return Ok(RequestedExpiry::Never);
+        return Ok(RequestedLifetime::Never);
     }
     let parsed = crate::policy::parse_expiry(trimmed)
         .filter(|_| crate::policy::expiry_has_offset(trimmed))
@@ -1703,13 +1763,29 @@ fn parse_requested_expiry(
     if parsed <= time::OffsetDateTime::now_utc() {
         return Err(invalid("expires_at must be in the future"));
     }
-    Ok(RequestedExpiry::Until(parsed))
+    Ok(RequestedLifetime::Until(parsed))
 }
 
 fn format_utc_expiry(dt: time::OffsetDateTime) -> Result<String> {
     dt.to_offset(time::UtcOffset::UTC)
         .format(&time::format_description::well_known::Rfc3339)
         .map_err(|_| invalid("expiry timestamp outside supported range"))
+}
+
+fn work_binding_toml_value(binding: &crate::coord_rooms::work::WorkBinding) -> toml_edit::Value {
+    let mut table = toml_edit::InlineTable::new();
+    table.insert("work_id", toml_edit::Value::from(binding.work_id.as_str()));
+    table.insert("room_id", toml_edit::Value::from(binding.room_id.as_str()));
+    table.insert(
+        "agent_id",
+        toml_edit::Value::from(binding.agent_id.as_str()),
+    );
+    table.insert(
+        "claim_generation",
+        toml_edit::Value::from(binding.claim_generation),
+    );
+    table.insert("was_claimed", toml_edit::Value::from(binding.was_claimed));
+    toml_edit::Value::InlineTable(table)
 }
 
 fn issue_standing_timed_access(
@@ -1747,6 +1823,48 @@ fn issue_standing_timed_access(
         action: action.clone(),
         expires_at: Some(expires_at),
         option: "timed".into(),
+        work_binding: None,
+    };
+    issued.validate().map_err(|e| invalid(e.to_string()))?;
+    Ok(issued)
+}
+
+fn issue_standing_work_access(
+    policy: &Policy,
+    record: &Record,
+    binding: crate::coord_rooms::work::WorkBinding,
+) -> Result<crate::policy::delegation::IssuedAccess> {
+    let action = &record.authority.action;
+    let agent = action["agent"]
+        .as_str()
+        .ok_or_else(|| invalid("agent unavailable"))?;
+    let agent_id = action["agent_id"]
+        .as_str()
+        .ok_or_else(|| invalid("agent identity unavailable"))?;
+    let beneficiary = serde_json::from_value::<crate::host_runs::AgentRun>(action["run"].clone())
+        .unwrap_or_else(|_| crate::host_runs::AgentRun {
+            agent: agent.to_owned(),
+            agent_id: agent_id.to_owned(),
+            run_id: "0".repeat(32),
+        });
+    let policy_revision = revision(policy, action)
+        .ok_or_else(|| invalid("policy revision unavailable for work-scoped grant"))?;
+    let issued = crate::policy::delegation::IssuedAccess {
+        delegation: String::new(),
+        delegation_revision: String::new(),
+        reviewer: crate::policy::delegation::Reviewer {
+            name: "operator".into(),
+            agent_id: "operator".into(),
+            instance_id: None,
+            peer_epoch: None,
+        },
+        beneficiary,
+        approval_id: record.approval_id.clone(),
+        policy_revision,
+        action: action.clone(),
+        expires_at: None,
+        option: "work".into(),
+        work_binding: Some(binding),
     };
     issued.validate().map_err(|e| invalid(e.to_string()))?;
     Ok(issued)
@@ -1760,13 +1878,14 @@ pub fn resolve(
     option: Option<&str>,
     expected_selection_revision: Option<&str>,
 ) -> Result<Option<(u16, Value)>> {
-    resolve_with_expiry(
+    resolve_with_lifetime(
         state,
         writer,
         id,
         decision,
         option,
         expected_selection_revision,
+        None,
         None,
     )
 }
@@ -1780,7 +1899,30 @@ pub fn resolve_with_expiry(
     expected_selection_revision: Option<&str>,
     expires_at: Option<&str>,
 ) -> Result<Option<(u16, Value)>> {
-    resolve_as_with_expiry(
+    resolve_with_lifetime(
+        state,
+        writer,
+        id,
+        decision,
+        option,
+        expected_selection_revision,
+        expires_at,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_with_lifetime(
+    state: &crate::RuntimeState,
+    writer: &Writer,
+    id: &str,
+    decision: super::network_action::Decision,
+    option: Option<&str>,
+    expected_selection_revision: Option<&str>,
+    expires_at: Option<&str>,
+    work_id: Option<&str>,
+) -> Result<Option<(u16, Value)>> {
+    resolve_as_with_lifetime(
         state,
         writer,
         id,
@@ -1789,6 +1931,7 @@ pub fn resolve_with_expiry(
         expected_selection_revision,
         None,
         expires_at,
+        work_id,
     )
 }
 
@@ -1801,7 +1944,7 @@ pub fn resolve_as(
     expected_selection_revision: Option<&str>,
     reviewer: Option<(&crate::peer_support::Caller, &str)>,
 ) -> Result<Option<(u16, Value)>> {
-    resolve_as_with_expiry(
+    resolve_as_with_lifetime(
         state,
         writer,
         id,
@@ -1810,11 +1953,12 @@ pub fn resolve_as(
         expected_selection_revision,
         reviewer,
         None,
+        None,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
-fn resolve_as_with_expiry(
+fn resolve_as_with_lifetime(
     state: &crate::RuntimeState,
     writer: &Writer,
     id: &str,
@@ -1823,15 +1967,16 @@ fn resolve_as_with_expiry(
     expected_selection_revision: Option<&str>,
     reviewer: Option<(&crate::peer_support::Caller, &str)>,
     expires_at: Option<&str>,
+    work_id: Option<&str>,
 ) -> Result<Option<(u16, Value)>> {
-    let requested_expiry = parse_requested_expiry(expires_at, decision)?;
-    if reviewer.is_some() && requested_expiry != RequestedExpiry::Default {
+    let requested_lifetime = parse_requested_lifetime(expires_at, work_id, decision)?;
+    if reviewer.is_some() && requested_lifetime != RequestedLifetime::Default {
         return Err(invalid("delegated reviewers cannot override grant expiry"));
     }
     let outcomes = super::outcome_port::for_state(Some(state));
     match lookup(writer, id)? {
         Some(record) if record.authority.action["kind"] == "signal_response" => {
-            if requested_expiry != RequestedExpiry::Default {
+            if requested_lifetime != RequestedLifetime::Default {
                 return Err(invalid(
                     "custom expiry is not supported for this approval type",
                 ));
@@ -1844,7 +1989,7 @@ fn resolve_as_with_expiry(
                 .map(Some);
         }
         Some(record) if record.authority.action["kind"] == "policy_change" => {
-            if requested_expiry != RequestedExpiry::Default {
+            if requested_lifetime != RequestedLifetime::Default {
                 return Err(invalid(
                     "custom expiry is not supported for this approval type",
                 ));
@@ -1852,7 +1997,7 @@ fn resolve_as_with_expiry(
             return policy_change::resolve(state, writer, id, decision, option, reviewer).map(Some);
         }
         Some(record) if record.authority.action["kind"] == "policy_snapshot" => {
-            if requested_expiry != RequestedExpiry::Default {
+            if requested_lifetime != RequestedLifetime::Default {
                 return Err(invalid(
                     "custom expiry is not supported for this approval type",
                 ));
@@ -1861,7 +2006,7 @@ fn resolve_as_with_expiry(
                 .map(Some);
         }
         Some(record) if record.authority.action["kind"] == "operator_action" => {
-            if requested_expiry != RequestedExpiry::Default {
+            if requested_lifetime != RequestedLifetime::Default {
                 return Err(invalid(
                     "custom expiry is not supported for this approval type",
                 ));
@@ -1947,7 +2092,7 @@ fn resolve_as_with_expiry(
         }
         record.option = Some(selected.id.clone());
         if record.authority.action["kind"] == "host_operation" {
-            if requested_expiry != RequestedExpiry::Default {
+            if requested_lifetime != RequestedLifetime::Default {
                 return Err(invalid("custom expiry is not supported for this approval type"));
             }
             if selected.id != "exact" || !crate::policy::checks::challenges::evidence_current(&policy, record)
@@ -1962,7 +2107,7 @@ fn resolve_as_with_expiry(
         }
         let saved = saved.as_ref().ok_or_else(|| invalid("policy edit unavailable"))?;
         if record.authority.action["kind"] == "diagnostic_disclosure" {
-            if requested_expiry != RequestedExpiry::Default {
+            if requested_lifetime != RequestedLifetime::Default {
                 return Err(invalid("custom expiry is not supported for this approval type"));
             }
             diagnostics::issue(state, record, expected_selection_revision)?;
@@ -1970,7 +2115,7 @@ fn resolve_as_with_expiry(
             return Ok(());
         }
         if record.authority.action["kind"] == "coord_collaboration" {
-            if requested_expiry != RequestedExpiry::Default {
+            if requested_lifetime != RequestedLifetime::Default {
                 return Err(invalid("custom expiry is not supported for this approval type"));
             }
             record.result = json!({"permission_changed":true,"room_id":record.authority.action["room_id"],
@@ -1986,7 +2131,7 @@ fn resolve_as_with_expiry(
             return Ok(());
         }
         if matches!(selected.id.as_str(), "run" | "delegated_once") {
-            if requested_expiry != RequestedExpiry::Default {
+            if requested_lifetime != RequestedLifetime::Default {
                 return Err(invalid("custom expiry is not supported with run-scoped options"));
             }
             let mut issued = match delegated {
@@ -2026,8 +2171,48 @@ fn resolve_as_with_expiry(
         drop(runtime);
         if !option_current { return Err(invalid("the selected credential option expired or changed; make a new request")); }
         let action = record.authority.action.clone();
+        let resolved_work_binding = match &requested_lifetime {
+            RequestedLifetime::ForWork(work_id) => {
+                let agent_id = action["agent_id"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .ok_or_else(|| invalid("agent identity unavailable for work-scoped grant"))?;
+                Some(
+                    crate::coord_rooms::work::bind_work_for_agent(&policy, work_id, agent_id)
+                        .map_err(invalid)?,
+                )
+            }
+            _ => None,
+        };
         if action["kind"] == "contract_binding" {
-            if let RequestedExpiry::Until(until) = requested_expiry {
+            if let Some(binding) = resolved_work_binding {
+                let issued = issue_standing_work_access(&policy, record, binding.clone())?;
+                record.result = json!({
+                    "permission_changed": true,
+                    "lifetime": "work",
+                    "work_binding": binding,
+                    "issued_access": issued,
+                });
+                crate::edit_native_policy(state, true, |source| {
+                    if !check_saved(state, source, record)? {
+                        record.status = "superseded".into();
+                        record.result = Value::Null;
+                        return Ok(((), source.to_owned()));
+                    }
+                    let (mut document, context) = crate::policy::parse_toml_for_edit(source).map_err(unavailable)?;
+                    let agent = action["agent"].as_str().ok_or_else(|| invalid("agent unavailable"))?;
+                    document["agents"][agent]["binding_grants"][&record.approval_id] =
+                        toml_edit::value(serde_json::to_string(&issued).map_err(unavailable)?);
+                    save_receipt(&mut document, record)?;
+                    Ok(((), crate::policy::restore_large_toml_integers(&document.to_string(), &context)))
+                }).map_err(|_| invalid("work-scoped binding could not be confirmed; inspect the canonical decision before retrying"))?;
+                if record.status == "superseded" {
+                    return Ok(());
+                }
+                record.status = "approved".into(); changed = true;
+                return Ok(());
+            }
+            if let RequestedLifetime::Until(until) = requested_lifetime {
                 let expires_str = format_utc_expiry(until)?;
                 let issued = issue_standing_timed_access(&policy, record, expires_str.clone())?;
                 record.result = json!({
@@ -2086,20 +2271,33 @@ fn resolve_as_with_expiry(
                 Some("run") => crate::grants::GrantScope::Remembered,
                 _ => crate::grants::GrantScope::from_admin_lifetime(&json!(record.option))?,
             };
-            let grant_expiry = match (scope, requested_expiry, record.option.as_deref()) {
-                (crate::grants::GrantScope::Once, RequestedExpiry::Until(_), _) => {
+            let grant_expiry = match (scope, &requested_lifetime, resolved_work_binding, record.option.as_deref()) {
+                (crate::grants::GrantScope::Once, RequestedLifetime::Until(_), _, _) => {
                     return Err(invalid(
                         "custom expiry is not supported with one-time route grants",
                     ));
                 }
-                (_, RequestedExpiry::Until(until), _) => crate::grants::GrantExpiry::Until(until),
-                (crate::grants::GrantScope::Remembered, RequestedExpiry::Never, _) => {
+                (crate::grants::GrantScope::Once, RequestedLifetime::ForWork(_), _, _) => {
+                    return Err(invalid(
+                        "work-scoped lifetime is not supported with one-time route grants",
+                    ));
+                }
+                (crate::grants::GrantScope::Remembered, RequestedLifetime::ForWork(_), Some(binding), _) => {
+                    crate::grants::GrantExpiry::ForWork(binding)
+                }
+                (_, RequestedLifetime::ForWork(_), _, _) => {
+                    return Err(invalid(
+                        "work-scoped route grants require a remembered grant option",
+                    ));
+                }
+                (_, RequestedLifetime::Until(until), _, _) => crate::grants::GrantExpiry::Until(*until),
+                (crate::grants::GrantScope::Remembered, RequestedLifetime::Never, _, _) => {
                     crate::grants::GrantExpiry::Permanent
                 }
-                (crate::grants::GrantScope::Remembered, RequestedExpiry::Default, Some("remembered")) => {
+                (crate::grants::GrantScope::Remembered, RequestedLifetime::Default, _, Some("remembered")) => {
                     crate::grants::GrantExpiry::Permanent
                 }
-                (_, RequestedExpiry::Never, _) => {
+                (_, RequestedLifetime::Never, _, _) => {
                     return Err(invalid("only remembered route grants can have no expiry"));
                 }
                 _ => crate::grants::GrantExpiry::DefaultTtl,
@@ -2124,13 +2322,16 @@ fn resolve_as_with_expiry(
             return Ok(());
         }
         if !matches!(action["kind"].as_str(), Some("network_allow" | "credential_allow" | "service_authorize")) { return Err(invalid("approval action is not supported")); }
-        let timed_expiry_str = match requested_expiry {
-            RequestedExpiry::Until(until) => Some(format_utc_expiry(until)?),
-            RequestedExpiry::Default | RequestedExpiry::Never => None,
+        let timed_expiry_str = match requested_lifetime {
+            RequestedLifetime::Until(until) => Some(format_utc_expiry(until)?),
+            RequestedLifetime::Default | RequestedLifetime::Never | RequestedLifetime::ForWork(_) => None,
         };
-        record.result = match &timed_expiry_str {
-            Some(expires_str) => json!({"permission_changed":true,"lifetime":"timed","expires_at":expires_str}),
-            None => json!({"permission_changed":true,"lifetime":"persistent"}),
+        record.result = if let Some(binding) = &resolved_work_binding {
+            json!({"permission_changed":true,"lifetime":"work","work_binding":binding})
+        } else if let Some(expires_str) = &timed_expiry_str {
+            json!({"permission_changed":true,"lifetime":"timed","expires_at":expires_str})
+        } else {
+            json!({"permission_changed":true,"lifetime":"persistent"})
         };
         crate::edit_native_policy(state, true, |source| {
             if !check_saved(state, source, record)? {
@@ -2143,18 +2344,30 @@ fn resolve_as_with_expiry(
             if action["kind"] == "network_allow" {
                 let scope = super::NetworkScope::new(action["host"].as_str().unwrap_or(""),
                     action["agent"].as_str(), action["port"].as_u64().and_then(|port| u16::try_from(port).ok()))?;
-                let hosts = super::hosts_table(&mut document, &scope)?;
-                let entry = hosts.entry(&scope.destination()).or_insert(toml_edit::Item::Value(
-                    toml_edit::Value::InlineTable(toml_edit::InlineTable::new())));
-                let fields = entry.as_table_like_mut().ok_or_else(|| invalid("host entry must be a table"))?;
-                fields.insert("egress", toml_edit::value("allow"));
-                if let Some(expires_str) = &timed_expiry_str {
-                    fields.insert("expires", toml_edit::value(expires_str.as_str()));
+                if let Some(binding) = &resolved_work_binding {
+                    let agent = action["agent"]
+                        .as_str()
+                        .filter(|agent| !agent.is_empty())
+                        .ok_or_else(|| invalid("agent unavailable"))?;
+                    let issued = issue_standing_work_access(&policy, record, binding.clone())?;
+                    document["agents"][agent]["network_grants"][&record.approval_id] =
+                        toml_edit::value(serde_json::to_string(&issued).map_err(unavailable)?);
+                    record.result["issued_access"] = json!(issued);
+                    record.result["scope"] = json!(scope);
                 } else {
-                    fields.remove("expires");
+                    let hosts = super::hosts_table(&mut document, &scope)?;
+                    let entry = hosts.entry(&scope.destination()).or_insert(toml_edit::Item::Value(
+                        toml_edit::Value::InlineTable(toml_edit::InlineTable::new())));
+                    let fields = entry.as_table_like_mut().ok_or_else(|| invalid("host entry must be a table"))?;
+                    fields.insert("egress", toml_edit::value("allow"));
+                    if let Some(expires_str) = &timed_expiry_str {
+                        fields.insert("expires", toml_edit::value(expires_str.as_str()));
+                    } else {
+                        fields.remove("expires");
+                    }
+                    fields.insert("approval_id", toml_edit::value(&record.approval_id));
+                    record.result["scope"] = json!(scope);
                 }
-                fields.insert("approval_id", toml_edit::value(&record.approval_id));
-                record.result["scope"] = json!(scope);
             } else if action["kind"] == "credential_allow" {
                 let agent = action["agent"]
                     .as_str()
@@ -2162,7 +2375,16 @@ fn resolve_as_with_expiry(
                     .ok_or_else(|| invalid("agent unavailable"))?;
                 let host = action["host"].as_str().ok_or_else(|| invalid("credential destination unavailable"))?;
                 let fingerprints: Vec<String> = serde_json::from_value(action["credentials"].clone()).map_err(unavailable)?;
-                if let Some(expires_str) = &timed_expiry_str {
+                if let Some(binding) = &resolved_work_binding {
+                    let issued = issue_standing_work_access(&policy, record, binding.clone())?;
+                    document["agents"][agent]["credential_grants"][&record.approval_id] =
+                        toml_edit::value(serde_json::to_string(&issued).map_err(unavailable)?);
+                    record.result["agent"] = json!(agent);
+                    record.result["issued_access"] = json!(issued);
+                    record.result["fingerprints"] = json!(fingerprints);
+                    record.result["host"] = json!(host);
+                    record.result["permission_count"] = json!(fingerprints.len());
+                } else if let Some(expires_str) = &timed_expiry_str {
                     let issued = issue_standing_timed_access(&policy, record, expires_str.clone())?;
                     document["agents"][agent]["credential_grants"][&record.approval_id] =
                         toml_edit::value(serde_json::to_string(&issued).map_err(unavailable)?);
@@ -2195,10 +2417,20 @@ fn resolve_as_with_expiry(
                 if !credential.is_empty() {
                     document["agents"][agent]["services"][service]["token"] = toml_edit::value(credential);
                 } else if let Some(fields) = document["agents"][agent]["services"][service].as_table_like_mut() { fields.remove("token"); }
-                if let Some(expires_str) = &timed_expiry_str {
+                if let Some(binding) = &resolved_work_binding {
+                    document["agents"][agent]["services"][service]["work_binding"] =
+                        toml_edit::Item::Value(work_binding_toml_value(binding));
+                    if let Some(fields) = document["agents"][agent]["services"][service].as_table_like_mut() {
+                        fields.remove("expires_at");
+                    }
+                } else if let Some(expires_str) = &timed_expiry_str {
                     document["agents"][agent]["services"][service]["expires_at"] = toml_edit::value(expires_str.as_str());
+                    if let Some(fields) = document["agents"][agent]["services"][service].as_table_like_mut() {
+                        fields.remove("work_binding");
+                    }
                 } else if let Some(fields) = document["agents"][agent]["services"][service].as_table_like_mut() {
                     fields.remove("expires_at");
+                    fields.remove("work_binding");
                 }
                 if let Some(endpoints) = action["endpoints"].as_object() {
                     for endpoint in endpoints.values() {

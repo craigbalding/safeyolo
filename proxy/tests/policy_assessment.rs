@@ -519,6 +519,7 @@ fn whole_allowed_gateway_scope_combines_candidate_and_existing_temporary_authori
             .format(&time::format_description::well_known::Rfc3339)
             .unwrap(),
         delegated: None,
+        work_binding: None,
     };
     let report = assess(
         &snapshot,

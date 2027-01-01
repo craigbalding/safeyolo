@@ -732,6 +732,7 @@ impl Policy {
                         host_centric,
                         registry,
                         timestamps,
+                        list_base_dir,
                     )
                     .map_err(|_| invalid("gateway snapshot failed to load"))?,
                 ),
@@ -1231,7 +1232,10 @@ impl Policy {
             consume,
             self.task_evaluation(),
             unavailable,
-            |request| run.is_some_and(|run| self.delegated_network(run, request)),
+            |request| {
+                run.is_some_and(|run| self.delegated_network(run, request))
+                    || self.standing_work_network(request)
+            },
         )
     }
 
@@ -1259,7 +1263,7 @@ impl Policy {
             effective_agent,
             || {
                 run.is_some_and(|run| self.delegated_credential(run, request))
-                    || self.standing_timed_credential(effective_agent, request)
+                    || self.standing_credential(effective_agent, request)
             },
         )
     }

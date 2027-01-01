@@ -51,16 +51,24 @@ fn message(state: &str, fields: &[(&str, &str)]) -> String {
 enum ApprovalMode {
     RiskyRoute {
         presets: Vec<CalendarPreset>,
+        active_work: Vec<safeyolo_proxy::coord_rooms::work::ActiveWorkItem>,
     },
     TimedOrAlways {
         presets: Vec<CalendarPreset>,
         base_option: Option<String>,
         credentials: Vec<String>,
+        active_work: Vec<safeyolo_proxy::coord_rooms::work::ActiveWorkItem>,
     },
     Fixed {
         option_id: Option<String>,
         label: String,
     },
+}
+
+fn active_work_items(view: &Value) -> Vec<safeyolo_proxy::coord_rooms::work::ActiveWorkItem> {
+    view.get("active_work")
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+        .unwrap_or_default()
 }
 
 fn available_options(view: &Value) -> Vec<&Value> {
@@ -75,6 +83,7 @@ fn available_options(view: &Value) -> Vec<&Value> {
 fn approval_mode(view: &Value, now_local: OffsetDateTime) -> ApprovalMode {
     let kind = view["action"]["kind"].as_str().unwrap_or("");
     let available = available_options(view);
+    let active_work = active_work_items(view);
 
     if kind == "gateway_route" {
         let has_once = available.iter().any(|opt| opt["id"] == "once");
@@ -82,6 +91,7 @@ fn approval_mode(view: &Value, now_local: OffsetDateTime) -> ApprovalMode {
         if has_once && has_remembered {
             return ApprovalMode::RiskyRoute {
                 presets: presets_for(now_local, true, WorkHours::default()),
+                active_work,
             };
         }
         if has_remembered {
@@ -89,6 +99,7 @@ fn approval_mode(view: &Value, now_local: OffsetDateTime) -> ApprovalMode {
                 presets: presets_for(now_local, false, WorkHours::default()),
                 base_option: Some("remembered".into()),
                 credentials: Vec::new(),
+                active_work,
             };
         }
         if has_once {
@@ -123,6 +134,7 @@ fn approval_mode(view: &Value, now_local: OffsetDateTime) -> ApprovalMode {
                 presets: presets_for(now_local, false, WorkHours::default()),
                 base_option,
                 credentials,
+                active_work,
             };
         }
     }
@@ -216,6 +228,16 @@ pub(super) fn render_readonly_card(view: &Value) -> String {
     safeyolo_proxy::operator_output::render_decision_tier1(&record)
 }
 
+fn work_action_label(
+    active_work: &[safeyolo_proxy::coord_rooms::work::ActiveWorkItem],
+) -> Option<String> {
+    match active_work {
+        [] => None,
+        [single] => Some(format!("[w] For work {}", safe(&single.short_label))),
+        many => Some(format!("[w] For work... ({} active)", many.len())),
+    }
+}
+
 fn render_interactive_card(
     view: &Value,
     number: Option<usize>,
@@ -231,31 +253,31 @@ fn render_interactive_card(
     let mode = approval_mode(view, now_local);
     output.push('\n');
     match &mode {
-        ApprovalMode::RiskyRoute { presets } => {
-            let line1 = presets
-                .iter()
-                .map(|p| format!("[{}] {}", p.key, p.label))
-                .collect::<Vec<_>>()
-                .join("   ");
-            writeln!(output, "  {line1}").unwrap();
-            writeln!(
-                output,
-                "  [t] Other...   [r] Reject   [d] Details   [l] Later   [q] Quit"
-            )
-            .unwrap();
+        ApprovalMode::RiskyRoute {
+            presets,
+            active_work,
         }
-        ApprovalMode::TimedOrAlways { presets, .. } => {
+        | ApprovalMode::TimedOrAlways {
+            presets,
+            active_work,
+            ..
+        } => {
             let line1 = presets
                 .iter()
                 .map(|p| format!("[{}] {}", p.key, p.label))
                 .collect::<Vec<_>>()
                 .join("   ");
             writeln!(output, "  {line1}").unwrap();
-            writeln!(
-                output,
-                "  [t] Other...   [r] Reject   [d] Details   [l] Later   [q] Quit"
-            )
-            .unwrap();
+            if let Some(work_label) = work_action_label(active_work) {
+                writeln!(output, "  {work_label}   [t] Other...").unwrap();
+                writeln!(output, "  [r] Reject   [d] Details   [l] Later   [q] Quit").unwrap();
+            } else {
+                writeln!(
+                    output,
+                    "  [t] Other...   [r] Reject   [d] Details   [l] Later   [q] Quit"
+                )
+                .unwrap();
+            }
         }
         ApprovalMode::Fixed { label, .. } => {
             writeln!(
@@ -285,8 +307,13 @@ fn queue_item_label(view: &Value) -> String {
 
 fn invalid_message(mode: &ApprovalMode) -> String {
     let choices = match mode {
-        ApprovalMode::RiskyRoute { .. } | ApprovalMode::TimedOrAlways { .. } => {
-            "1, 2, 3, a, t (or a duration like 2h/1d), r, d, l or q"
+        ApprovalMode::RiskyRoute { active_work, .. }
+        | ApprovalMode::TimedOrAlways { active_work, .. } => {
+            if active_work.is_empty() {
+                "1, 2, 3, a, t (or a duration like 2h/1d), r, d, l or q"
+            } else {
+                "1, 2, 3, a, w, t (or a duration like 2h/1d), r, d, l or q"
+            }
         }
         ApprovalMode::Fixed { .. } => "a, r, d, l or q",
     };
@@ -582,10 +609,54 @@ fn details(
     }
 }
 
+fn pick_work_item(
+    items: &[safeyolo_proxy::coord_rooms::work::ActiveWorkItem],
+    editor: &mut DefaultEditor,
+) -> Result<Option<String>, Error> {
+    if let [single] = items {
+        return Ok(Some(single.work_id.clone()));
+    }
+    println!("Select active Coord work item:");
+    for (idx, item) in items.iter().enumerate() {
+        println!(
+            "  {}  {} ({})  {}",
+            idx + 1,
+            safe(&item.short_label),
+            safe(&item.state),
+            safe(&item.title)
+        );
+    }
+    loop {
+        let Some(answer) = line(editor, "Work item [number, or Enter to cancel]: ")? else {
+            return Ok(None);
+        };
+        if answer.is_empty() || answer == "q" {
+            return Ok(None);
+        }
+        if let Ok(index) = answer.parse::<usize>()
+            && let Some(selected) = index.checked_sub(1).and_then(|i| items.get(i))
+        {
+            return Ok(Some(selected.work_id.clone()));
+        }
+        if let Some(selected) = items.iter().find(|item| {
+            item.work_id.eq_ignore_ascii_case(&answer)
+                || item.short_label.eq_ignore_ascii_case(&answer)
+                || item
+                    .short_label
+                    .trim_start_matches('#')
+                    .eq_ignore_ascii_case(&answer)
+        }) {
+            return Ok(Some(selected.work_id.clone()));
+        }
+        println!("Enter a displayed work item number or ID, or press Enter to cancel.");
+    }
+}
+
 struct PlannedDecision {
     decision: &'static str,
     option: Option<String>,
     expires_at: Option<String>,
+    work_id: Option<String>,
 }
 
 fn resolve_preset_decision(
@@ -599,16 +670,19 @@ fn resolve_preset_decision(
                 decision: "approve",
                 option: Some("once".into()),
                 expires_at: None,
+                work_id: None,
             })),
             PresetKind::Until(target) => Ok(Some(PlannedDecision {
                 decision: "approve",
                 option: Some("remembered".into()),
                 expires_at: Some(format_rfc3339_utc(target).map_err(|e| -> Error { e.into() })?),
+                work_id: None,
             })),
             PresetKind::Always => Ok(Some(PlannedDecision {
                 decision: "approve",
                 option: Some("remembered".into()),
                 expires_at: Some("never".into()),
+                work_id: None,
             })),
         },
         ApprovalMode::TimedOrAlways {
@@ -637,13 +711,61 @@ fn resolve_preset_decision(
                 decision: "approve",
                 option,
                 expires_at,
+                work_id: None,
             }))
         }
         ApprovalMode::Fixed { option_id, .. } => Ok(Some(PlannedDecision {
             decision: "approve",
             option: option_id.clone(),
             expires_at: None,
+            work_id: None,
         })),
+    }
+}
+
+fn resolve_work_decision(
+    mode: &ApprovalMode,
+    editor: &mut DefaultEditor,
+) -> Result<Option<PlannedDecision>, Error> {
+    match mode {
+        ApprovalMode::RiskyRoute { active_work, .. } if !active_work.is_empty() => {
+            let Some(work_id) = pick_work_item(active_work, editor)? else {
+                return Ok(None);
+            };
+            Ok(Some(PlannedDecision {
+                decision: "approve",
+                option: Some("remembered".into()),
+                expires_at: None,
+                work_id: Some(work_id),
+            }))
+        }
+        ApprovalMode::TimedOrAlways {
+            base_option,
+            credentials,
+            active_work,
+            ..
+        } if !active_work.is_empty() => {
+            let Some(work_id) = pick_work_item(active_work, editor)? else {
+                return Ok(None);
+            };
+            let option = if let Some(opt) = base_option {
+                Some(opt.clone())
+            } else if credentials.len() > 1 {
+                match pick_credential(credentials, editor)? {
+                    Some(chosen) => Some(chosen),
+                    None => return Ok(None),
+                }
+            } else {
+                None
+            };
+            Ok(Some(PlannedDecision {
+                decision: "approve",
+                option,
+                expires_at: None,
+                work_id: Some(work_id),
+            }))
+        }
+        _ => Ok(None),
     }
 }
 
@@ -663,6 +785,7 @@ fn resolve_custom_decision(
             decision: "approve",
             option: Some("remembered".into()),
             expires_at,
+            work_id: None,
         })),
         ApprovalMode::TimedOrAlways {
             base_option,
@@ -683,6 +806,7 @@ fn resolve_custom_decision(
                 decision: "approve",
                 option,
                 expires_at,
+                work_id: None,
             }))
         }
         ApprovalMode::Fixed { .. } => Ok(None),
@@ -787,7 +911,23 @@ fn review(
                 decision: "reject",
                 option: None,
                 expires_at: None,
+                work_id: None,
             })
+        } else if answer == "w"
+            && match &mode {
+                ApprovalMode::RiskyRoute { active_work, .. }
+                | ApprovalMode::TimedOrAlways { active_work, .. } => !active_work.is_empty(),
+                ApprovalMode::Fixed { .. } => false,
+            }
+        {
+            match resolve_work_decision(&mode, editor)? {
+                Some(plan) => Some(plan),
+                None => {
+                    print!("{}", message("choice_prompt", &[]));
+                    std::io::stdout().flush()?;
+                    continue;
+                }
+            }
         } else if answer == "t"
             && matches!(
                 mode,
@@ -807,7 +947,8 @@ fn review(
                 }
             }
         } else if let Some(preset) = match &mode {
-            ApprovalMode::RiskyRoute { presets } | ApprovalMode::TimedOrAlways { presets, .. } => {
+            ApprovalMode::RiskyRoute { presets, .. }
+            | ApprovalMode::TimedOrAlways { presets, .. } => {
                 presets.iter().find(|p| p.key == answer).cloned()
             }
             ApprovalMode::Fixed { .. } => None,
@@ -828,6 +969,7 @@ fn review(
                 decision: "approve",
                 option: option_id.clone(),
                 expires_at: None,
+                work_id: None,
             })
         } else if matches!(
             mode,
@@ -875,7 +1017,12 @@ fn review(
             Ok(current)
                 if current["status"] != "pending"
                     || !same_approval_review(&current, &view)
-                    || current["options"] != view["options"] =>
+                    || current["options"] != view["options"]
+                    || planned.work_id.as_deref().is_some_and(|wid| {
+                        !active_work_items(&current)
+                            .iter()
+                            .any(|item| item.work_id == wid)
+                    }) =>
             {
                 needs_review = true;
                 println!("{}", message("stale", &[("number", &number.to_string())]));
@@ -884,13 +1031,14 @@ fn review(
                 needs_review = true;
                 println!("{}", message("current_unavailable", &[]));
             }
-            Ok(_) => match handle.block_on(resolve_preview_with_expiry(
+            Ok(_) => match handle.block_on(resolve_preview_with_lifetime(
                 config,
                 &view,
                 planned.decision,
                 None,
                 planned.option.as_deref(),
                 planned.expires_at.as_deref(),
+                planned.work_id.as_deref(),
             )) {
                 Ok(outcome) if matches!(outcome["status"].as_str(), Some("stale" | "pending")) => {
                     needs_review = true;
@@ -1332,7 +1480,7 @@ mod tests {
             ]
         });
         let mode = approval_mode(&view, monday_morning());
-        let ApprovalMode::RiskyRoute { presets } = mode else {
+        let ApprovalMode::RiskyRoute { presets, .. } = mode else {
             panic!("expected RiskyRoute mode");
         };
         let keys: Vec<&str> = presets.iter().map(|p| p.key).collect();
@@ -1367,7 +1515,7 @@ mod tests {
             panic!("expected TimedOrAlways mode");
         };
         assert_eq!(base_option.as_deref(), Some("persistent"));
-        safeyolo_operator_output::install();
+        ensure_output_installed();
         let card = render_interactive_card(&view, Some(1), monday_morning());
         assert!(
             !card.to_ascii_lowercase().contains("all agents"),
@@ -1469,5 +1617,76 @@ mod tests {
         assert_eq!(pending.numbered[&1]["status"], "stale");
         assert!(pending.single_unhydrated_policy_change().is_none());
         assert!(pending.draw().is_empty());
+    }
+
+    fn ensure_output_installed() {
+        static INIT: std::sync::Once = std::sync::Once::new();
+        INIT.call_once(|| {
+            safeyolo_operator_output::install();
+        });
+    }
+
+    #[test]
+    fn watch_card_surfaces_work_option_only_when_agent_has_active_work() {
+        ensure_output_installed();
+        let base_view = json!({
+            "approval_id": "apr-work-1",
+            "status": "pending",
+            "agent": "alice",
+            "approval": {"target": "example.com"},
+            "action": {"kind": "network_allow", "host": "example.com", "port": 443, "network_action": "connect"},
+            "options": [
+                {"id": "persistent", "status": "available", "effect": "Allow"},
+                {"id": "run", "status": "available", "effect": "Run"}
+            ]
+        });
+        let without_work = render_interactive_card(&base_view, Some(1), monday_morning());
+        assert!(!without_work.contains("[w]"), "{without_work}");
+        assert!(
+            !invalid_message(&approval_mode(&base_view, monday_morning())).contains(" w,"),
+            "invalid choices should omit w when no active work exists"
+        );
+
+        let mut single_work = base_view.clone();
+        single_work["active_work"] = json!([{
+            "work_id": "work-0123456789abcdef0123456789abcdef",
+            "room_id": "rm-1",
+            "title": "Fix login redirect",
+            "external_ref": "https://github.com/craigbalding/safeyolo/issues/42",
+            "state": "claimed",
+            "claim_generation": 1,
+            "short_label": "#42"
+        }]);
+        let with_one = render_interactive_card(&single_work, Some(1), monday_morning());
+        assert!(
+            with_one.contains("[w] For work #42"),
+            "expected [w] For work #42 in:\n{with_one}"
+        );
+        assert!(
+            !with_one.contains("work-0123456789abcdef0123456789abcdef"),
+            "Tier-1 card must not leak raw 32-char work UUID:\n{with_one}"
+        );
+        assert!(
+            invalid_message(&approval_mode(&single_work, monday_morning())).contains("w,"),
+            "invalid choices should advertise w when active work exists"
+        );
+
+        let mut two_works = single_work.clone();
+        two_works["active_work"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "work_id": "work-fedcba9876543210fedcba9876543210",
+                "room_id": "rm-1",
+                "title": "Write tests",
+                "state": "open",
+                "claim_generation": 0,
+                "short_label": "#fedcba98"
+            }));
+        let with_two = render_interactive_card(&two_works, Some(1), monday_morning());
+        assert!(
+            with_two.contains("[w] For work... (2 active)"),
+            "expected multi-work picker label in:\n{with_two}"
+        );
     }
 }

@@ -729,6 +729,8 @@ pub struct IssuedAccess {
     pub action: Value,
     pub expires_at: Option<String>,
     pub option: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_binding: Option<crate::coord_rooms::work::WorkBinding>,
 }
 
 impl IssuedAccess {
@@ -855,9 +857,26 @@ impl IssuedAccess {
             && self.reviewer.peer_epoch.is_none()
             && self.option == "timed"
             && self.expires_at.is_some()
+            && self.work_binding.is_none()
             && matches!(
                 self.action["kind"].as_str(),
                 Some("credential_allow" | "contract_binding")
+            )
+    }
+
+    pub(crate) fn is_standing_work(&self) -> bool {
+        self.delegation.is_empty()
+            && self.reviewer.name == "operator"
+            && self.reviewer.agent_id == "operator"
+            && self.reviewer.instance_id.is_none()
+            && self.reviewer.peer_epoch.is_none()
+            && self.option == "work"
+            && self.work_binding.is_some()
+            && matches!(
+                self.action["kind"].as_str(),
+                Some(
+                    "network_allow" | "credential_allow" | "contract_binding" | "service_authorize"
+                )
             )
     }
 
@@ -865,8 +884,14 @@ impl IssuedAccess {
         if self.validate().is_err()
             || (!crate::operator_actions::diagnostic_lifetime::standing_action(&self.action)
                 && !self.is_standing_timed()
+                && !self.is_standing_work()
                 && !self.beneficiary.current(policy))
             || !self.source_applicable(policy)
+        {
+            return false;
+        }
+        if let Some(binding) = &self.work_binding
+            && !binding.is_active(policy)
         {
             return false;
         }
@@ -962,6 +987,30 @@ impl Policy {
                     && grant.active(self)
             })
     }
+    pub(crate) fn standing_work_network(&self, request: super::NetworkRequest<'_>) -> bool {
+        let Some(agent) = request.agent else {
+            return false;
+        };
+        let Some(agent_id) = self.evidence_agent_id(agent) else {
+            return false;
+        };
+        let expected_action = if request.method.eq_ignore_ascii_case("CONNECT") {
+            "connect"
+        } else {
+            "request"
+        };
+        self.issued_access(agent, "network_grants")
+            .iter()
+            .any(|grant| {
+                grant.is_standing_work()
+                    && grant.beneficiary.agent == agent
+                    && grant.beneficiary.agent_id == agent_id
+                    && grant.action["host"] == request.host
+                    && grant.action["port"].as_u64() == request.port.map(u64::from)
+                    && grant.action["network_action"] == expected_action
+                    && grant.active(self)
+            })
+    }
     pub(crate) fn delegated_credential(
         &self,
         run: &AgentRun,
@@ -982,7 +1031,7 @@ impl Policy {
                     && grant.active(self)
             })
     }
-    pub(crate) fn standing_timed_credential(
+    pub(crate) fn standing_credential(
         &self,
         agent: Option<&str>,
         request: super::CredentialRequest<'_>,
@@ -996,7 +1045,7 @@ impl Policy {
         self.issued_access(agent, "credential_grants")
             .iter()
             .any(|grant| {
-                grant.is_standing_timed()
+                (grant.is_standing_timed() || grant.is_standing_work())
                     && grant.beneficiary.agent == agent
                     && grant.beneficiary.agent_id == agent_id
                     && grant.action["host"] == request.destination
@@ -1120,18 +1169,29 @@ impl IssuedAccess {
             _ => return Err(invalid("unsupported issued permission type")),
         };
         let standing_timed = self.is_standing_timed();
+        let standing_work = self.is_standing_work();
+        let standing_operator = standing_timed || standing_work;
+        if let Some(binding) = &self.work_binding
+            && (!standing_work
+                || binding.validate().is_err()
+                || binding.agent_id != self.beneficiary.agent_id)
+        {
+            return Err(invalid(
+                "issued permission has invalid or mismatched work binding",
+            ));
+        }
         if self
             .action
             .as_object()
             .is_none_or(|fields| fields.keys().any(|key| !allowed.contains(&key.as_str())))
             || self.action["agent"] != self.beneficiary.agent
             || self.action["agent_id"] != self.beneficiary.agent_id
-            || (!standing_timed
+            || (!standing_operator
                 && serde_json::from_value::<AgentRun>(self.action["run"].clone())
                     .ok()
                     .as_ref()
                     != Some(&self.beneficiary))
-            || (standing_timed
+            || (standing_operator
                 && !self.action["run"].is_null()
                 && serde_json::from_value::<AgentRun>(self.action["run"].clone())
                     .ok()
@@ -1147,7 +1207,7 @@ impl IssuedAccess {
             || !crate::approvals::pending::valid_id(&self.approval_id)
             || self.policy_revision.len() != 64
             || !(matches!(self.option.as_str(), "run" | "delegated_once")
-                || standing_timed
+                || standing_operator
                 || (kind == "operator_action" && self.option == "once")
                 || (crate::operator_actions::diagnostic_action(&self.action["action_id"])
                     && matches!(

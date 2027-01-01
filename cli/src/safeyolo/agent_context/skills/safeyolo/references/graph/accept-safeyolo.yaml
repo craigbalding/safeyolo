@@ -672,7 +672,7 @@ nodes:
         - path: proxy/src/peer_support/audit_delivery.rs
           sha256: efc36731cf0d1751e85534ac8a53f1b7fdd4ce97d4b23fb20a7e0ee794d402cf
         - path: proxy/src/peer_support/authority.rs
-          sha256: b432cf897d43e46da9aa495a576cf3d5cb857518e90cd813d2b8a9fb804ab49e
+          sha256: 6d68e20a0cced4e7d56523af0b08e762f4fc8713952843e37a5a19a024418ee1
         - path: proxy/src/peer_support/authority/collection.rs
           sha256: 3bf2a2bbd17bc15811299e94fd348b42f828d13b53b0cb629d69d55d77840f5f
         - path: proxy/src/peer_support/authority/graph.rs
@@ -680,7 +680,7 @@ nodes:
         - path: proxy/src/peer_support/authority/graph_tests.rs
           sha256: 7803851ecbfdbc4720f3e434d33ddd2395a0527a962e894a61d8c77ad18b06e8
         - path: proxy/src/policy/authority.rs
-          sha256: 5f405670b1c2ae015edb7a74146300fb1d289cf61a1efc67b88183017a98a80b
+          sha256: 40c93e67e11f5088b477ace635e95ccc9d3aaf12ca529b2235a77ef18e6659ee
         - path: proxy/tests/native_coord/federation/support_authority.rs
           sha256: e6f3c33c56035f94025943e75d570a54bb06d18485529706c7c534172d0f3051
         - path: proxy/tests/native_coord/federation/support_audit.rs
@@ -718,7 +718,7 @@ nodes:
         - path: proxy/tests/native_coord/federation/guided.rs
           sha256: c5455947cec17a8fd0671444fb6106dbb6af397c7e7106670935c8619111dafc
         - path: proxy/tests/native_operator_cli/watch.rs
-          sha256: 59bdc5e86967b46411c3548c586c1f0fad8d8c7e7a69115d51e365d3f46d814a
+          sha256: 536a0467c1e08b209aecd4fe9313a6264422518ded540c78be93c785913a2d1b
         - path: proxy/tests/support/operator_pty.rs
           sha256: 23f744ba76d7b23007d33fcdd43a2dddae772298a262b1a43345cc90e055219a
         - path: proxy/tests/native_operator_cli.rs
@@ -770,7 +770,7 @@ nodes:
         - path: proxy/src/coord_rooms/work/attestation_tests.rs
           sha256: 4b8d33df9784a52df351592276e464387a1fa11ac91f189f13fd1b61968e8c27
         - path: proxy/src/coord_rooms/work.rs
-          sha256: 5630b0c46f6682efcadebd95a3deeee89079e90e06196403953dc8895bf948a0
+          sha256: 05f902f5ffaa2345429fa637b52b8e8cd4be496f9370304e19579fc668e4b678
         - path: proxy/src/factory/work.rs
           sha256: d93a7f65454a152e2e065b0252bbc54c4290e94dd5ec200f18aeff8333415201
         - path: proxy/src/coord_rooms/work/factory_policy.rs

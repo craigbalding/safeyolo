@@ -12,6 +12,8 @@ struct Resolution {
     expected_selection_revision: Option<String>,
     #[serde(default)]
     expires_at: Option<String>,
+    #[serde(default)]
+    work_id: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -169,7 +171,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         let result = if let Some(input) = selected {
             network_action::share_reads(&state, &writer, &id, &input.helper, &input.helper_id)
         } else if let Some(input) = resolution {
-            match pending::resolve_with_expiry(&state, &writer, &id, input.decision, input.option.as_deref(), input.expected_selection_revision.as_deref(), input.expires_at.as_deref()) {
+            match pending::resolve_with_lifetime(&state, &writer, &id, input.decision, input.option.as_deref(), input.expected_selection_revision.as_deref(), input.expires_at.as_deref(), input.work_id.as_deref()) {
                 Ok(Some(result)) => Ok(result),
                 Ok(None) if id.starts_with("apr-") => Ok((404, json!({"error":"approval unavailable"}))),
                 Ok(None) => Ok((404, json!({"error":"durable approval unavailable; make a new request or use explicit policy controls"}))),

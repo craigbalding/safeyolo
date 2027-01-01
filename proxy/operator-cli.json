@@ -6976,7 +6976,7 @@
     },
     {
       "path": "approvals approve",
-      "args": "ID [--option ID] [--until TIME] [--agent NAME] [--json]",
+      "args": "ID [--option ID] [--until TIME | --for-work WORK_ID] [--agent NAME] [--json]",
       "purpose": "Approve a pending request.",
       "options": [
         [
@@ -6995,6 +6995,13 @@
         ],
         [
           [
+            "--for-work"
+          ],
+          "WORK_ID",
+          "Bind the grant to an active native Coord Work item assigned to the agent; ends automatically when that work completes or is cancelled."
+        ],
+        [
+          [
             "--agent",
             "-a"
           ],
@@ -7003,7 +7010,7 @@
         ]
       ],
       "aliases": [],
-      "effects": "Get the ID from approvals list. Run approvals show ID to review the requested permission and consequences.\n\nUse --until TIME to set a finite local expiry (for example 2h, eod, fri 5pm, or sunday night) or --until never for standing access.",
+      "effects": "Get the ID from approvals list. Run approvals show ID to review the requested permission and consequences.\n\nUse --until TIME to set a finite local expiry (for example 2h, eod, fri 5pm, or sunday night), --until never for standing access, or --for-work WORK_ID to tie the grant to an active assigned Coord Work item.",
       "example": "approvals approve APPROVAL_ID --agent work",
       "json": true,
       "handler": "ApprovalsApprove",

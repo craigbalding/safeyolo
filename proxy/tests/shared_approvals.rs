@@ -1385,3 +1385,261 @@ async fn conflicting_network_audit_actions_cannot_replace_host_owned_pending_aut
     assert!(!fixture.source().contains("different.example"));
     fixture.stop().await;
 }
+
+#[tokio::test]
+async fn work_item_scoped_network_grant_allows_active_use_and_revokes_on_completion_cancellation_and_reassignment()
+ {
+    use safeyolo_proxy::coord_rooms::{
+        self,
+        work::{Actor, Mutation, mutate, subjects::Principal},
+    };
+
+    let fixture = Fixture::new().await;
+    coord_rooms::bootstrap(fixture.root.path()).unwrap();
+    let mut conn = coord_rooms::open(fixture.root.path()).unwrap();
+    conn.execute("INSERT INTO rooms VALUES('rm-dev','dev',0)", [])
+        .unwrap();
+    for agent_id in [WORKER_ID, HELPER_ID] {
+        conn.execute(
+            "INSERT INTO memberships(room_id,principal_kind,principal_id,permissions,granted_at) VALUES('rm-dev','agent',?1,'send,receive',1)",
+            [agent_id],
+        )
+        .unwrap();
+    }
+
+    let create_and_claim = |conn: &mut _, title: &str, ext: Option<&str>| {
+        let created = mutate(
+            None,
+            conn,
+            "dev",
+            Actor::Operator,
+            Mutation::Create {
+                title: title.into(),
+                external_ref: ext.map(str::to_owned),
+                assignee: Some(Principal {
+                    kind: "agent".into(),
+                    id: WORKER_ID.into(),
+                }),
+                factory: None,
+            },
+            None,
+        )
+        .unwrap()["work"]
+            .clone();
+        mutate(
+            None,
+            conn,
+            "dev",
+            Actor::Agent(WORKER_ID),
+            serde_json::from_value(json!({
+                "action": "claim",
+                "work_id": created["work_id"],
+                "expected_version": created["version"],
+                "expected_generation": created["claim_generation"],
+            }))
+            .unwrap(),
+            None,
+        )
+        .unwrap()["work"]
+            .clone()
+    };
+
+    // 1. Active use and immediate revocation upon Work completion.
+    let work_done = create_and_claim(
+        &mut conn,
+        "Work-scoped network access",
+        Some("https://github.com/craigbalding/safeyolo/issues/2285"),
+    );
+    let wid_done = work_done["work_id"].as_str().unwrap().to_owned();
+
+    let blocked = fixture.network("worker", fixture.address).await;
+    assert_eq!(blocked.status, 428);
+    let req_id = blocked.id();
+    let pending_view = fixture
+        .admin("GET", &format!("/admin/approvals/{req_id}"), None)
+        .await
+        .json();
+    let approval_id = pending_view["approval_id"].as_str().unwrap().to_owned();
+    assert_eq!(pending_view["active_work"][0]["work_id"], wid_done);
+    assert_eq!(pending_view["active_work"][0]["short_label"], "#2285");
+
+    // Mutually exclusive expires_at + work_id is rejected.
+    let conflict = fixture
+        .admin(
+            "POST",
+            &format!("/admin/approvals/{approval_id}"),
+            Some(json!({
+                "decision": "approve",
+                "option": "persistent",
+                "expires_at": "never",
+                "work_id": wid_done,
+            })),
+        )
+        .await;
+    assert_eq!(conflict.status, 409);
+
+    // Approve bound to the active work item.
+    let approved = fixture
+        .admin(
+            "POST",
+            &format!("/admin/approvals/{approval_id}"),
+            Some(json!({
+                "decision": "approve",
+                "option": "persistent",
+                "work_id": wid_done,
+            })),
+        )
+        .await;
+    assert_eq!(approved.status, 200, "{}", approved.json());
+    let approved_view = approved.json();
+    assert_eq!(approved_view["status"], "approved");
+    assert_eq!(approved_view["result"]["lifetime"], "work");
+    assert_eq!(approved_view["result"]["work_binding"]["work_id"], wid_done);
+    assert_eq!(approved_view["grant_active"], true);
+
+    // While active, worker traffic succeeds; peer helper remains blocked (428).
+    let origin = fixture.origin.clone();
+    let responder = tokio::spawn(async move {
+        let (mut stream, _) = origin.accept().await.unwrap();
+        let mut buf = [0u8; 512];
+        let _ = stream.read(&mut buf).await;
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .await
+            .unwrap();
+    });
+    let allowed = fixture.network("worker", fixture.address).await;
+    responder.await.unwrap();
+    assert_eq!(allowed.status, 200);
+    assert_eq!(fixture.network("helper", fixture.address).await.status, 428);
+
+    // Complete the bound Work item: authority ends immediately without policy reload.
+    mutate(
+        None,
+        &mut conn,
+        "dev",
+        Actor::Agent(WORKER_ID),
+        serde_json::from_value(json!({
+            "action": "complete",
+            "work_id": wid_done,
+            "expected_version": work_done["version"],
+            "expected_generation": work_done["claim_generation"],
+            "short_result": "finished",
+        }))
+        .unwrap(),
+        None,
+    )
+    .unwrap();
+    let after_done = fixture.network("worker", fixture.address).await;
+    assert_eq!(after_done.status, 428);
+    let shown_after_done = fixture
+        .admin("GET", &format!("/admin/approvals/{approval_id}"), None)
+        .await
+        .json();
+    assert_eq!(shown_after_done["grant_active"], false);
+
+    // Binding a new approval to a completed work item fails closed (409).
+    let new_req_id = after_done.id();
+    let reject_done_bind = fixture
+        .admin(
+            "POST",
+            &format!("/admin/approvals/{new_req_id}"),
+            Some(json!({
+                "decision": "approve",
+                "option": "persistent",
+                "work_id": wid_done,
+            })),
+        )
+        .await;
+    assert_eq!(reject_done_bind.status, 409);
+
+    // 2. Cancellation revokes immediately.
+    let work_cancel = create_and_claim(&mut conn, "Cancel revocation", None);
+    let wid_cancel = work_cancel["work_id"].as_str().unwrap().to_owned();
+    let approved_cancel = fixture
+        .admin(
+            "POST",
+            &format!("/admin/approvals/{new_req_id}"),
+            Some(json!({
+                "decision": "approve",
+                "option": "persistent",
+                "work_id": wid_cancel,
+            })),
+        )
+        .await;
+    assert_eq!(approved_cancel.status, 200, "{}", approved_cancel.json());
+
+    let origin = fixture.origin.clone();
+    let responder = tokio::spawn(async move {
+        let (mut stream, _) = origin.accept().await.unwrap();
+        let mut buf = [0u8; 512];
+        let _ = stream.read(&mut buf).await;
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .await
+            .unwrap();
+    });
+    assert_eq!(fixture.network("worker", fixture.address).await.status, 200);
+    responder.await.unwrap();
+
+    mutate(
+        None,
+        &mut conn,
+        "dev",
+        Actor::Operator,
+        serde_json::from_value(json!({
+            "action": "cancel",
+            "work_id": wid_cancel,
+            "expected_version": work_cancel["version"],
+            "expected_generation": work_cancel["claim_generation"],
+            "reason": "no longer needed",
+        }))
+        .unwrap(),
+        None,
+    )
+    .unwrap();
+    let after_cancel = fixture.network("worker", fixture.address).await;
+    assert_eq!(after_cancel.status, 428);
+
+    // 3. Reassignment to helper revokes worker's grant immediately.
+    let work_reassign = create_and_claim(&mut conn, "Reassign revocation", None);
+    let wid_reassign = work_reassign["work_id"].as_str().unwrap().to_owned();
+    let approved_reassign = fixture
+        .admin(
+            "POST",
+            &format!("/admin/approvals/{}", after_cancel.id()),
+            Some(json!({
+                "decision": "approve",
+                "option": "persistent",
+                "work_id": wid_reassign,
+            })),
+        )
+        .await;
+    assert_eq!(
+        approved_reassign.status,
+        200,
+        "{}",
+        approved_reassign.json()
+    );
+
+    mutate(
+        None,
+        &mut conn,
+        "dev",
+        Actor::Operator,
+        serde_json::from_value(json!({
+            "action": "reassign",
+            "work_id": wid_reassign,
+            "expected_version": work_reassign["version"],
+            "expected_generation": work_reassign["claim_generation"],
+            "agent_id": HELPER_ID,
+        }))
+        .unwrap(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(fixture.network("worker", fixture.address).await.status, 428);
+    assert_eq!(fixture.network("helper", fixture.address).await.status, 428);
+
+    fixture.stop().await;
+}

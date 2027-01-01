@@ -16,7 +16,7 @@ use safeyolo_proxy::{
     Error, host_platform, native_client, native_config,
     operator_views::{
         DecisionUnconfirmed, admin, configured_agents, encoded, publication_summary,
-        resolve_preview, resolve_preview_with_expiry, safe, selected_agent, show_evidence_fields,
+        resolve_preview, resolve_preview_with_lifetime, safe, selected_agent, show_evidence_fields,
         text,
     },
 };
@@ -195,6 +195,7 @@ struct Options {
     reason: Option<String>,
     option: Option<String>,
     until: Option<String>,
+    for_work: Option<String>,
     delegation: Option<String>,
     files: Vec<PathBuf>,
     capture: Option<PathBuf>,
@@ -226,10 +227,10 @@ impl Options {
                 }
                 "--agent" | "-a" | "--factory" | "--helper" | "--filter" | "--lines" | "--tail"
                 | "-n" | "--offset" | "--socket" | "--token-file" | "--reason" | "--test"
-                | "--intent" | "--role" | "--expect" | "--option" | "--until" | "--delegation"
-                | "--file" | "--instance" | "--runtime" | "--sandbox-run" | "--capture"
-                | "--home" | "--since" | "--initiator" | "--event" | "-e" | "--request-id"
-                | "-r" | "--severity" => {
+                | "--intent" | "--role" | "--expect" | "--option" | "--until" | "--for-work"
+                | "--delegation" | "--file" | "--instance" | "--runtime" | "--sandbox-run"
+                | "--capture" | "--home" | "--since" | "--initiator" | "--event" | "-e"
+                | "--request-id" | "-r" | "--severity" => {
                     let value = args
                         .next()
                         .ok_or_else(|| format!("{arg} requires a value"))?;
@@ -257,6 +258,7 @@ impl Options {
                         "--reason" => options.reason = Some(value.clone()),
                         "--option" => options.option = Some(value.clone()),
                         "--until" => options.until = Some(value.clone()),
+                        "--for-work" => options.for_work = Some(value.clone()),
                         "--delegation" => options.delegation = Some(value.clone()),
                         "--file" => options.files.push(value.into()),
                         "--capture" => options.capture = Some(value.into()),
@@ -539,7 +541,7 @@ pub(crate) async fn resolve(
     decision: &str,
     agent: Option<&str>,
 ) -> Result<Value, Error> {
-    resolve_with_option(root, id, decision, agent, None, None, false).await
+    resolve_with_option(root, id, decision, agent, None, None, None, false).await
 }
 
 fn default_option_for_until(preview: &Value) -> Option<String> {
@@ -560,6 +562,7 @@ fn default_option_for_until(preview: &Value) -> Option<String> {
     (candidates.len() == 1).then(|| candidates[0].to_owned())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn resolve_with_option(
     root: &Path,
     id: &str,
@@ -567,10 +570,29 @@ async fn resolve_with_option(
     agent: Option<&str>,
     option: Option<&str>,
     until: Option<&str>,
+    for_work: Option<&str>,
     json_mode: bool,
 ) -> Result<Value, Error> {
+    if until.is_some() && for_work.is_some() {
+        return Err("Specify either --until or --for-work, not both.".into());
+    }
     let preview = approval(root, id, agent).await?;
-    let (expires_at, chosen_option) = if let Some(raw_until) = until {
+    let (expires_at, work_id, chosen_option) = if let Some(raw_work) = for_work {
+        if decision != "approve" {
+            return Err("--for-work applies only to approvals approve".into());
+        }
+        let trimmed = raw_work.trim();
+        if trimmed.is_empty() {
+            return Err("--for-work requires a Coord work ID".into());
+        }
+        if !json_mode {
+            println!("Lifetime: while Coord work {} is active", safe(trimmed));
+        }
+        let opt = option
+            .map(str::to_owned)
+            .or_else(|| default_option_for_until(&preview));
+        (None, Some(trimmed.to_owned()), opt)
+    } else if let Some(raw_until) = until {
         if decision != "approve" {
             return Err("--until applies only to approvals approve".into());
         }
@@ -602,17 +624,18 @@ async fn resolve_with_option(
         let opt = option
             .map(str::to_owned)
             .or_else(|| default_option_for_until(&preview));
-        (Some(expires), opt)
+        (Some(expires), None, opt)
     } else {
-        (None, option.map(str::to_owned))
+        (None, None, option.map(str::to_owned))
     };
-    let resolved = resolve_preview_with_expiry(
+    let resolved = resolve_preview_with_lifetime(
         root,
         &preview,
         decision,
         agent,
         chosen_option.as_deref(),
         expires_at.as_deref(),
+        work_id.as_deref(),
     )
     .await?;
     if matches!(
@@ -1904,6 +1927,7 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
                         options.agent.as_deref(),
                         options.option.as_deref(),
                         options.until.as_deref(),
+                        options.for_work.as_deref(),
                         options.json,
                     )
                     .await?

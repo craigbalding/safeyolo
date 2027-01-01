@@ -107,6 +107,19 @@ pub async fn resolve_preview_with_expiry(
     option: Option<&str>,
     expires_at: Option<&str>,
 ) -> Result<Value, Error> {
+    resolve_preview_with_lifetime(root, inspected, decision, agent, option, expires_at, None).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn resolve_preview_with_lifetime(
+    root: &Path,
+    inspected: &Value,
+    decision: &str,
+    agent: Option<&str>,
+    option: Option<&str>,
+    expires_at: Option<&str>,
+    work_id: Option<&str>,
+) -> Result<Value, Error> {
     let id = inspected
         .get("approval_id")
         .unwrap_or(&inspected["request_id"])
@@ -153,6 +166,9 @@ pub async fn resolve_preview_with_expiry(
     }
     if let Some(expires_at) = expires_at {
         input["expires_at"] = json!(expires_at);
+    }
+    if let Some(work_id) = work_id {
+        input["work_id"] = json!(work_id);
     }
     let result = if inspected["action"]["kind"] == "operator_action" {
         native_client::admin(

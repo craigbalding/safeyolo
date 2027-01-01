@@ -3800,6 +3800,7 @@ where
                                     path: risky_path,
                                 },
                                 time::OffsetDateTime::now_utc(),
+                                Some(policy),
                                 identity.current_agent_run().map(|run| {
                                     (
                                         policy,

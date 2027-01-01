@@ -518,6 +518,7 @@ fn assert_gateway_generation(runtime: &Runtime) {
                     path,
                 },
                 time::OffsetDateTime::now_utc(),
+                runtime.policy.as_deref(),
                 None,
             )
             .unwrap();
@@ -658,6 +659,7 @@ async fn gateway_readers_keep_policy_and_grants_together_through_activation_relo
                 path: "/old",
             },
             time::OffsetDateTime::now_utc(),
+            current.policy.as_deref(),
             None,
         )
         .unwrap()

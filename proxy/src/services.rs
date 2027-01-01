@@ -672,6 +672,7 @@ pub struct GatewaySnapshot {
     token_issue: Option<GatewayCompatibility>,
     canonical_timestamps: TimestampPaths,
     token_timestamps: Vec<TokenTimestamps>,
+    coord_db_path: Option<std::path::PathBuf>,
 }
 #[derive(Clone, Copy, Default)]
 struct TokenTimestamps {
@@ -729,6 +730,10 @@ impl GatewaySnapshot {
                         .get("expires_at")
                         .and_then(Value::as_str)
                         .is_none_or(|exp| !crate::policy::delegation::expired(Some(exp)))
+                    && entry.get("work_binding").is_none_or(|raw| {
+                        serde_json::from_value::<crate::coord_rooms::work::WorkBinding>(raw.clone())
+                            .is_ok_and(|binding| binding.is_active(policy))
+                    })
                     && entry.get("delegated").is_none_or(|encoded| {
                         encoded.as_str().is_some_and(|encoded| {
                             serde_json::from_str::<crate::policy::delegation::IssuedAccess>(encoded)
@@ -736,6 +741,21 @@ impl GatewaySnapshot {
                         })
                     })
             })
+    }
+
+    fn token_work_binding_active(&self, token_key: &str) -> bool {
+        let Some(raw) = self.canonical["token_map"][token_key]
+            .get("work_binding")
+            .filter(|value| !value.is_null())
+        else {
+            return true;
+        };
+        let Some(db_path) = &self.coord_db_path else {
+            return false;
+        };
+        serde_json::from_value::<crate::coord_rooms::work::WorkBinding>(raw.clone())
+            .ok()
+            .is_some_and(|binding| binding.is_active_at_db(db_path, crate::coord_rooms::now()))
     }
 
     /// Consume the same normalized, expiry-pruned and list-expanded document as
@@ -746,13 +766,20 @@ impl GatewaySnapshot {
         host_centric: bool,
         registry: Option<Arc<Registry>>,
     ) -> Result<Self, Error> {
-        Self::from_typed_document(document, host_centric, registry, &TimestampPaths::default())
+        Self::from_typed_document(
+            document,
+            host_centric,
+            registry,
+            &TimestampPaths::default(),
+            None,
+        )
     }
     pub(crate) fn from_typed_document(
         document: &Map<String, Value>,
         host_centric: bool,
         registry: Option<Arc<Registry>>,
         timestamps: &TimestampPaths,
+        base_dir: Option<&Path>,
     ) -> Result<Self, Error> {
         let (canonical, canonical_timestamps) = if host_centric {
             compile_gateway_document(document, timestamps)?
@@ -797,6 +824,8 @@ impl GatewaySnapshot {
             token_issue: None,
             canonical_timestamps,
             token_timestamps: Vec::new(),
+            coord_db_path: base_dir
+                .map(crate::coord_rooms::work::grant_binding::coord_db_path_for_root),
         };
         let gateway = snapshot
             .canonical
@@ -1048,6 +1077,7 @@ impl GatewaySnapshot {
                     && !self.canonical["token_map"][binding.token.expose_secret()]["expires_at"]
                         .as_str()
                         .is_some_and(|exp| crate::policy::delegation::expired(Some(exp)))
+                    && self.token_work_binding_active(binding.token.expose_secret())
             })
     }
 
@@ -1081,6 +1111,7 @@ impl GatewaySnapshot {
                     && !self.canonical["token_map"][binding.token.expose_secret()]["expires_at"]
                         .as_str()
                         .is_some_and(|exp| crate::policy::delegation::expired(Some(exp)))
+                    && self.token_work_binding_active(binding.token.expose_secret())
             })
             .map(|(binding, _)| binding.token.clone())
     }
@@ -1171,6 +1202,7 @@ impl GatewaySnapshot {
             if self.canonical["token_map"][binding.token.expose_secret()]["expires_at"]
                 .as_str()
                 .is_some_and(|exp| crate::policy::delegation::expired(Some(exp)))
+                || !self.token_work_binding_active(binding.token.expose_secret())
             {
                 continue;
             }
@@ -1384,6 +1416,22 @@ impl GatewaySnapshot {
         {
             return denied(403, "SERVICE_AUTHORIZATION_EXPIRED_OR_OUT_OF_SCOPE");
         }
+        if let Some(token) = extracted_token.as_ref()
+            && let Some(raw_binding) = self.canonical["token_map"][token.expose_secret()]
+                .get("work_binding")
+                .filter(|value| !value.is_null())
+        {
+            let active = serde_json::from_value::<crate::coord_rooms::work::WorkBinding>(
+                raw_binding.clone(),
+            )
+            .ok()
+            .is_some_and(|binding| {
+                matches!(request.route_mode, RouteMode::CompiledPolicy(policy) if binding.is_active(policy))
+            });
+            if !active {
+                return denied(403, "SERVICE_AUTHORIZATION_EXPIRED_OR_OUT_OF_SCOPE");
+            }
+        }
         let issued = extracted_token
             .and_then(|token| {
                 self.canonical["token_map"][token.expose_secret()]["delegated"].as_str()
@@ -1529,11 +1577,23 @@ impl GatewaySnapshot {
                             && entry.get("delegated").is_none()
                         {
                             saw_matching = true;
-                            if !entry
+                            let time_ok = !entry
                                 .get("expires_at")
                                 .and_then(Value::as_str)
-                                .is_some_and(|exp| crate::policy::delegation::expired(Some(exp)))
-                            {
+                                .is_some_and(|exp| crate::policy::delegation::expired(Some(exp)));
+                            let work_ok = entry
+                                .get("work_binding")
+                                .filter(|value| !value.is_null())
+                                .is_none_or(|raw| {
+                                    serde_json::from_value::<crate::coord_rooms::work::WorkBinding>(
+                                        raw.clone(),
+                                    )
+                                    .ok()
+                                    .is_some_and(|binding| {
+                                        matches!(request.route_mode, RouteMode::CompiledPolicy(policy) if binding.is_active(policy))
+                                    })
+                                });
+                            if time_ok && work_ok {
                                 any_active = true;
                                 break;
                             }
@@ -1918,6 +1978,13 @@ fn compile_gateway_document(
                                 binding.insert("expires_at".into(), "invalid".into());
                             }
                         }
+                    }
+                    if let Some(raw_binding) = config
+                        .as_object()
+                        .and_then(|fields| fields.get("work_binding"))
+                        .filter(|value| !value.is_null())
+                    {
+                        binding.insert("work_binding".into(), raw_binding.clone());
                     }
                     tokens
                         .0
