@@ -58,6 +58,7 @@ enum ApprovalMode {
         base_option: Option<String>,
         credentials: Vec<String>,
         active_work: Vec<safeyolo_proxy::coord_rooms::work::ActiveWorkItem>,
+        has_bind_only: bool,
     },
     Fixed {
         option_id: Option<String>,
@@ -100,6 +101,7 @@ fn approval_mode(view: &Value, now_local: OffsetDateTime) -> ApprovalMode {
                 base_option: Some("remembered".into()),
                 credentials: Vec::new(),
                 active_work,
+                has_bind_only: false,
             };
         }
         if has_once {
@@ -114,6 +116,8 @@ fn approval_mode(view: &Value, now_local: OffsetDateTime) -> ApprovalMode {
         kind,
         "network_allow" | "credential_allow" | "contract_binding" | "service_authorize"
     ) {
+        let has_bind_only =
+            kind == "contract_binding" && available.iter().any(|opt| opt["id"] == "bind_only");
         let credentials: Vec<String> = available
             .iter()
             .filter_map(|opt| opt["id"].as_str())
@@ -126,7 +130,7 @@ fn approval_mode(view: &Value, now_local: OffsetDateTime) -> ApprovalMode {
             available
                 .iter()
                 .filter_map(|opt| opt["id"].as_str())
-                .find(|id| !matches!(*id, "run" | "delegated_once"))
+                .find(|id| !matches!(*id, "run" | "delegated_once" | "bind_only"))
                 .map(str::to_owned)
         };
         if base_option.is_some() || !credentials.is_empty() {
@@ -135,6 +139,7 @@ fn approval_mode(view: &Value, now_local: OffsetDateTime) -> ApprovalMode {
                 base_option,
                 credentials,
                 active_work,
+                has_bind_only,
             };
         }
     }
@@ -256,11 +261,6 @@ fn render_interactive_card(
         ApprovalMode::RiskyRoute {
             presets,
             active_work,
-        }
-        | ApprovalMode::TimedOrAlways {
-            presets,
-            active_work,
-            ..
         } => {
             let line1 = presets
                 .iter()
@@ -270,6 +270,37 @@ fn render_interactive_card(
             writeln!(output, "  {line1}").unwrap();
             if let Some(work_label) = work_action_label(active_work) {
                 writeln!(output, "  {work_label}   [t] Other...").unwrap();
+                writeln!(output, "  [r] Reject   [d] Details   [l] Later   [q] Quit").unwrap();
+            } else {
+                writeln!(
+                    output,
+                    "  [t] Other...   [r] Reject   [d] Details   [l] Later   [q] Quit"
+                )
+                .unwrap();
+            }
+        }
+        ApprovalMode::TimedOrAlways {
+            presets,
+            active_work,
+            has_bind_only,
+            ..
+        } => {
+            let line1 = presets
+                .iter()
+                .map(|p| format!("[{}] {}", p.key, p.label))
+                .collect::<Vec<_>>()
+                .join("   ");
+            writeln!(output, "  {line1}").unwrap();
+            let mut extra = Vec::new();
+            if let Some(work_label) = work_action_label(active_work) {
+                extra.push(work_label);
+            }
+            if *has_bind_only {
+                extra.push("[b] Bind only".into());
+            }
+            extra.push("[t] Other...".into());
+            if extra.len() > 1 {
+                writeln!(output, "  {}", extra.join("   ")).unwrap();
                 writeln!(output, "  [r] Reject   [d] Details   [l] Later   [q] Quit").unwrap();
             } else {
                 writeln!(
@@ -307,14 +338,23 @@ fn queue_item_label(view: &Value) -> String {
 
 fn invalid_message(mode: &ApprovalMode) -> String {
     let choices = match mode {
-        ApprovalMode::RiskyRoute { active_work, .. }
-        | ApprovalMode::TimedOrAlways { active_work, .. } => {
+        ApprovalMode::RiskyRoute { active_work, .. } => {
             if active_work.is_empty() {
                 "1, 2, 3, a, t (or a duration like 2h/1d), r, d, l or q"
             } else {
                 "1, 2, 3, a, w, t (or a duration like 2h/1d), r, d, l or q"
             }
         }
+        ApprovalMode::TimedOrAlways {
+            active_work,
+            has_bind_only,
+            ..
+        } => match (!active_work.is_empty(), *has_bind_only) {
+            (false, false) => "1, 2, 3, a, t (or a duration like 2h/1d), r, d, l or q",
+            (true, false) => "1, 2, 3, a, w, t (or a duration like 2h/1d), r, d, l or q",
+            (false, true) => "1, 2, 3, a, b, t (or a duration like 2h/1d), r, d, l or q",
+            (true, true) => "1, 2, 3, a, w, b, t (or a duration like 2h/1d), r, d, l or q",
+        },
         ApprovalMode::Fixed { .. } => "a, r, d, l or q",
     };
     message("invalid", &[("choices", choices)])
@@ -914,6 +954,21 @@ fn review(
             Some(PlannedDecision {
                 decision: "reject",
                 option: None,
+                expires_at: None,
+                work_id: None,
+            })
+        } else if answer == "b"
+            && matches!(
+                &mode,
+                ApprovalMode::TimedOrAlways {
+                    has_bind_only: true,
+                    ..
+                }
+            )
+        {
+            Some(PlannedDecision {
+                decision: "approve",
+                option: Some("bind_only".into()),
                 expires_at: None,
                 work_id: None,
             })
@@ -1691,6 +1746,35 @@ mod tests {
         assert!(
             with_two.contains("[w] For work... (2 active)"),
             "expected multi-work picker label in:\n{with_two}"
+        );
+    }
+
+    #[test]
+    fn watch_card_surfaces_bind_only_for_contract_binding_with_credentials() {
+        ensure_output_installed();
+        let view = json!({
+            "approval_id": "apr-bind-1",
+            "status": "pending",
+            "agent": "alice",
+            "approval": {"target": "github"},
+            "action": {
+                "kind": "contract_binding",
+                "service": "github",
+                "capability": "publish_candidate"
+            },
+            "options": [
+                {"id": "bind_credential:gh-pat", "status": "available", "effect": "Bind and authorize"},
+                {"id": "bind_only", "status": "available", "effect": "Save binding only"}
+            ]
+        });
+        let card = render_interactive_card(&view, Some(1), monday_morning());
+        assert!(
+            card.contains("[b] Bind only"),
+            "expected [b] Bind only action in:\n{card}"
+        );
+        assert!(
+            invalid_message(&approval_mode(&view, monday_morning())).contains("b,"),
+            "invalid choices should advertise b when bind_only option exists"
         );
     }
 }

@@ -442,6 +442,7 @@ fn direct_service_permissions_for_agent(
     };
     let mut out = Vec::new();
     let mut seen_caps = BTreeSet::new();
+    let mut candidate_caps: Vec<(&str, &str)> = Vec::new();
     for token in snapshot
         .tokens()
         .iter()
@@ -450,12 +451,32 @@ fn direct_service_permissions_for_agent(
         let Some(service_name) = token.service.as_str() else {
             continue;
         };
-        let Some(cap_name) = token.capability.as_str() else {
-            continue;
-        };
-        if !snapshot.token_is_active(policy, agent_name, service_name, cap_name) {
-            continue;
+        for cap_name in token.capabilities() {
+            if snapshot.token_is_active(policy, agent_name, service_name, cap_name) {
+                candidate_caps.push((service_name, cap_name));
+            }
         }
+        let standing = snapshot.canonical_gateway()["token_map"][token.token.expose_secret()]
+            .get("delegated")
+            .is_none();
+        if standing
+            && token
+                .capability
+                .as_str()
+                .is_some_and(|cap| snapshot.token_is_active(policy, agent_name, service_name, cap))
+        {
+            for (cb, issued) in snapshot.delegated_contracts() {
+                if cb.agent == agent_name
+                    && cb.service == service_name
+                    && issued.action["authorize_capability"] == true
+                    && issued.active(policy)
+                {
+                    candidate_caps.push((cb.service.as_str(), cb.capability.as_str()));
+                }
+            }
+        }
+    }
+    for (service_name, cap_name) in candidate_caps {
         if !seen_caps.insert((service_name.to_owned(), cap_name.to_owned())) {
             continue;
         }

@@ -298,9 +298,18 @@ pub async fn bind_agent_request(
             .gateway()
             .map(|gateway| gateway.agent_authorized_capabilities(agent, service))
             .unwrap_or_default();
+        let standing_ephemeral = policy
+            .gateway()
+            .is_some_and(|gateway| gateway.service_entry_is_ephemeral(agent, service));
         let already_authorized = authorized_caps
             .iter()
             .any(|existing| existing == capability);
+        let existing_cred = policy
+            .service_credential(agent, service)
+            .unwrap_or_default();
+        let can_reuse_standing = !authorized_caps.is_empty()
+            && !standing_ephemeral
+            && (!definition.requires_credential(cap) || !existing_cred.is_empty());
         let run_opt = super::run_option(
             "Use the submitted exact contract values and selected operations only for the current worker run, while its recorded authority and definitions remain current. Service authorization, credentials, network policy and risky-route checks remain separate. Independent operator bindings remain.",
         );
@@ -316,10 +325,7 @@ pub async fn bind_agent_request(
                 },
                 run_opt,
             ]
-        } else if !authorized_caps.is_empty() {
-            let existing_cred = policy
-                .service_credential(agent, service)
-                .unwrap_or_default();
+        } else if can_reuse_standing {
             let mut params = json!({
                 "authorize_capability": true,
                 "credential": existing_cred,
@@ -422,8 +428,13 @@ pub async fn bind_agent_request(
                 }
             }
             opts.sort_by(|a, b| a.id.cmp(&b.id));
+            let bind_only_id = if opts.is_empty() {
+                "persistent"
+            } else {
+                "bind_only"
+            };
             opts.push(OptionScope {
-                id: "persistent".into(),
+                id: bind_only_id.into(),
                 effect: format!(
                     "Save the selected contract values for {agent} on {service}/{capability} until explicitly replaced or removed. This does not authorize the service or approve risky routes."
                 ),

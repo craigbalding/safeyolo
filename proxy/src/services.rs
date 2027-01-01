@@ -178,8 +178,31 @@ pub fn existing_service_capabilities(
     caps
 }
 
+/// True if `[agents.<agent>.services.<service>]` in a mutable `policy.toml`
+/// document carries a timed (`expires_at`) or work-scoped (`work_binding`) lifetime.
+pub fn service_entry_is_ephemeral(
+    document: &toml_edit::DocumentMut,
+    agent: &str,
+    service: &str,
+) -> bool {
+    document
+        .get("agents")
+        .and_then(toml_edit::Item::as_table_like)
+        .and_then(|agents| agents.get(agent))
+        .and_then(toml_edit::Item::as_table_like)
+        .and_then(|agent_tbl| agent_tbl.get("services"))
+        .and_then(toml_edit::Item::as_table_like)
+        .and_then(|services| services.get(service))
+        .and_then(toml_edit::Item::as_table_like)
+        .is_some_and(|entry| {
+            entry.get("expires_at").is_some() || entry.get("work_binding").is_some()
+        })
+}
+
 /// Add `capability` to `[agents.<agent>.services.<service>]`, preserving any
-/// existing capabilities on that service entry and binding endpoints/host.
+/// existing standing (non-ephemeral) capabilities on that service entry and
+/// binding endpoints/host. Ephemeral/expired entries are replaced cleanly so
+/// expired capabilities are never resurrected and stale expiries are never inherited.
 #[allow(clippy::too_many_arguments)]
 pub fn add_service_capability_to_document(
     document: &mut toml_edit::DocumentMut,
@@ -191,7 +214,12 @@ pub fn add_service_capability_to_document(
     host: &str,
     endpoints: Option<&Map<String, Value>>,
 ) -> Result<Vec<String>, Error> {
-    let mut caps = existing_service_capabilities(document, agent, service);
+    let ephemeral = service_entry_is_ephemeral(document, agent, service);
+    let mut caps = if ephemeral {
+        Vec::new()
+    } else {
+        existing_service_capabilities(document, agent, service)
+    };
     if !caps.iter().any(|existing| existing == capability) {
         caps.push(capability.to_owned());
     }
@@ -210,6 +238,15 @@ pub fn add_service_capability_to_document(
     } else if let Some(fields) = document["agents"][agent]["services"][service].as_table_like_mut()
     {
         fields.remove("capabilities");
+    }
+    if ephemeral
+        && let Some(fields) = document["agents"][agent]["services"][service].as_table_like_mut()
+    {
+        fields.remove("expires_at");
+        fields.remove("work_binding");
+        if credential.is_empty() {
+            fields.remove("token");
+        }
     }
     let has_account = document["agents"][agent]["services"][service]
         .as_table_like()
@@ -855,7 +892,8 @@ impl GatewaySnapshot {
         })
     }
 
-    /// All currently active non-expired capabilities authorized for `(agent, service)`.
+    /// All currently active non-expired standing capabilities authorized for `(agent, service)`.
+    /// Delegated run-scoped `service_grants` tokens are excluded.
     pub fn agent_authorized_capabilities(&self, agent: &str, service: &str) -> Vec<String> {
         let mut caps = Vec::new();
         for binding in self
@@ -864,9 +902,11 @@ impl GatewaySnapshot {
             .filter(|b| b.agent == agent && b.service == service)
         {
             let key = binding.token.expose_secret();
-            if self.canonical["token_map"][key]["expires_at"]
-                .as_str()
-                .is_some_and(|exp| crate::policy::delegation::expired(Some(exp)))
+            let entry = &self.canonical["token_map"][key];
+            if entry.get("delegated").is_some()
+                || entry["expires_at"]
+                    .as_str()
+                    .is_some_and(|exp| crate::policy::delegation::expired(Some(exp)))
                 || !self.token_work_binding_active(key)
             {
                 continue;
@@ -878,6 +918,23 @@ impl GatewaySnapshot {
             }
         }
         caps
+    }
+
+    /// True if `(agent, service)` has an active standing token carrying a timed
+    /// (`expires_at`) or work-scoped (`work_binding`) lifetime.
+    pub fn service_entry_is_ephemeral(&self, agent: &str, service: &str) -> bool {
+        self.tokens
+            .iter()
+            .filter(|b| b.agent == agent && b.service == service)
+            .any(|binding| {
+                let entry = &self.canonical["token_map"][binding.token.expose_secret()];
+                entry.get("delegated").is_none()
+                    && (entry
+                        .get("expires_at")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| !s.is_empty())
+                        || entry.get("work_binding").is_some_and(|v| !v.is_null()))
+            })
     }
 
     pub(crate) fn token_is_active(
@@ -912,19 +969,26 @@ impl GatewaySnapshot {
             })
     }
 
-    fn token_work_binding_active(&self, token_key: &str) -> bool {
+    pub(crate) fn work_binding_is_active(
+        &self,
+        binding: &crate::coord_rooms::work::WorkBinding,
+    ) -> bool {
+        let Some(db_path) = &self.coord_db_path else {
+            return false;
+        };
+        binding.is_active_at_db(db_path, crate::coord_rooms::now())
+    }
+
+    pub(crate) fn token_work_binding_active(&self, token_key: &str) -> bool {
         let Some(raw) = self.canonical["token_map"][token_key]
             .get("work_binding")
             .filter(|value| !value.is_null())
         else {
             return true;
         };
-        let Some(db_path) = &self.coord_db_path else {
-            return false;
-        };
         serde_json::from_value::<crate::coord_rooms::work::WorkBinding>(raw.clone())
             .ok()
-            .is_some_and(|binding| binding.is_active_at_db(db_path, crate::coord_rooms::now()))
+            .is_some_and(|binding| self.work_binding_is_active(&binding))
     }
 
     /// Consume the same normalized, expiry-pruned and list-expanded document as
@@ -1256,7 +1320,7 @@ impl GatewaySnapshot {
             })
             .is_some_and(|(binding, typed)| {
                 !typed.capability
-                    && binding.capability == capability
+                    && binding.authorizes_capability(capability)
                     && !self.canonical["token_map"][binding.token.expose_secret()]["expires_at"]
                         .as_str()
                         .is_some_and(|exp| crate::policy::delegation::expired(Some(exp)))
@@ -1290,7 +1354,7 @@ impl GatewaySnapshot {
                     && !typed.capability
                     && binding.agent == agent
                     && binding.service == service
-                    && binding.capability == capability
+                    && binding.authorizes_capability(capability)
                     && !self.canonical["token_map"][binding.token.expose_secret()]["expires_at"]
                         .as_str()
                         .is_some_and(|exp| crate::policy::delegation::expired(Some(exp)))
@@ -1431,6 +1495,10 @@ impl GatewaySnapshot {
                     && cb.service == name
                     && issued.action["authorize_capability"] == true
                     && !crate::policy::delegation::expired(issued.expires_at.as_deref())
+                    && issued
+                        .work_binding
+                        .as_ref()
+                        .is_none_or(|wb| self.work_binding_is_active(wb))
                     && !all_caps.contains(&cb.capability.as_str())
                 {
                     all_caps.push(cb.capability.as_str());
@@ -1508,10 +1576,14 @@ impl GatewaySnapshot {
         let authorized: Vec<_> = visible.0.as_object().ok_or(ServiceViewError::Compatibility)?.iter().map(|(name, binding)| {
             let revision = self.registry.as_ref().and_then(|registry|registry.services.get(name))
                 .map(|definition|crate::approvals::pending::digest(&definition.raw));
-            json!({"service":name,"capability":binding["capability"],"definition_revision":revision,
+            let mut entry = json!({"service":name,"capability":binding["capability"],"definition_revision":revision,
                 "supported":revision.is_some(),"granted":null,"configured_authorization":true,"requestable":true,"prohibited":null,"unavailable":null,
                 "permission_observation":"recorded_binding","readiness_observation":"unknown","effects_observation":"undisclosed",
-                "owner":"GET /gateway/services; current gateway/contract/credential/network checks"})
+                "owner":"GET /gateway/services; current gateway/contract/credential/network checks"});
+            if let Some(caps) = binding.get("capabilities") {
+                entry["capabilities"] = caps.clone();
+            }
+            entry
         }).collect();
         Ok(
             json!({"observation":"current","authorized":authorized,"available":self.available_services(agent),
@@ -1723,26 +1795,33 @@ impl GatewaySnapshot {
                     continue;
                 }
                 let authorizes_extra = authority.action["authorize_capability"] == true;
-                let effective_tokens: Vec<TokenBinding> = self
-                    .tokens
-                    .iter()
-                    .filter(|token| {
-                        token.agent == binding.agent
-                            && token.service == binding.service
-                            && (token.authorizes_capability(&binding.capability)
-                                || authorizes_extra)
-                    })
-                    .map(|token| {
-                        if token.authorizes_capability(&binding.capability) {
-                            token.clone()
-                        } else {
-                            let mut cloned = token.clone();
-                            cloned.capability = Value::String(binding.capability.clone());
-                            cloned.extra_capabilities.clear();
-                            cloned
+                let mut effective_tokens = Vec::new();
+                let mut effective_timestamps = Vec::new();
+                for (token, typed) in self.tokens.iter().zip(&self.token_timestamps) {
+                    if token.agent != binding.agent || token.service != binding.service {
+                        continue;
+                    }
+                    if token.authorizes_capability(&binding.capability) {
+                        effective_tokens.push(token.clone());
+                        effective_timestamps.push(*typed);
+                    } else if authorizes_extra {
+                        let key = token.token.expose_secret();
+                        let entry = &self.canonical["token_map"][key];
+                        if entry.get("delegated").is_some()
+                            || entry["expires_at"]
+                                .as_str()
+                                .is_some_and(|exp| crate::policy::delegation::expired(Some(exp)))
+                            || !self.token_work_binding_active(key)
+                        {
+                            continue;
                         }
-                    })
-                    .collect();
+                        let mut cloned = token.clone();
+                        cloned.capability = Value::String(binding.capability.clone());
+                        cloned.extra_capabilities.clear();
+                        effective_tokens.push(cloned);
+                        effective_timestamps.push(*typed);
+                    }
+                }
                 let routes: Vec<_> = effective_tokens
                     .iter()
                     .flat_map(|token| compile_routes(service, token, std::slice::from_ref(binding)))
@@ -1751,21 +1830,32 @@ impl GatewaySnapshot {
                 // from another binding cannot make this binding's operations
                 // available. Authored rules, task rules and denials remain.
                 let scoped = policy.with_gateway_routes(&routes);
-                let candidate = select_route_inner(
+                let mut candidate = select_route_inner(
                     registry,
                     &hosts,
                     &effective_tokens,
                     std::slice::from_ref(binding),
                     &ContractIssues::default(),
-                    &self.token_timestamps,
+                    &effective_timestamps,
                     GatewayRequest {
                         route_mode: RouteMode::CompiledPolicy(&scoped),
                         ..request
                     },
                 );
-                if matches!(&candidate, GatewayDecision::Selected { credential } if !credential.missing_route_allow && credential.binding_id.as_deref() == Some(binding.binding_id.as_str())
-                    && credential.contract_operation.as_ref().is_some_and(|operation| binding.grantable_operations.contains(operation)))
+                if let GatewayDecision::Selected { credential } = &mut candidate
+                    && !credential.missing_route_allow
+                    && credential.binding_id.as_deref() == Some(binding.binding_id.as_str())
+                    && credential
+                        .contract_operation
+                        .as_ref()
+                        .is_some_and(|operation| binding.grantable_operations.contains(operation))
                 {
+                    if let Some(cred_binding) = authority.action["credential_binding"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                    {
+                        credential.authorization_binding = Some(cred_binding.to_owned());
+                    }
                     decision = candidate;
                     break;
                 }
@@ -1848,46 +1938,60 @@ impl GatewaySnapshot {
         {
             return true;
         }
-        self.tokens
-            .iter()
-            .enumerate()
-            .find(|(index, binding)| {
-                !self
-                    .token_timestamps
-                    .get(*index)
-                    .is_some_and(|typed| typed.token)
-                    && binding.token.expose_secret() == token.expose_secret()
-            })
-            .and_then(|(_, binding)| {
-                registry
-                    .services
-                    .get(binding.service.as_str()?)?
-                    .capabilities
-                    .get(binding.capability.as_str()?)?
-                    .contract
-                    .as_ref()
-            })
-            .and_then(|contract| {
-                contract.match_operation(
-                    request.request.method,
-                    &normalize_path(request.request.target.split('?').next().unwrap_or_default()),
-                )
-            })
-            .is_some_and(|operation| {
-                (["POST", "PUT", "PATCH"].contains(&request.request.method)
-                    && !operation
-                        .request
-                        .transport
-                        .as_ref()
-                        .is_some_and(|transport| {
-                            transport.body_format == crate::contracts::BodyFormat::Opaque
-                        }))
-                    || operation
-                        .request
-                        .transport
-                        .as_ref()
-                        .is_some_and(|transport| transport.require_no_body)
-            })
+        let Some((_, binding)) = self.tokens.iter().enumerate().find(|(index, binding)| {
+            !self
+                .token_timestamps
+                .get(*index)
+                .is_some_and(|typed| typed.token)
+                && binding.token.expose_secret() == token.expose_secret()
+        }) else {
+            return false;
+        };
+        let Some(service_name) = binding.service.as_str() else {
+            return false;
+        };
+        let Some(service) = registry.services.get(service_name) else {
+            return false;
+        };
+        let mut cap_names: Vec<&str> = binding.capabilities();
+        let standing_token = self.canonical["token_map"][binding.token.expose_secret()]
+            .get("delegated")
+            .is_none();
+        if standing_token {
+            for (cb, issued) in &self.delegated_contracts {
+                if binding.agent == cb.agent
+                    && cb.service == service_name
+                    && issued.action["authorize_capability"] == true
+                    && !cap_names.contains(&cb.capability.as_str())
+                {
+                    cap_names.push(cb.capability.as_str());
+                }
+            }
+        }
+        let normalized =
+            normalize_path(request.request.target.split('?').next().unwrap_or_default());
+        cap_names.into_iter().any(|cap_name| {
+            service
+                .capabilities
+                .get(cap_name)
+                .and_then(|cap| cap.contract.as_ref())
+                .and_then(|contract| contract.match_operation(request.request.method, &normalized))
+                .is_some_and(|operation| {
+                    (["POST", "PUT", "PATCH"].contains(&request.request.method)
+                        && !operation
+                            .request
+                            .transport
+                            .as_ref()
+                            .is_some_and(|transport| {
+                                transport.body_format == crate::contracts::BodyFormat::Opaque
+                            }))
+                        || operation
+                            .request
+                            .transport
+                            .as_ref()
+                            .is_some_and(|transport| transport.require_no_body)
+                })
+        })
     }
 }
 
@@ -2133,13 +2237,39 @@ fn compile_gateway_document(
                         ),
                         Value::Object(config) => {
                             let mut cap_list = Vec::new();
-                            if let Some(items) =
-                                config.get("capabilities").and_then(Value::as_array)
-                            {
+                            if let Some(raw_caps) = config.get("capabilities") {
+                                if timestamps.has_under(&[
+                                    "agents",
+                                    agent,
+                                    "services",
+                                    service,
+                                    "capabilities",
+                                ]) {
+                                    return Err(
+                                        "service capabilities must be strings, not timestamps"
+                                            .into(),
+                                    );
+                                }
+                                let Some(items) = raw_caps.as_array() else {
+                                    return Err(
+                                        "service capabilities must be a non-empty list of strings"
+                                            .into(),
+                                    );
+                                };
+                                if items.is_empty() {
+                                    return Err(
+                                        "service capabilities must be a non-empty list of strings"
+                                            .into(),
+                                    );
+                                }
                                 for item in items {
-                                    if let Some(name) = item.as_str().filter(|s| !s.is_empty())
-                                        && !cap_list.iter().any(|existing| existing == name)
-                                    {
+                                    let Some(name) = item.as_str().filter(|s| !s.is_empty()) else {
+                                        return Err(
+                                            "service capabilities entries must be non-empty strings"
+                                                .into(),
+                                        );
+                                    };
+                                    if !cap_list.iter().any(|existing| existing == name) {
                                         cap_list.push(name.to_owned());
                                     }
                                 }
@@ -2778,10 +2908,12 @@ fn select_binding(
     };
     let mut capabilities = vec![primary_capability];
     for extra in &binding.extra_capabilities {
-        if let Some(cap) = service.capabilities.get(extra.as_str())
-            && !capabilities
-                .iter()
-                .any(|existing| existing.name == cap.name)
+        let Some(cap) = service.capabilities.get(extra.as_str()) else {
+            return denied(403, "CAPABILITY_NOT_FOUND");
+        };
+        if !capabilities
+            .iter()
+            .any(|existing| existing.name == cap.name)
         {
             capabilities.push(cap);
         }
@@ -2836,6 +2968,7 @@ fn select_binding(
     let path = git.as_ref().map_or(path, |git| git.path.as_str());
 
     let mut fallback_selected: Option<GatewayDecision> = None;
+    let mut compatibility_denial: Option<GatewayDecision> = None;
     let mut first_denial: Option<GatewayDecision> = None;
     let mut contract_denial: Option<GatewayDecision> = None;
     for capability in &capabilities {
@@ -2864,8 +2997,8 @@ fn select_binding(
                 }
             }
             decision @ GatewayDecision::Compatibility { .. } => {
-                if first_denial.is_none() {
-                    first_denial = Some(decision);
+                if compatibility_denial.is_none() {
+                    compatibility_denial = Some(decision);
                 }
             }
             decision @ GatewayDecision::Deny { .. } => {
@@ -2884,7 +3017,8 @@ fn select_binding(
     if let Some(selected) = fallback_selected {
         return selected;
     }
-    let mut decision = contract_denial
+    let mut decision = compatibility_denial
+        .or(contract_denial)
         .or(first_denial)
         .unwrap_or_else(|| denied(403, "ROUTE_DENIED"));
     if let GatewayDecision::Deny {
@@ -3083,3 +3217,212 @@ fn select_capability_for_binding(
 
 #[cfg(test)]
 mod catalog_tests;
+
+#[cfg(test)]
+mod multi_capability_tests {
+    use super::*;
+    use crate::policy::IssuedAccess;
+
+    fn forge_registry() -> Arc<Registry> {
+        let yaml = r#"
+schema_version: 1
+name: forge
+default_host: api.forge.test
+auth:
+  type: bearer
+  header: Authorization
+  scheme: Bearer
+capabilities:
+  read_repo:
+    routes:
+      - methods: [GET]
+        path: /repos/*/*
+  create_issue:
+    routes:
+      - methods: [POST]
+        path: /repos/*/*/issues
+    contract:
+      template: forge.issue_body.v1
+      bindings:
+        label:
+          type: string
+      operations:
+        - name: create_issue
+          request:
+            method: POST
+            path: /repos/acme/demo/issues
+            body:
+              allow:
+                label:
+                  equals_var: label
+      enforcement:
+        request_shape: enforced
+"#;
+        Arc::new(Registry::from_sources(&[("forge.yaml".into(), yaml.into())], &[]).unwrap())
+    }
+
+    #[test]
+    fn compile_gateway_document_fails_closed_on_malformed_capabilities() {
+        for bad_caps in [json!("read_repo"), json!([]), json!([""]), json!([123])] {
+            let doc = json!({
+                "agents": {
+                    "worker": {
+                        "services": {
+                            "forge": {
+                                "capability": "read_repo",
+                                "capabilities": bad_caps,
+                                "token": "sgw_testtoken",
+                                "credential": "forge-pat"
+                            }
+                        }
+                    }
+                }
+            });
+            let result =
+                compile_gateway_document(doc.as_object().unwrap(), &TimestampPaths::default());
+            let err = match result {
+                Ok(_) => panic!("expected compile_gateway_document error for `{bad_caps}`"),
+                Err(err) => err.to_string(),
+            };
+            assert!(
+                err.contains("capabilities"),
+                "expected capabilities error for `{bad_caps}`, got: {err}"
+            );
+        }
+
+        // Also reject TOML datetime element inside capabilities array via Policy::parse (v2.0).
+        let toml_doc = r#"
+version = "2.0"
+
+[hosts]
+"api.forge.test" = { service = "forge" }
+
+[agents.worker.services.forge]
+capability = "read_repo"
+capabilities = [2027-01-01T00:00:00Z]
+token = "sgw_testtoken"
+credential = "forge-pat"
+"#;
+        assert!(
+            crate::policy::Policy::parse(toml_doc, crate::policy::Format::Toml).is_err(),
+            "Policy::parse must fail closed on TOML datetime in capabilities"
+        );
+    }
+
+    #[test]
+    fn requires_request_body_covers_extra_capabilities_and_delegated_contracts() {
+        let registry = forge_registry();
+
+        // 1. Primary capability is read_repo (no body contract); capabilities array adds create_issue (body contract).
+        let doc_extra = json!({
+            "hosts": {
+                "api.forge.test": {"service": "forge"}
+            },
+            "agents": {
+                "worker": {
+                    "services": {
+                        "forge": {
+                            "capability": "read_repo",
+                            "capabilities": ["read_repo", "create_issue"],
+                            "credential": "forge-pat"
+                        }
+                    }
+                }
+            }
+        });
+        let with_extra = GatewaySnapshot::from_document(
+            doc_extra.as_object().unwrap(),
+            true,
+            Some(registry.clone()),
+        )
+        .unwrap();
+        let extra_token = with_extra.tokens[0].token.expose_secret().to_owned();
+        let extra_headers = vec![("authorization".into(), format!("Bearer {extra_token}"))];
+        let extra_request = GatewayRequest {
+            identity: TrustedIdentity::Agent("worker"),
+            host: "api.forge.test",
+            origin: Some("https://api.forge.test:443"),
+            route_mode: RouteMode::LocalFallback,
+            request: ContractRequest {
+                method: "POST",
+                target: "/repos/acme/demo/issues",
+                headers: &extra_headers,
+                body: b"",
+            },
+        };
+        assert!(
+            with_extra.requires_request_body(&extra_request),
+            "requires_request_body must buffer requests for extra_capabilities contracts"
+        );
+
+        // 2. Primary capability is read_repo only; active delegated_contracts authorizes create_issue.
+        let doc_single = json!({
+            "hosts": {
+                "api.forge.test": {"service": "forge"}
+            },
+            "agents": {
+                "worker": {
+                    "services": {
+                        "forge": {
+                            "capability": "read_repo",
+                            "credential": "forge-pat"
+                        }
+                    }
+                }
+            }
+        });
+        let mut with_delegated =
+            GatewaySnapshot::from_document(doc_single.as_object().unwrap(), true, Some(registry))
+                .unwrap();
+        let single_token = with_delegated.tokens[0].token.expose_secret().to_owned();
+        let single_headers = vec![("authorization".into(), format!("Bearer {single_token}"))];
+        let single_request = GatewayRequest {
+            identity: TrustedIdentity::Agent("worker"),
+            host: "api.forge.test",
+            origin: Some("https://api.forge.test:443"),
+            route_mode: RouteMode::LocalFallback,
+            request: ContractRequest {
+                method: "POST",
+                target: "/repos/acme/demo/issues",
+                headers: &single_headers,
+                body: b"",
+            },
+        };
+        assert!(
+            !with_delegated.requires_request_body(&single_request),
+            "read_repo alone should not require request body buffering"
+        );
+        let delegated_binding = ContractBinding {
+            binding_id: "cb-1".into(),
+            agent: "worker".into(),
+            service: "forge".into(),
+            capability: "create_issue".into(),
+            template: "forge.issue_body.v1".into(),
+            bound_values: json!({"label": "bug"}).as_object().unwrap().clone(),
+            grantable_operations: ["create_issue".into()].into(),
+        };
+        let issued: IssuedAccess = serde_json::from_value(json!({
+            "delegation": "operator-timed",
+            "delegation_revision": "operator-timed",
+            "reviewer": {"name": "operator", "agent_id": "operator"},
+            "beneficiary": {"agent": "worker", "agent_id": "worker", "run_id": "standing"},
+            "approval_id": "apr-test-1",
+            "policy_revision": "rev-1",
+            "expires_at": "2099-01-01T00:00:00Z",
+            "option": "persistent",
+            "action": {
+                "kind": "contract_binding",
+                "agent": "worker",
+                "service": "forge",
+                "capability": "create_issue",
+                "authorize_capability": true
+            }
+        }))
+        .unwrap();
+        with_delegated.delegated_contracts = vec![(delegated_binding, issued)];
+        assert!(
+            with_delegated.requires_request_body(&single_request),
+            "requires_request_body must buffer requests for authorize_capability delegated contracts"
+        );
+    }
+}

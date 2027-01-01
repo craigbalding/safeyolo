@@ -73,6 +73,18 @@ impl Authority {
             None if self.action["kind"] == "gateway_route" => {
                 self.options.iter().find(|option| option.id == "once")
             }
+            None if self.action["kind"] == "contract_binding" => self
+                .options
+                .iter()
+                .find(|option| option.id == "persistent")
+                .or_else(|| {
+                    let creds: Vec<&OptionScope> = self
+                        .options
+                        .iter()
+                        .filter(|option| option.id.starts_with("bind_credential:"))
+                        .collect();
+                    (creds.len() == 1).then(|| creds[0])
+                }),
             None => self.options.iter().find(|option| option.id == "persistent"),
         }
     }
@@ -2191,89 +2203,89 @@ fn resolve_as_with_lifetime(
                 .as_bool()
                 .unwrap_or(false);
             let credential = parameters["credential"].as_str().unwrap_or("");
-            if let Some(binding) = resolved_work_binding {
-                let mut issued = issue_standing_work_access(&policy, record, binding.clone())?;
-                if authorize_capability {
-                    issued.action["authorize_capability"] = json!(true);
-                }
-                record.result = json!({
-                    "permission_changed": true,
-                    "lifetime": "work",
-                    "work_binding": binding,
-                    "issued_access": issued,
-                });
-                if authorize_capability {
-                    record.result["authorized_capability"] = action["capability"].clone();
-                }
-                crate::edit_native_policy(state, true, |source| {
-                    if !check_saved(state, source, record)? {
-                        record.status = "superseded".into();
-                        record.result = Value::Null;
-                        return Ok(((), source.to_owned()));
-                    }
-                    let (mut document, context) = crate::policy::parse_toml_for_edit(source).map_err(unavailable)?;
-                    let agent = action["agent"].as_str().ok_or_else(|| invalid("agent unavailable"))?;
-                    document["agents"][agent]["binding_grants"][&record.approval_id] =
-                        toml_edit::value(serde_json::to_string(&issued).map_err(unavailable)?);
-                    if authorize_capability {
-                        let service = action["service"].as_str().ok_or_else(|| invalid("service unavailable"))?;
-                        let capability = action["capability"].as_str().ok_or_else(|| invalid("capability unavailable"))?;
-                        let host = action["host"].as_str().unwrap_or("");
-                        if crate::services::existing_service_capabilities(&document, agent, service).is_empty() {
-                            crate::services::add_service_capability_to_document(
-                                &mut document,
-                                agent,
-                                service,
-                                capability,
-                                credential,
-                                "agent",
-                                host,
-                                action["endpoints"].as_object(),
-                            )
-                            .map_err(|error| invalid(error.to_string()))?;
-                            document["agents"][agent]["services"][service]["work_binding"] =
-                                toml_edit::Item::Value(work_binding_toml_value(&binding));
-                        }
-                    }
-                    save_receipt(&mut document, record)?;
-                    Ok(((), crate::policy::restore_large_toml_integers(&document.to_string(), &context)))
-                }).map_err(|_| invalid("work-scoped binding could not be confirmed; inspect the canonical decision before retrying"))?;
-                if record.status == "superseded" {
-                    return Ok(());
-                }
-                record.status = "approved".into(); changed = true;
-                return Ok(());
-            }
-            if let RequestedLifetime::Until(until) = requested_lifetime {
+            let ephemeral_binding = if let Some(binding) = resolved_work_binding {
+                let issued = issue_standing_work_access(&policy, record, binding.clone())?;
+                Some((
+                    "work",
+                    issued,
+                    Some(binding),
+                    None,
+                    "work-scoped binding could not be confirmed; inspect the canonical decision before retrying",
+                ))
+            } else if let RequestedLifetime::Until(until) = requested_lifetime {
                 let expires_str = format_utc_expiry(until)?;
-                let mut issued = issue_standing_timed_access(&policy, record, expires_str.clone())?;
+                let issued = issue_standing_timed_access(&policy, record, expires_str.clone())?;
+                Some((
+                    "timed",
+                    issued,
+                    None,
+                    Some(expires_str),
+                    "timed binding could not be confirmed; inspect the canonical decision before retrying",
+                ))
+            } else {
+                None
+            };
+            if let Some((lifetime_label, mut issued, work_binding, expires_str, err_msg)) =
+                ephemeral_binding
+            {
                 if authorize_capability {
                     issued.action["authorize_capability"] = json!(true);
+                    issued.action["credential"] = json!(credential);
+                    if !credential.is_empty()
+                        && let Some(binding_digest) = parameters["credential_binding"].as_str()
+                    {
+                        issued.action["credential_binding"] = json!(binding_digest);
+                    }
+                    issued.validate().map_err(|e| invalid(e.to_string()))?;
                 }
                 record.result = json!({
                     "permission_changed": true,
-                    "lifetime": "timed",
-                    "expires_at": expires_str,
+                    "lifetime": lifetime_label,
                     "issued_access": issued,
                 });
+                if let Some(binding) = &work_binding {
+                    record.result["work_binding"] = json!(binding);
+                }
+                if let Some(expires) = &expires_str {
+                    record.result["expires_at"] = json!(expires);
+                }
                 if authorize_capability {
                     record.result["authorized_capability"] = action["capability"].clone();
                 }
+                let policy_path = state
+                    .read()
+                    .map_err(|_| invalid("runtime unavailable"))?
+                    .config
+                    .policy_file
+                    .clone()
+                    .ok_or_else(|| invalid("policy unavailable"))?;
                 crate::edit_native_policy(state, true, |source| {
                     if !check_saved(state, source, record)? {
                         record.status = "superseded".into();
                         record.result = Value::Null;
                         return Ok(((), source.to_owned()));
                     }
-                    let (mut document, context) = crate::policy::parse_toml_for_edit(source).map_err(unavailable)?;
-                    let agent = action["agent"].as_str().ok_or_else(|| invalid("agent unavailable"))?;
-                    document["agents"][agent]["binding_grants"][&record.approval_id] =
-                        toml_edit::value(serde_json::to_string(&issued).map_err(unavailable)?);
+                    let (mut document, context) =
+                        crate::policy::parse_toml_for_edit(source).map_err(unavailable)?;
+                    let agent = action["agent"]
+                        .as_str()
+                        .ok_or_else(|| invalid("agent unavailable"))?;
+                    let mut final_issued = issued.clone();
                     if authorize_capability {
-                        let service = action["service"].as_str().ok_or_else(|| invalid("service unavailable"))?;
-                        let capability = action["capability"].as_str().ok_or_else(|| invalid("capability unavailable"))?;
+                        let service = action["service"]
+                            .as_str()
+                            .ok_or_else(|| invalid("service unavailable"))?;
+                        let capability = action["capability"]
+                            .as_str()
+                            .ok_or_else(|| invalid("capability unavailable"))?;
                         let host = action["host"].as_str().unwrap_or("");
-                        if crate::services::existing_service_capabilities(&document, agent, service).is_empty() {
+                        let needs_service_entry =
+                            crate::services::existing_service_capabilities(&document, agent, service)
+                                .is_empty()
+                                || crate::services::service_entry_is_ephemeral(
+                                    &document, agent, service,
+                                );
+                        if needs_service_entry {
                             crate::services::add_service_capability_to_document(
                                 &mut document,
                                 agent,
@@ -2285,17 +2297,44 @@ fn resolve_as_with_lifetime(
                                 action["endpoints"].as_object(),
                             )
                             .map_err(|error| invalid(error.to_string()))?;
-                            document["agents"][agent]["services"][service]["expires_at"] =
-                                toml_edit::value(expires_str.as_str());
+                            if let Some(binding) = &work_binding {
+                                document["agents"][agent]["services"][service]["work_binding"] =
+                                    toml_edit::Item::Value(work_binding_toml_value(binding));
+                            } else if let Some(expires) = &expires_str {
+                                document["agents"][agent]["services"][service]["expires_at"] =
+                                    toml_edit::value(expires.as_str());
+                            }
+                            // Recompute policy_revision against the post-edit candidate so
+                            // creating [agents.<agent>.services.<service>] does not immediately
+                            // self-invalidate this binding_grant on activation (B3).
+                            let candidate_toml = crate::policy::restore_large_toml_integers(
+                                &document.to_string(),
+                                &context,
+                            );
+                            let candidate = policy
+                                .reload_native_source(&candidate_toml, &policy_path)
+                                .map_err(|_| invalid("candidate policy could not be validated"))?;
+                            final_issued.policy_revision =
+                                revision(&candidate, &final_issued.action).ok_or_else(|| {
+                                    invalid("policy revision unavailable for binding grant")
+                                })?;
+                            record.result["issued_access"] = json!(&final_issued);
                         }
                     }
+                    document["agents"][agent]["binding_grants"][&record.approval_id] =
+                        toml_edit::value(serde_json::to_string(&final_issued).map_err(unavailable)?);
                     save_receipt(&mut document, record)?;
-                    Ok(((), crate::policy::restore_large_toml_integers(&document.to_string(), &context)))
-                }).map_err(|_| invalid("timed binding could not be confirmed; inspect the canonical decision before retrying"))?;
+                    Ok((
+                        (),
+                        crate::policy::restore_large_toml_integers(&document.to_string(), &context),
+                    ))
+                })
+                .map_err(|_| invalid(err_msg))?;
                 if record.status == "superseded" {
                     return Ok(());
                 }
-                record.status = "approved".into(); changed = true;
+                record.status = "approved".into();
+                changed = true;
                 return Ok(());
             }
             let runtime = state.read().map_err(|_| invalid("runtime unavailable"))?;

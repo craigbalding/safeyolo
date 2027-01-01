@@ -383,8 +383,11 @@ impl Policy {
                     }
                     if let Some(extra) = config.get("capabilities").and_then(Value::as_array) {
                         for item in extra {
-                            if !capabilities.contains(item) {
-                                capabilities.push(item.clone());
+                            if let Some(name) = item.as_str().filter(|s| !s.is_empty()) {
+                                let val = json!(name);
+                                if !capabilities.contains(&val) {
+                                    capabilities.push(val);
+                                }
                             }
                         }
                     }
@@ -456,6 +459,54 @@ impl Policy {
                     fact.identify();
                     if !push(snapshot, fact) {
                         return;
+                    }
+                    if kind == "binding_grants"
+                        && access.action["authorize_capability"] == true
+                        && let (Some(service), Some(capability)) = (
+                            access.action["service"].as_str(),
+                            access.action["capability"].as_str(),
+                        )
+                    {
+                        let effect = Capability::GatewayUse {
+                            service: service.to_owned(),
+                            capability: json!(capability),
+                            account: json!("agent"),
+                            credential: access
+                                .action
+                                .get("credential")
+                                .cloned()
+                                .unwrap_or_else(|| json!("")),
+                            resources: Vec::new(),
+                            contract_bindings: vec![json!({
+                                "id": access.approval_id,
+                                "template": access.action["template"],
+                                "grantable_operations": access.action["grantable_operations"],
+                            })],
+                        };
+                        let gw_rev = crate::approvals::pending::digest(&json!(&effect));
+                        let mut gw_fact = Fact {
+                            fact_id: String::new(),
+                            owner_instance_id: snapshot.owner_instance_id.clone(),
+                            source_type: "service_authorization".into(),
+                            source_id: format!(
+                                "{agent}/{service}/{capability}:{}",
+                                access.approval_id
+                            ),
+                            revision: gw_rev,
+                            holder: holder.clone(),
+                            capability: effect,
+                            current,
+                            validity: "temporary capability authorized via contract binding grant"
+                                .into(),
+                            peer_epoch: access.reviewer.peer_epoch,
+                            expires_at: access.expires_at.clone(),
+                            observed_at: snapshot.observed_at,
+                            proposed: false,
+                        };
+                        gw_fact.identify();
+                        if !push(snapshot, gw_fact) {
+                            return;
+                        }
                     }
                 }
             }

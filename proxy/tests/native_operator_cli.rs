@@ -4668,8 +4668,9 @@ capabilities:
     assert!(
         opt_ids.contains(&"bind_credential:forge-pat")
             && opt_ids.contains(&"bind_credential:forge-alt")
-            && opt_ids.contains(&"persistent"),
-        "expected bind_credential:* and persistent options, got: {opt_ids:?}"
+            && opt_ids.contains(&"bind_only")
+            && !opt_ids.contains(&"persistent"),
+        "expected bind_credential:* and bind_only (not persistent) options, got: {opt_ids:?}"
     );
     assert!(
         first_view["decision_record"]["title"]
@@ -4678,6 +4679,18 @@ capabilities:
             .contains("access and scope"),
         "expected DecisionRecord title to reflect access and scope: {}",
         first_view["decision_record"]
+    );
+
+    // Multi-credential contract_binding must fail closed without explicit --option.
+    let ambiguous_default = cli(
+        fixture.root.path(),
+        &["approvals", "approve", &first_bind.id(), "--json"],
+    )
+    .await;
+    assert!(
+        !ambiguous_default.status.success(),
+        "default approval without --option must fail closed when multiple credentials exist:\n{}",
+        String::from_utf8_lossy(&ambiguous_default.stdout)
     );
 
     let first_approved = success(
@@ -4976,6 +4989,28 @@ capabilities:
         witness.await.unwrap();
     }
 
+    // --add with a different credential must fail closed (409 Conflict) without overwriting.
+    let mismatch_add = cli(
+        fixture.root.path(),
+        &[
+            "services",
+            "authorize",
+            "worker",
+            "forge",
+            "--capability",
+            "record_evidence",
+            "--credential",
+            "forge-alt",
+            "--add",
+        ],
+    )
+    .await;
+    assert!(
+        !mismatch_add.status.success(),
+        "--add with mismatched credential must fail closed:\n{}",
+        String::from_utf8_lossy(&mismatch_add.stdout)
+    );
+
     // 5. Timed bind+authorize (--until 2h) adds record_evidence temporarily without
     //    mutating standing publish_candidate/manage_issues, and expires cleanly.
     let timed_bind = fixture
@@ -5088,6 +5123,100 @@ capabilities:
         "standing publish_candidate must remain active after timed capability expires"
     );
     witness.await.unwrap();
+
+    // 6. First-time timed bind+authorize (--option bind_credential:forge-pat --until 2h)
+    //    on an unauthorized agent must activate cleanly without self-invalidating its
+    //    delegated contract binding revision, and expire cleanly afterwards.
+    let revoked = cli(
+        fixture.root.path(),
+        &["services", "revoke", "worker", "forge"],
+    )
+    .await;
+    assert!(
+        revoked.status.success(),
+        "services revoke failed:\n{}",
+        String::from_utf8_lossy(&revoked.stderr)
+    );
+    let first_timed_bind = fixture
+        .agent(
+            "worker",
+            "POST",
+            "/gateway/submit-binding",
+            Some(json!({
+                "service": "forge",
+                "capability": "publish_candidate",
+                "bindings": {"owner": "acme", "repo": "demo"}
+            })),
+        )
+        .await;
+    assert_eq!(first_timed_bind.status, 202, "{}", first_timed_bind.json());
+    let first_timed_approved = success(
+        fixture.root.path(),
+        &[
+            "approvals",
+            "approve",
+            &first_timed_bind.id(),
+            "--option",
+            "bind_credential:forge-pat",
+            "--until",
+            "2h",
+            "--json",
+        ],
+    )
+    .await;
+    assert_eq!(first_timed_approved["status"], "approved");
+    assert_eq!(first_timed_approved["result"]["lifetime"], "timed");
+    let first_timed_exp = first_timed_approved["result"]["expires_at"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let first_timed_view = fixture
+        .agent("worker", "GET", "/gateway/services", None)
+        .await;
+    let first_timed_token = first_timed_view.json()["authorized"]["forge"]["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let first_timed_header = format!("Authorization: Bearer {first_timed_token}\r\n");
+
+    let witness = spawn_origin_ok(fixture.origin.clone());
+    assert_eq!(
+        fixture
+            .request(
+                "worker",
+                fixture.address,
+                "POST",
+                "/repos/acme/demo/pulls",
+                &first_timed_header
+            )
+            .await
+            .status,
+        200,
+        "first-time timed bind_credential approval must activate immediately without revision mismatch"
+    );
+    witness.await.unwrap();
+
+    let expired_first_timed = fixture
+        .source()
+        .replace(&first_timed_exp, "2020-01-01T00:00:00Z");
+    assert_ne!(expired_first_timed, fixture.source());
+    fs::write(fixture.root.path().join("policy.toml"), expired_first_timed).unwrap();
+    let fixture = restart(fixture).await;
+    assert_eq!(
+        fixture
+            .request(
+                "worker",
+                fixture.address,
+                "POST",
+                "/repos/acme/demo/pulls",
+                &first_timed_header
+            )
+            .await
+            .status,
+        403,
+        "expired first-time timed bind_credential grant must be denied"
+    );
     fixture.stop().await;
 }
 

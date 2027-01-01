@@ -215,47 +215,54 @@ fn project(
         .iter()
         .filter(|token| token.agent == agent && token.service == service.name)
     {
-        for cap_name in token.capabilities() {
+        let token_key = token.token.expose_secret();
+        let entry = &snapshot.canonical["token_map"][token_key];
+        let token_live = entry["agent"] == agent
+            && entry["service"] == service.name
+            && entry
+                .get("expires_at")
+                .and_then(Value::as_str)
+                .is_none_or(|exp| !crate::policy::delegation::expired(Some(exp)))
+            && entry.get("work_binding").is_none_or(|raw| {
+                serde_json::from_value::<crate::coord_rooms::work::WorkBinding>(raw.clone())
+                    .is_ok_and(|binding| binding.is_active(policy))
+            })
+            && entry.get("delegated").is_none_or(|encoded| {
+                encoded.as_str().is_some_and(|encoded| {
+                    serde_json::from_str::<crate::policy::delegation::IssuedAccess>(encoded)
+                        .is_ok_and(|issued| {
+                            if include_candidate {
+                                issued.active(policy)
+                            } else {
+                                issued.source_applicable(policy)
+                            }
+                        })
+                })
+            });
+        if !token_live {
+            continue;
+        }
+        let mut cap_names: Vec<&str> = token.capabilities();
+        if entry.get("delegated").is_none() {
+            for (cb, issued) in &snapshot.delegated_contracts {
+                if cb.agent == agent
+                    && cb.service == service.name
+                    && issued.action["authorize_capability"] == true
+                    && (if include_candidate {
+                        issued.active(policy)
+                    } else {
+                        issued.source_applicable(policy)
+                    })
+                    && !cap_names.contains(&cb.capability.as_str())
+                {
+                    cap_names.push(cb.capability.as_str());
+                }
+            }
+        }
+        for cap_name in cap_names {
             let Some(capability) = service.capabilities.get(cap_name) else {
                 continue;
             };
-            // Derived credentials retain their run-bound authorization at this boundary.
-            let current_token = snapshot.canonical["token_map"]
-                .as_object()
-                .into_iter()
-                .flat_map(|tokens| tokens.values())
-                .any(|entry| {
-                    entry["agent"] == agent
-                        && entry["service"] == service.name
-                        && (entry["capability"] == capability.name
-                            || entry
-                                .get("capabilities")
-                                .and_then(Value::as_array)
-                                .is_some_and(|caps| {
-                                    caps.iter().any(|c| c == capability.name.as_str())
-                                }))
-                        && entry
-                            .get("expires_at")
-                            .and_then(Value::as_str)
-                            .is_none_or(|exp| !crate::policy::delegation::expired(Some(exp)))
-                        && entry.get("delegated").is_none_or(|encoded| {
-                            encoded.as_str().is_some_and(|encoded| {
-                                serde_json::from_str::<crate::policy::delegation::IssuedAccess>(
-                                    encoded,
-                                )
-                                .is_ok_and(|issued| {
-                                    if include_candidate {
-                                        issued.active(policy)
-                                    } else {
-                                        issued.source_applicable(policy)
-                                    }
-                                })
-                            })
-                        })
-                });
-            if !current_token {
-                continue;
-            }
             let mut bindings: Vec<Option<&crate::contracts::ContractBinding>> = snapshot
                 .contracts
                 .iter()

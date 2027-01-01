@@ -438,7 +438,10 @@ pub fn explain_view(
             } else {
                 offered.effect.clone()
             };
-            if kind == "service_authorize" && offered.id != "run" {
+            if (kind == "service_authorize" && offered.id != "run")
+                || (kind == "contract_binding"
+                    && offered.parameters["authorize_capability"] == true)
+            {
                 effect.push_str(" This also saves the service's host routing for the instance. The capability grant is only for the selected agent.");
             }
             if kind == "gateway_route" && method == "[custom method omitted]" {

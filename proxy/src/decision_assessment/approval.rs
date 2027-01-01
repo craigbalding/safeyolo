@@ -658,24 +658,47 @@ fn current_service_replacement(
     agent: &str,
     service: &str,
     new_capability: &str,
-) -> Option<String> {
-    let gateway = policy.gateway()?;
-    let existing = gateway.tokens().iter().find(|t| {
-        t.agent == agent
-            && t.service.as_str() == Some(service)
-            && t.capability
-                .as_str()
-                .is_some_and(|cap| gateway.token_is_active(policy, agent, service, cap))
-    })?;
-    let existing_cap = existing.capability.as_str()?;
-    if existing_cap == new_capability {
-        return None;
+    offered_credentials: &[&str],
+) -> (Option<String>, Option<String>) {
+    let Some(gateway) = policy.gateway() else {
+        return (None, None);
+    };
+    let existing_caps = gateway.agent_authorized_capabilities(agent, service);
+    let others: Vec<String> = existing_caps
+        .into_iter()
+        .filter(|cap| cap != new_capability)
+        .map(|cap| capability_human_label(&cap))
+        .collect();
+    if others.is_empty() {
+        return (None, None);
     }
-    Some(format!(
-        "{agent}'s current {} access ({})",
-        service_display_name(service),
-        capability_human_label(existing_cap)
-    ))
+    let service_label = service_display_name(service);
+    let existing_cred = policy
+        .service_credential(agent, service)
+        .unwrap_or_default();
+    let standing_ephemeral = gateway.service_entry_is_ephemeral(agent, service);
+    let all_match_existing_cred = !standing_ephemeral
+        && match offered_credentials {
+            [] => existing_cred.is_empty(),
+            many => many.iter().all(|c| *c == existing_cred),
+        };
+    if all_match_existing_cred {
+        (
+            None,
+            Some(format!(
+                "Existing {service_label} access ({}) is kept on persistent approval; timed or work-scoped approval replaces it.",
+                others.join(", ")
+            )),
+        )
+    } else {
+        (
+            Some(format!(
+                "{agent}'s current {service_label} access ({})",
+                others.join(", ")
+            )),
+            None,
+        )
+    }
 }
 
 fn human_capability_summary(policy: &Policy, service: &str, capability: &str) -> String {
@@ -949,7 +972,27 @@ fn assess_approval_inner(policy: &Policy, view: &Value, for_explanation: bool) -
             } else {
                 format!("{service} ({host})")
             };
-            replaces = current_service_replacement(policy, actor_name, service, capability);
+            let credential_options: Vec<&str> = view["options"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|opt| opt["status"] == "available")
+                .filter_map(|opt| opt["id"].as_str()?.strip_prefix("credential:"))
+                .collect();
+            let (replacement, kept_note) = current_service_replacement(
+                policy,
+                actor_name,
+                service,
+                capability,
+                &credential_options,
+            );
+            replaces = replacement;
+            if let Some(note) = kept_note {
+                extra_sections.push(EvidenceSection {
+                    heading: "Existing service access".into(),
+                    lines: vec![note],
+                });
+            }
             allows.push(human_capability_summary(policy, service, capability));
             if let Some(endpoints) = action["endpoints"].as_object()
                 && !endpoints.is_empty()
@@ -965,13 +1008,6 @@ fn assess_approval_inner(policy: &Policy, view: &Value, for_explanation: bool) -
                     });
                 }
             }
-            let credential_options: Vec<&str> = view["options"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|opt| opt["status"] == "available")
-                .filter_map(|opt| opt["id"].as_str()?.strip_prefix("credential:"))
-                .collect();
             let credential = match credential_options.as_slice() {
                 [single] => Some(format!("{single} (kept on host)")),
                 [] => None,
@@ -1211,15 +1247,21 @@ fn assess_approval_inner(policy: &Policy, view: &Value, for_explanation: bool) -
                     format!(" for {ops}")
                 }
             ));
-            let existing_caps = policy
+            let existing_caps: Vec<String> = policy
                 .gateway()
                 .map(|gateway| gateway.agent_authorized_capabilities(actor_name, service))
-                .unwrap_or_default();
+                .unwrap_or_default()
+                .into_iter()
+                .map(|cap| capability_human_label(&cap))
+                .collect();
             if persistent_authorizes && !existing_caps.is_empty() {
-                allows.push(format!(
-                    "Keeps existing {service_title} access: {}",
-                    existing_caps.join(", ")
-                ));
+                extra_sections.push(EvidenceSection {
+                    heading: "Existing service access".into(),
+                    lines: vec![format!(
+                        "Keeps existing {service_title} access: {}",
+                        existing_caps.join(", ")
+                    )],
+                });
             }
             let credential = if !bind_creds.is_empty() {
                 match bind_creds.as_slice() {
@@ -1652,9 +1694,11 @@ fn assess_approval_inner(policy: &Policy, view: &Value, for_explanation: bool) -
             | "policy_change"
             | "diagnostic_disclosure"
     );
-    let options: Vec<DecisionOption> =
-        if matches!(status, DecisionStatus::Pending | DecisionStatus::Challenged) {
-            view["options"]
+    let options: Vec<DecisionOption> = if matches!(
+        status,
+        DecisionStatus::Pending | DecisionStatus::Challenged
+    ) {
+        view["options"]
                 .as_array()
                 .into_iter()
                 .flatten()
@@ -1673,7 +1717,17 @@ fn assess_approval_inner(policy: &Policy, view: &Value, for_explanation: bool) -
                             _ => id.clone(),
                         }
                     } else if for_explanation && kind == "contract_binding" {
-                        "Bind selected contract scope".to_owned()
+                        if id.starts_with("bind_credential:") {
+                            "Bind selected contract scope and authorize capability with selected credential"
+                                .to_owned()
+                        } else if opt["parameters"]["authorize_capability"] == true {
+                            "Bind selected contract scope and authorize capability".to_owned()
+                        } else if id == "bind_only" {
+                            "Bind selected contract scope only (without authorizing capability)"
+                                .to_owned()
+                        } else {
+                            "Bind selected contract scope".to_owned()
+                        }
                     } else if for_explanation && !known_kind {
                         "Unknown grant meaning.".to_owned()
                     } else {
@@ -1687,9 +1741,9 @@ fn assess_approval_inner(policy: &Policy, view: &Value, for_explanation: bool) -
                     }
                 })
                 .collect()
-        } else {
-            Vec::new()
-        };
+    } else {
+        Vec::new()
+    };
 
     let decision_id = view["authority_digest"]
         .as_str()

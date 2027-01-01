@@ -1142,6 +1142,8 @@ impl IssuedAccess {
                 "host",
                 "endpoints",
                 "authorize_capability",
+                "credential",
+                "credential_binding",
                 "template",
                 "bindings",
                 "grantable_operations",
@@ -1345,6 +1347,44 @@ impl IssuedAccess {
         }
         if kind == "contract_binding" {
             self.contract_binding()?;
+            if let Some(endpoints) = self.action.get("endpoints") {
+                let endpoints: BTreeMap<String, crate::services::ServiceEndpoint> =
+                    serde_json::from_value(endpoints.clone())
+                        .map_err(|_| invalid("invalid service endpoints"))?;
+                if endpoints.is_empty()
+                    || endpoints.values().any(|endpoint| {
+                        !crate::services::canonical_origin(&endpoint.origin)
+                            .is_ok_and(|origin| origin == endpoint.origin)
+                    })
+                {
+                    return Err(invalid("invalid service endpoints"));
+                }
+            }
+            if let Some(raw_auth) = self.action.get("authorize_capability") {
+                let Some(authorizes) = raw_auth.as_bool() else {
+                    return Err(invalid("authorize_capability must be a boolean"));
+                };
+                if authorizes {
+                    if !self.is_standing_timed() && !self.is_standing_work() {
+                        return Err(invalid(
+                            "authorize_capability is only permitted on operator standing grants",
+                        ));
+                    }
+                    let cred = self.action.get("credential").and_then(Value::as_str);
+                    if let Some(cred) = cred
+                        && !cred.is_empty()
+                        && self
+                            .action
+                            .get("credential_binding")
+                            .and_then(Value::as_str)
+                            .is_none_or(str::is_empty)
+                    {
+                        return Err(invalid(
+                            "authorize_capability with a credential requires credential_binding",
+                        ));
+                    }
+                }
+            }
         }
         if kind == "coord_access" {
             let permissions: Vec<String> =
