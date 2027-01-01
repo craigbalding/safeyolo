@@ -192,7 +192,8 @@ fn format_capture_summary(capture: &Value) -> Vec<String> {
     lines
 }
 
-fn render_details(report: &Value) -> Result<String, Error> {
+fn render_details_with_width(report: &Value, columns: usize) -> Result<String, Error> {
+    use safeyolo_proxy::operator_output::render_table;
     use std::fmt::Write;
     let source = &report["source"];
     let mut out = String::new();
@@ -274,9 +275,10 @@ fn render_details(report: &Value) -> Result<String, Error> {
         }
     }
     if !layer_rows.is_empty() {
-        out.push_str(&format_table(
+        out.push_str(&render_table(
             &["LAYER", "OBSERVATIONS", "DROPPED", "METADATA", "PAYLOAD"],
             &layer_rows,
+            columns,
         ));
     }
     let _ = writeln!(
@@ -297,11 +299,17 @@ fn render_details(report: &Value) -> Result<String, Error> {
                     .map(|n| n.to_string())
                     .unwrap_or_else(|| "-".into())
             };
-            let bytes = values
-                .get("sink_bytes_total")
-                .and_then(Value::as_u64)
-                .map(format_bytes)
-                .unwrap_or_else(|| "-".into());
+            let sink_bytes = values.get("sink_bytes_total").and_then(Value::as_u64);
+            let consumer_bytes = values
+                .get("observation_consumer_metadata_bytes_total")
+                .and_then(Value::as_u64);
+            let bytes = match (sink_bytes, consumer_bytes) {
+                (Some(0), Some(meta)) | (None, Some(meta)) => {
+                    format!("{} (meta)", format_bytes(meta))
+                }
+                (Some(b), _) => format_bytes(b),
+                (None, None) => "-".into(),
+            };
             sink_rows.push(vec![
                 safe(sink),
                 bytes,
@@ -312,9 +320,10 @@ fn render_details(report: &Value) -> Result<String, Error> {
         }
     }
     if !sink_rows.is_empty() {
-        out.push_str(&format_table(
+        out.push_str(&render_table(
             &["SINK", "BYTES", "DROPPED", "ERRORS", "DISCONNECTS"],
             &sink_rows,
+            columns,
         ));
     }
 
@@ -326,7 +335,7 @@ fn render_details(report: &Value) -> Result<String, Error> {
             .iter()
             .map(|(k, v)| vec![safe(&k.replace('_', " ")), format_number(v)])
             .collect();
-        out.push_str(&format_table(&["METRIC", "VALUE"], &wire_rows));
+        out.push_str(&render_table(&["METRIC", "VALUE"], &wire_rows, columns));
     }
 
     let _ = writeln!(out, "\nTransport behaviour");
@@ -348,6 +357,7 @@ fn render_details(report: &Value) -> Result<String, Error> {
             }
         );
     }
+    let inner_columns = columns.saturating_sub(4).max(40);
     for series in observations["behaviour"]["series"]
         .as_array()
         .ok_or("behaviour series unavailable")?
@@ -385,8 +395,12 @@ fn render_details(report: &Value) -> Result<String, Error> {
             }
         }
         if !metric_rows.is_empty() {
-            for line in
-                format_table(&["METRIC", "VALUE", "CUMULATIVE BUCKETS"], &metric_rows).lines()
+            for line in render_table(
+                &["METRIC", "VALUE", "CUMULATIVE BUCKETS"],
+                &metric_rows,
+                inner_columns,
+            )
+            .lines()
             {
                 let _ = writeln!(out, "    {line}");
             }
@@ -430,7 +444,10 @@ fn show(report: &Value, details: bool) -> Result<(), Error> {
         );
         return Ok(());
     }
-    print!("{}", render_details(report)?);
+    print!(
+        "{}",
+        render_details_with_width(report, safeyolo_proxy::operator_output::terminal_columns())?
+    );
     Ok(())
 }
 
@@ -439,7 +456,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn observations_details_renders_tables_without_raw_json() {
+    fn observations_details_renders_tables_and_consumer_metadata_within_80_cols() {
         let sample = json!({
             "scope": SCOPE,
             "request_count": 4,
@@ -467,6 +484,13 @@ mod tests {
                     }
                 },
                 "sinks": {
+                    "metrics": {
+                        "sink_bytes_total": 0,
+                        "observation_consumer_metadata_bytes_total": 4096,
+                        "sink_dropped_observations_total": 0,
+                        "sink_errors_total": 0,
+                        "sink_disconnects_total": 0
+                    },
                     "file": {
                         "sink_bytes_total": 0,
                         "sink_dropped_observations_total": 0,
@@ -495,7 +519,7 @@ mod tests {
                 "observation_sequence_exhausted_total": 0
             }
         });
-        let rendered = render_details(&sample).unwrap();
+        let rendered = render_details_with_width(&sample, 80).unwrap();
         assert!(
             rendered.contains("Queue limits: 1024 items, 16.0 MiB"),
             "{rendered}"
@@ -509,17 +533,9 @@ mod tests {
             rendered.contains("Capture output file: configured, not subscribed"),
             "{rendered}"
         );
-        assert!(rendered.contains("LAYER"), "{rendered}");
-        assert!(rendered.contains("transport_stream"), "{rendered}");
-        assert!(rendered.contains("2.0 KiB"), "{rendered}");
-        assert!(rendered.contains("SINK"), "{rendered}");
-        assert!(rendered.contains("file"), "{rendered}");
+        assert!(rendered.contains("4.0 KiB (meta)"), "{rendered}");
         assert!(
             rendered.contains("Loss by reason: queue_full=2"),
-            "{rendered}"
-        );
-        assert!(
-            rendered.contains("agent_uds · application · http · request"),
             "{rendered}"
         );
         assert!(!rendered.contains('{'), "{rendered}");

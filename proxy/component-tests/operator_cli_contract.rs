@@ -134,10 +134,16 @@ fn grouped_help_separates_everyday_from_advanced_and_plumbing() {
     let configure = root
         .find("\nConfigure & security\n")
         .expect("root Configure & security section");
+    let diagnostics = root
+        .find("\nDiagnostics & evidence\n")
+        .expect("root Diagnostics & evidence section");
     let internal = root
         .find("\nInternal & plumbing\n")
         .expect("root Internal & plumbing section");
-    assert!(everyday < configure && configure < internal, "{root}");
+    assert!(
+        everyday < configure && configure < diagnostics && diagnostics < internal,
+        "{root}"
+    );
     assert!(!root.contains("\nCommands\n"), "{root}");
     assert!(root.contains("test-context"), "{root}");
 
@@ -149,8 +155,11 @@ fn grouped_help_separates_everyday_from_advanced_and_plumbing() {
     let agent_mgmt = agent
         .find("\nManagement & recovery\n")
         .expect("agent Management & recovery section");
+    let agent_compat = agent
+        .find("\nCompatibility aliases\n")
+        .expect("agent Compatibility aliases section");
     assert!(
-        agent_everyday < agent_config && agent_config < agent_mgmt,
+        agent_everyday < agent_config && agent_config < agent_mgmt && agent_mgmt < agent_compat,
         "{agent}"
     );
     assert!(!agent.contains("\nCommands\n"), "{agent}");
@@ -158,8 +167,8 @@ fn grouped_help_separates_everyday_from_advanced_and_plumbing() {
     let coord = cli_spec::help_for_path("coord").unwrap();
     let coord_everyday = coord.find("\nEveryday\n").expect("coord Everyday section");
     let coord_work = coord
-        .find("\nWork & proposals\n")
-        .expect("coord Work & proposals section");
+        .find("\nWork & signals\n")
+        .expect("coord Work & signals section");
     let coord_fed = coord
         .find("\nAccess & federation\n")
         .expect("coord Access & federation section");

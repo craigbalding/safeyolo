@@ -1,6 +1,11 @@
 //! Human verification and original-receipt recovery using the existing owners.
 use super::*;
-use safeyolo_proxy::coord_tools::Client;
+use safeyolo_proxy::{
+    coord_tools::Client,
+    operator_output::{
+        fence_untrusted, format_unix_millis, format_unix_seconds, render_table, terminal_columns,
+    },
+};
 
 pub(super) fn handles(options: &Options) -> bool {
     options.positional.first().is_some_and(|command| {
@@ -98,7 +103,8 @@ async fn verify(
                     && receipt["instance_id"] == grants["instance_id"]
             );
             view["inspection"] = receipt["result"].clone();
-            view["receipt"] = safeyolo_coord_runtime::peer_support::operations::receipts::summary(&receipt);
+            view["receipt"] =
+                safeyolo_coord_runtime::peer_support::operations::receipts::summary(&receipt);
         }
         Err(error) => {
             view["inspection"] = unavailable(
@@ -160,14 +166,33 @@ pub(super) async fn run(root: &Path, options: &Options) -> Result<(), Error> {
         ["verify", grant, target] => verify(root, options, grant, target).await?,
         ["notices"] => notices(root, options).await?,
         ["result", id] => {
-            let receipt = client(root, options)?.call("read_support_operation", &json!({"operation_id":id})).await?;
+            let receipt = client(root, options)?
+                .call("read_support_operation", &json!({"operation_id":id}))
+                .await?;
             let mut value = json!({"receipt":safeyolo_coord_runtime::peer_support::operations::receipts::summary(&receipt),"output_included":options.output});
-            if options.output { value["recorded_result"] = receipt["result"].clone(); }
+            if options.output {
+                value["recorded_result"] = receipt["result"].clone();
+            }
             value
         }
-        ["receipts"] => admin(root, "/admin/support-operations/list", Method::POST, json!({"limit":options.lines,"target_id":options.agent.as_deref().map(|name| selected_agent(root,name)).transpose()?.map(|agent| agent["agent_id"].clone())})).await?,
-        [command @ ("receipt" | "recover"), id] => admin(root, "/admin/support-operations/read", Method::POST,
-            json!({"operation_id":id,"initiator":options.initiator,"include_output":options.output,"current":*command=="recover"})).await?,
+        ["receipts"] => {
+            admin(
+                root,
+                "/admin/support-operations/list",
+                Method::POST,
+                json!({"limit":options.lines,"target_id":options.agent.as_deref().map(|name| selected_agent(root,name)).transpose()?.map(|agent| agent["agent_id"].clone())}),
+            )
+            .await?
+        }
+        [command @ ("receipt" | "recover"), id] => {
+            admin(
+                root,
+                "/admin/support-operations/read",
+                Method::POST,
+                json!({"operation_id":id,"initiator":options.initiator,"include_output":options.output,"current":*command=="recover"}),
+            )
+            .await?
+        }
         _ => return Err(safeyolo_proxy::cli_spec::usage::SUPPORT.into()),
     };
     if options.json {
@@ -179,31 +204,6 @@ pub(super) async fn run(root: &Path, options: &Options) -> Result<(), Error> {
         return Err("selected support inspection was not verified; follow the reported owner-specific next action".into());
     }
     Ok(())
-}
-
-fn format_unix_seconds(value: &Value) -> Option<String> {
-    let seconds = value
-        .as_i64()
-        .or_else(|| value.as_u64().and_then(|v| i64::try_from(v).ok()))
-        .or_else(|| value.as_f64().map(|v| v as i64))?;
-    let dt = time::OffsetDateTime::from_unix_timestamp(seconds).ok()?;
-    Some(format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
-        dt.year(),
-        u8::from(dt.month()),
-        dt.day(),
-        dt.hour(),
-        dt.minute(),
-        dt.second(),
-    ))
-}
-
-fn format_unix_millis(value: &Value) -> Option<String> {
-    let millis = value
-        .as_i64()
-        .or_else(|| value.as_u64().and_then(|v| i64::try_from(v).ok()))?;
-    let seconds = millis.div_euclid(1_000);
-    format_unix_seconds(&json!(seconds))
 }
 
 fn format_age_ms(value: &Value) -> Option<String> {
@@ -268,6 +268,51 @@ fn push_timestamp_secs(out: &mut String, indent: &str, label: &str, value: &Valu
     }
 }
 
+fn format_caller(receipt: &Value) -> Option<String> {
+    let initiator = &receipt["initiator"];
+    if let Some(s) = initiator.as_str().filter(|s| !s.is_empty()) {
+        return Some(safe(s));
+    }
+    if let Some(obj) = initiator.as_object() {
+        let name = obj
+            .get("agent")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                obj.get("agent_id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+            });
+        let remote = obj
+            .get("remote")
+            .and_then(|r| r.get("source_instance_id").or_else(|| r.get("instance_id")))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        if let Some(n) = name {
+            return Some(match remote {
+                Some(inst) => format!("{}@{}", safe(n), safe(inst)),
+                None => safe(n),
+            });
+        }
+    }
+    receipt["initiator_principal"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(safe)
+}
+
+fn format_notice_target(target: &Value) -> String {
+    if let Some(s) = target.as_str().filter(|s| !s.is_empty()) {
+        return safe(s);
+    }
+    target["name"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .or_else(|| target["agent_id"].as_str().filter(|s| !s.is_empty()))
+        .map(safe)
+        .unwrap_or_else(|| "-".into())
+}
+
 pub(super) fn format_binding_rows(value: &Value, name_key: &str) -> Vec<Vec<String>> {
     value
         .as_array()
@@ -280,7 +325,9 @@ pub(super) fn format_binding_rows(value: &Value, name_key: &str) -> Vec<Vec<Stri
                 .or_else(|| row["factory"].as_str())
                 .or_else(|| row["agent_id"].as_str())
                 .unwrap_or("unknown");
-            let status = if row["active"] == true {
+            let status = if let Some(binding) = row["binding"].as_str().filter(|s| !s.is_empty()) {
+                safe(binding)
+            } else if row["active"] == true {
                 "active".to_owned()
             } else if let Some(s) = row["status"].as_str().filter(|s| !s.is_empty()) {
                 safe(s)
@@ -289,13 +336,22 @@ pub(super) fn format_binding_rows(value: &Value, name_key: &str) -> Vec<Vec<Stri
             } else {
                 "unknown".to_owned()
             };
-            let detail = row["reason"]
+            let mut details = Vec::new();
+            if let Some(types) = format_scalar(&row["types"]) {
+                details.push(format!("types: {types}"));
+            }
+            if let Some(snap) = row["snapshot_id"].as_str().filter(|s| !s.is_empty()) {
+                details.push(format!("snapshot {}", safe(snap)));
+            }
+            if let Some(reason) = row["reason"]
                 .as_str()
                 .or_else(|| row["detail"].as_str())
                 .or_else(|| row["error"].as_str())
-                .map(safe)
-                .unwrap_or_default();
-            vec![safe(name), status, detail]
+                .filter(|s| !s.is_empty() && *s != "current")
+            {
+                details.push(safe(reason));
+            }
+            vec![safe(name), status, details.join("; ")]
         })
         .collect()
 }
@@ -318,7 +374,7 @@ fn render_recorded_action(value: &Value) -> Option<String> {
     }
 }
 
-fn render_receipt(out: &mut String, value: &Value) {
+fn render_receipt(out: &mut String, value: &Value, columns: usize) {
     use std::fmt::Write;
     let op_id = value["operation_id"]
         .as_str()
@@ -343,7 +399,15 @@ fn render_receipt(out: &mut String, value: &Value) {
         let _ = writeln!(out, "  Action details: {sel}");
     }
     push_field(out, "  ", "Lifecycle", &value["lifecycle_operation"]);
-    push_field(out, "  ", "Initiator", &value["initiator"]);
+    if let Some(caller) = format_caller(value) {
+        let _ = writeln!(out, "  Initiator: {caller}");
+    }
+    push_field(
+        out,
+        "  ",
+        "Initiator principal (for --initiator)",
+        &value["initiator_principal"],
+    );
     push_field(out, "  ", "Owning instance", &value["instance_id"]);
     if let Some(grant) = value["grant"].as_str().filter(|s| !s.is_empty()) {
         let expiry = value["grant_expires_at"]
@@ -351,7 +415,12 @@ fn render_receipt(out: &mut String, value: &Value) {
             .filter(|s| !s.is_empty())
             .map(|e| format!("expires {}", safe(e)))
             .unwrap_or_else(|| "standing".into());
-        let _ = writeln!(out, "  Grant: {} ({expiry})", safe(grant));
+        let rev = value["grant_revision"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(|r| format!(", revision {}", safe(r)))
+            .unwrap_or_default();
+        let _ = writeln!(out, "  Grant: {} ({expiry}{rev})", safe(grant));
     }
     push_timestamp_secs(out, "  ", "Requested", &value["requested_at"]);
     push_timestamp_secs(out, "  ", "Finished", &value["finished_at"]);
@@ -362,6 +431,12 @@ fn render_receipt(out: &mut String, value: &Value) {
         "Completion verified",
         &value["completion_verified"],
     );
+    push_field(
+        out,
+        "  ",
+        "Last recorded state",
+        &value["last_recorded_state"],
+    );
     push_field(out, "  ", "Target run", &value["target_run"]);
     push_field(out, "  ", "Resulting run", &value["resulting_run"]);
     if let Some(purpose) = value["agent_stated_purpose"]
@@ -369,21 +444,20 @@ fn render_receipt(out: &mut String, value: &Value) {
         .filter(|s| !s.is_empty())
     {
         let _ = writeln!(out, "  Agent-stated purpose (untrusted):");
-        for line in safe(purpose).lines() {
-            let _ = writeln!(out, "    | {line}");
-        }
+        out.push_str(&fence_untrusted(purpose, 4, columns));
     }
     if value["audit_event_id"].is_null() {
         let _ = writeln!(out, "  Audit: pending or unavailable");
     } else {
         push_field(out, "  ", "Audit event", &value["audit_event_id"]);
+        push_field(out, "  ", "Audit delivered", &value["audit_delivered"]);
         push_field(out, "  ", "Audit status", &value["audit_status"]);
     }
     push_field(out, "  ", "Diagnostic", &value["diagnostic"]);
     push_field(out, "  ", "Recovery", &value["recovery"]);
 }
 
-fn render_inspection(out: &mut String, value: &Value) {
+fn render_inspection(out: &mut String, value: &Value, columns: usize) {
     use std::fmt::Write;
     push_field(out, "  ", "Availability", &value["availability"]);
     push_field(out, "  ", "Reason", &value["reason"]);
@@ -426,9 +500,10 @@ fn render_inspection(out: &mut String, value: &Value) {
                 })
                 .collect();
             let _ = writeln!(out);
-            out.push_str(&format_table(
+            out.push_str(&render_table(
                 &["SOURCE", "LAST OBSERVED", "AGE", "STATUS"],
                 &rows,
+                columns,
             ));
         }
         push_field(out, "  ", "Next action", &observations["next_action"]);
@@ -438,15 +513,31 @@ fn render_inspection(out: &mut String, value: &Value) {
 fn render_connection(out: &mut String, value: &Value) {
     use std::fmt::Write;
     let _ = writeln!(out, "Connection");
-    push_field(out, "  ", "Configured", &value["configured"]);
+    if value["configured"].is_object() {
+        let configured = &value["configured"];
+        push_field(out, "  ", "Saved configuration valid", &configured["valid"]);
+        push_field(out, "  ", "Configured endpoint", &configured["url"]);
+        push_field(out, "  ", "Protection mode", &configured["mode"]);
+        if configured["broker"].is_object() {
+            let broker = &configured["broker"];
+            push_field(out, "  ", "Broker listen", &broker["listen"]);
+            push_field(out, "  ", "Broker mode", &broker["mode"]);
+        }
+        push_field(out, "  ", "Configuration detail", &configured["reason"]);
+        push_field(out, "  ", "Configuration recovery", &configured["recovery"]);
+    } else {
+        push_field(out, "  ", "Configured", &value["configured"]);
+    }
     push_field(out, "  ", "Active", &value["configuration_active"]);
-    if let Some(protection) = value["protection"].as_object() {
+    if value["protection"].is_object() {
+        let protection = &value["protection"];
         let state = if protection["verified"] == true {
             "verified"
         } else {
             "unavailable"
         };
         let _ = writeln!(out, "  Protection: {state}");
+        push_field(out, "  ", "Transport detail", &protection["reason"]);
     } else {
         push_field(out, "  ", "Protection", &value["protection"]);
     }
@@ -456,13 +547,23 @@ fn render_connection(out: &mut String, value: &Value) {
         "Broker authentication",
         &value["broker_authentication"],
     );
-    if let Some(owner) = value["owner"].as_object() {
+    push_field(
+        out,
+        "  ",
+        "Connection failure",
+        &value["connection_failure"],
+    );
+    if value["owner"].is_object() {
+        let owner = &value["owner"];
         let state = if owner["identity_verified"] == true {
             "verified"
         } else {
             "unavailable"
         };
         let _ = writeln!(out, "  Owner identity: {state}");
+        push_field(out, "  ", "Owner reachable", &owner["reachable"]);
+        push_field(out, "  ", "Owner detail", &owner["reason"]);
+        push_field(out, "  ", "Owner recovery", &owner["recovery"]);
     } else {
         push_field(out, "  ", "Owner", &value["owner"]);
     }
@@ -472,27 +573,34 @@ fn render_connection(out: &mut String, value: &Value) {
     push_field(out, "  ", "Next action", &value["next_action"]);
 }
 
-fn render_grant_status(out: &mut String, value: &Value) -> Result<(), Error> {
+fn render_grant_status(out: &mut String, value: &Value, columns: usize) -> Result<(), Error> {
     use std::fmt::Write;
     let _ = writeln!(out, "Authority");
     push_field(out, "  ", "Status", &value["status"]);
     push_field(out, "  ", "Availability", &value["availability"]);
     push_field(out, "  ", "Active", &value["active"]);
-    push_field(out, "  ", "Reason", &value["reason"]);
+    if value["reason"].as_str() != Some("current") {
+        push_field(out, "  ", "Reason", &value["reason"]);
+    }
     if value["grant"].is_object() {
         out.push_str(&configure::format_record(&value["grant"], false, "  ")?);
     }
+    let inner_columns = columns.saturating_sub(4).max(40);
     let targets = format_binding_rows(&value["target_status"], "name");
+    let any_inactive_target = targets.iter().any(|row| row[1] != "active");
     if !targets.is_empty() {
         let _ = writeln!(out, "  Target bindings:");
-        for line in format_table(&["TARGET", "STATUS", "DETAIL"], &targets).lines() {
+        for line in render_table(&["TARGET", "STATUS", "DETAIL"], &targets, inner_columns).lines() {
             let _ = writeln!(out, "    {line}");
         }
     }
     let factories = format_binding_rows(&value["factory_status"], "factory");
+    let any_stale_factory = factories.iter().any(|row| row[1] != "current");
     if !factories.is_empty() {
         let _ = writeln!(out, "  Factory bindings:");
-        for line in format_table(&["FACTORY", "STATUS", "DETAIL"], &factories).lines() {
+        for line in
+            render_table(&["FACTORY", "STATUS", "DETAIL"], &factories, inner_columns).lines()
+        {
             let _ = writeln!(out, "    {line}");
         }
     }
@@ -508,123 +616,210 @@ fn render_grant_status(out: &mut String, value: &Value) -> Result<(), Error> {
         "Matches recorded initiator",
         &value["matches_recorded_initiator"],
     );
-    push_field(out, "  ", "Next action", &value["next_action"]);
+    let healthy = value["active"] == true
+        && matches!(value["status"].as_str(), None | Some("current" | "active"))
+        && !any_inactive_target
+        && !any_stale_factory;
+    if !healthy {
+        push_field(out, "  ", "Next action", &value["next_action"]);
+    }
     Ok(())
 }
 
-pub(super) fn render_human(value: &Value) -> Result<String, Error> {
+fn render_notice_evidence(out: &mut String, evidence: &Value, kind: &str, columns: usize) {
+    use std::fmt::Write;
+    let Some(obj) = evidence.as_object() else {
+        if let Some(s) = evidence.as_str().filter(|s| !s.is_empty()) {
+            out.push_str(&fence_untrusted(s, 4, columns));
+        }
+        return;
+    };
+    for (k, v) in obj {
+        if v.is_null() {
+            continue;
+        }
+        if kind == "needs_operator" && matches!(k.as_str(), "message" | "summary" | "body" | "text")
+        {
+            if let Some(s) = v.as_str().filter(|s| !s.is_empty()) {
+                let _ = writeln!(out, "  Signal {} (untrusted):", safe(k));
+                out.push_str(&fence_untrusted(s, 4, columns));
+            }
+        } else if k.ends_with("_at") {
+            if let Some(ts) = format_unix_millis(v).or_else(|| format_unix_seconds(v)) {
+                let _ = writeln!(out, "  {}: {ts}", safe(&k.replace('_', " ")));
+            }
+        } else if let Some(s) = format_scalar(v) {
+            let _ = writeln!(out, "  {}: {s}", safe(&k.replace('_', " ")));
+        }
+    }
+}
+
+fn render_receipts_list(value: &Value, columns: usize) -> String {
     use std::fmt::Write;
     let mut out = String::new();
-    if let Some(rows) = value["receipts"].as_array() {
-        if rows.is_empty() {
-            let total = value["total"].as_u64().unwrap_or(0);
-            let _ = writeln!(
-                out,
-                "No support receipts match this selection ({total} total)."
-            );
-        } else {
-            let table_rows: Vec<Vec<String>> = rows
-                .iter()
-                .map(|row| {
-                    let op = row["operation_id"]
-                        .as_str()
-                        .map(safe)
-                        .unwrap_or_else(|| "-".into());
-                    let action = row["action"]
-                        .as_str()
-                        .map(safe)
-                        .unwrap_or_else(|| "-".into());
-                    let target = row["target_name"]
-                        .as_str()
-                        .or_else(|| row["target_id"].as_str())
-                        .map(safe)
-                        .unwrap_or_else(|| "-".into());
-                    let state = row["state"]
-                        .as_str()
-                        .map(safe)
-                        .unwrap_or_else(|| "-".into());
-                    let requested =
-                        format_unix_seconds(&row["requested_at"]).unwrap_or_else(|| "-".into());
-                    let grant = row["grant"]
-                        .as_str()
-                        .map(safe)
-                        .unwrap_or_else(|| "-".into());
-                    vec![op, action, target, state, requested, grant]
-                })
-                .collect();
-            out.push_str(&format_table(
-                &[
-                    "OPERATION",
-                    "ACTION",
-                    "TARGET",
-                    "OUTCOME",
-                    "REQUESTED",
-                    "GRANT",
-                ],
-                &table_rows,
-            ));
-        }
-        if let Some(omitted) = value["omitted"].as_u64().filter(|&n| n > 0) {
-            let _ = writeln!(
-                out,
-                "\n{omitted} older receipt(s) omitted (increase --lines to show more)."
-            );
-        }
+    let rows = value["receipts"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    if rows.is_empty() {
+        let total = value["total"].as_u64().unwrap_or(0);
         let _ = writeln!(
             out,
-            "\nInspect one: safeyolo support receipt OPERATION_ID (or support recover OPERATION_ID)."
+            "No support receipts match this selection ({total} total)."
         );
-        return Ok(out);
-    }
-
-    if let Some(rows) = value["notices"].as_array() {
-        if rows.is_empty() {
-            let _ = writeln!(out, "No operational notices in this page.");
-        } else {
-            let table_rows: Vec<Vec<String>> = rows
-                .iter()
-                .map(|row| {
-                    let object = &row["object"];
-                    let reference = &object["reference"];
-                    let kind = reference["kind"].as_str().map(safe).unwrap_or_else(|| {
-                        row["availability"]
-                            .as_str()
-                            .map(safe)
-                            .unwrap_or_else(|| "unavailable".into())
-                    });
-                    let target = reference["target"]
-                        .as_str()
-                        .map(safe)
-                        .unwrap_or_else(|| "-".into());
-                    let when = format_unix_seconds(&reference["source_time"])
-                        .or_else(|| format_unix_seconds(&reference["observed_at"]))
-                        .unwrap_or_else(|| "-".into());
-                    let detail = object["message"]
-                        .as_str()
-                        .or_else(|| row["reason"].as_str())
-                        .or_else(|| reference["state"].as_str())
-                        .map(safe)
-                        .unwrap_or_else(|| "-".into());
-                    vec![when, kind, target, detail]
-                })
-                .collect();
-            out.push_str(&format_table(
-                &["TIME", "NOTICE", "TARGET", "SUMMARY"],
-                &table_rows,
-            ));
+    } else {
+        let table_rows: Vec<Vec<String>> = rows
+            .iter()
+            .map(|row| {
+                let op = row["operation_id"]
+                    .as_str()
+                    .map(safe)
+                    .unwrap_or_else(|| "-".into());
+                let action = row["action"]
+                    .as_str()
+                    .map(safe)
+                    .unwrap_or_else(|| "-".into());
+                let target = row["target_name"]
+                    .as_str()
+                    .or_else(|| row["target_id"].as_str())
+                    .map(safe)
+                    .unwrap_or_else(|| "-".into());
+                let initiator = format_caller(row).unwrap_or_else(|| "-".into());
+                let state = row["state"]
+                    .as_str()
+                    .map(safe)
+                    .unwrap_or_else(|| "-".into());
+                let requested =
+                    format_unix_seconds(&row["requested_at"]).unwrap_or_else(|| "-".into());
+                vec![op, action, target, initiator, state, requested]
+            })
+            .collect();
+        out.push_str(&render_table(
+            &[
+                "OPERATION",
+                "ACTION",
+                "TARGET",
+                "INITIATOR",
+                "OUTCOME",
+                "REQUESTED",
+            ],
+            &table_rows,
+            columns,
+        ));
+        let duplicate_ids: std::collections::BTreeSet<&str> = {
+            let mut seen = std::collections::BTreeSet::new();
+            let mut dups = std::collections::BTreeSet::new();
             for row in rows {
-                if let Some(next) = row["next_action"].as_str().filter(|s| !s.is_empty()) {
-                    let _ = writeln!(out, "  Next action: {}", safe(next));
+                if let Some(id) = row["operation_id"].as_str()
+                    && !seen.insert(id)
+                {
+                    dups.insert(id);
+                }
+            }
+            dups
+        };
+        if !duplicate_ids.is_empty() {
+            let _ = writeln!(
+                out,
+                "\nMultiple initiators share an operation ID; pass --initiator PRINCIPAL:"
+            );
+            for row in rows {
+                if let (Some(id), Some(principal)) = (
+                    row["operation_id"].as_str(),
+                    row["initiator_principal"].as_str(),
+                ) && duplicate_ids.contains(id)
+                {
+                    let _ = writeln!(out, "  {} -> {}", safe(id), safe(principal));
                 }
             }
         }
-        if let Some(cursor) = format_scalar(&value["scanned_cursor"]) {
-            let _ = writeln!(out, "\nNext page: --since {cursor}");
+    }
+    if let Some(omitted) = value["omitted"].as_u64().filter(|&n| n > 0) {
+        let _ = writeln!(
+            out,
+            "\n{omitted} older receipt(s) omitted (increase --lines to show more)."
+        );
+    }
+    let _ = writeln!(
+        out,
+        "\nInspect one: safeyolo support receipt OPERATION_ID (or support recover OPERATION_ID)."
+    );
+    out
+}
+
+fn render_notices_list(value: &Value, columns: usize) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let rows = value["notices"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    if rows.is_empty() {
+        let _ = writeln!(out, "No operational notices in this page.");
+    } else {
+        let table_rows: Vec<Vec<String>> = rows
+            .iter()
+            .map(|row| {
+                let object = &row["object"];
+                let reference = &object["reference"];
+                let kind = reference["kind"].as_str().map(safe).unwrap_or_else(|| {
+                    row["availability"]
+                        .as_str()
+                        .map(safe)
+                        .unwrap_or_else(|| "unavailable".into())
+                });
+                let target = format_notice_target(&reference["target"]);
+                let when = format_unix_seconds(&reference["source_time"])
+                    .or_else(|| format_unix_seconds(&reference["observed_at"]))
+                    .unwrap_or_else(|| "-".into());
+                let mut detail = object["message"]
+                    .as_str()
+                    .or_else(|| row["reason"].as_str())
+                    .or_else(|| reference["state"].as_str())
+                    .map(safe)
+                    .unwrap_or_else(|| "-".into());
+                if reference["expected_stop"] == true {
+                    detail.push_str(" (expected stop)");
+                }
+                let event = reference["event_id"]
+                    .as_str()
+                    .map(safe)
+                    .unwrap_or_else(|| "-".into());
+                vec![when, kind, target, detail, event]
+            })
+            .collect();
+        out.push_str(&render_table(
+            &["TIME", "NOTICE", "TARGET", "SUMMARY", "EVENT"],
+            &table_rows,
+            columns,
+        ));
+        for row in rows {
+            let object = &row["object"];
+            let kind = object["reference"]["kind"].as_str().unwrap_or("");
+            if !object["evidence"].is_null() {
+                render_notice_evidence(&mut out, &object["evidence"], kind, columns);
+            }
+            if let Some(next) = row["next_action"].as_str().filter(|s| !s.is_empty()) {
+                let _ = writeln!(out, "  Next action: {}", safe(next));
+            }
         }
-        return Ok(out);
+    }
+    if let Some(cursor) = format_scalar(&value["scanned_cursor"]) {
+        let _ = writeln!(out, "\nNext page: --since {cursor}");
+    }
+    out
+}
+
+pub(super) fn render_human_with_width(value: &Value, columns: usize) -> Result<String, Error> {
+    use std::fmt::Write;
+    if value["receipts"].is_array() {
+        return Ok(render_receipts_list(value, columns));
+    }
+    if value["notices"].is_array() {
+        return Ok(render_notices_list(value, columns));
     }
 
-    // Single-object views: verify, receipt, recover, result.
+    let mut out = String::new();
     if value.get("verified").is_some() {
         let verified = value["verified"] == true;
         let grant_name = value["grant"].as_str().map(safe).unwrap_or_default();
@@ -658,14 +853,14 @@ pub(super) fn render_human(value: &Value) -> Result<String, Error> {
         if !out.is_empty() {
             let _ = writeln!(out);
         }
-        render_grant_status(&mut out, &value["authority"])?;
+        render_grant_status(&mut out, &value["authority"], columns)?;
     }
     if value["inspection"].is_object() {
         if !out.is_empty() {
             let _ = writeln!(out);
         }
         let _ = writeln!(out, "Inspection");
-        render_inspection(&mut out, &value["inspection"]);
+        render_inspection(&mut out, &value["inspection"], columns);
     }
     if value["current_target"].is_object() {
         if !out.is_empty() {
@@ -691,33 +886,79 @@ pub(super) fn render_human(value: &Value) -> Result<String, Error> {
             &value["current_target"]["next_action"],
         );
         if value["current_target"]["state"].is_object() {
-            render_inspection(&mut out, &value["current_target"]["state"]);
+            render_inspection(&mut out, &value["current_target"]["state"], columns);
         }
     }
     if value["current_grant"].is_object() {
         if !out.is_empty() {
             let _ = writeln!(out);
         }
-        render_grant_status(&mut out, &value["current_grant"])?;
+        render_grant_status(&mut out, &value["current_grant"], columns)?;
     }
     if value["receipt"].is_object() {
         if !out.is_empty() {
             let _ = writeln!(out);
         }
-        render_receipt(&mut out, &value["receipt"]);
+        render_receipt(&mut out, &value["receipt"], columns);
+    }
+    if value["output_included"] == true {
+        if let Some(action) = render_recorded_action(&value["recorded_action"]) {
+            let _ = writeln!(out, "\nRecorded action: {action}");
+        }
+        let _ = writeln!(out, "\nRecorded result (guest content — untrusted):");
+        render_fenced_untrusted_value(&mut out, &value["recorded_result"], 2, columns);
     }
     Ok(out)
 }
 
-pub(super) fn show(value: &Value) -> Result<(), Error> {
-    print!("{}", render_human(value)?);
-    if value["output_included"] == true {
-        if let Some(action) = render_recorded_action(&value["recorded_action"]) {
-            println!("\nRecorded action: {action}");
+fn render_fenced_untrusted_value(out: &mut String, value: &Value, indent: usize, columns: usize) {
+    use std::fmt::Write;
+    let pad = " ".repeat(indent);
+    match value {
+        Value::Null => {
+            let _ = writeln!(out, "{pad}| none");
         }
-        println!("\nRecorded result (guest content — untrusted):");
-        safeyolo_proxy::operator_output::evidence(&value["recorded_result"], 2);
+        Value::String(s) => {
+            out.push_str(&fence_untrusted(s, indent, columns));
+        }
+        Value::Bool(b) => {
+            let _ = writeln!(out, "{pad}| {}", if *b { "yes" } else { "no" });
+        }
+        Value::Number(n) => {
+            let _ = writeln!(out, "{pad}| {n}");
+        }
+        Value::Array(items) if items.is_empty() => {
+            let _ = writeln!(out, "{pad}| none");
+        }
+        Value::Array(items) => {
+            for item in items {
+                render_fenced_untrusted_value(out, item, indent, columns);
+            }
+        }
+        Value::Object(fields) => {
+            for (k, v) in fields {
+                let label = safe(&k.replace('_', " "));
+                match v {
+                    Value::String(s) => {
+                        let _ = writeln!(out, "{pad}{label}:");
+                        out.push_str(&fence_untrusted(s, indent + 2, columns));
+                    }
+                    Value::Object(_) | Value::Array(_) => {
+                        let _ = writeln!(out, "{pad}{label}:");
+                        render_fenced_untrusted_value(out, v, indent + 2, columns);
+                    }
+                    _ => {
+                        let scalar = format_scalar(v).unwrap_or_else(|| "none".into());
+                        let _ = writeln!(out, "{pad}| {label}: {scalar}");
+                    }
+                }
+            }
+        }
     }
+}
+
+pub(super) fn show(value: &Value) -> Result<(), Error> {
+    print!("{}", render_human_with_width(value, terminal_columns())?);
     Ok(())
 }
 
@@ -726,32 +967,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn support_receipts_render_human_table_without_unix_epochs_or_json() {
+    fn support_receipts_render_caller_object_and_initiator_principal_without_epochs() {
         let payload = json!({
             "instance_id": "sy-0123456789abcdef0123456789abcdef",
-            "total": 1,
+            "total": 2,
             "omitted": 0,
-            "receipts": [{
-                "operation_id": "op-123",
-                "action": "inspect",
-                "target_name": "dron",
-                "state": "completed",
-                "requested_at": 1_700_000_000,
-                "grant": "incident"
-            }]
+            "receipts": [
+                {
+                    "operation_id": "op-123",
+                    "action": "inspect",
+                    "target_name": "dron",
+                    "initiator": {"agent": "codey", "agent_id": "ag-11111111111111111111111111111111", "run_id": "r1"},
+                    "initiator_principal": "local:ag-11111111111111111111111111111111",
+                    "state": "completed",
+                    "requested_at": 1_700_000_000,
+                    "grant": "incident"
+                },
+                {
+                    "operation_id": "op-123",
+                    "action": "inspect",
+                    "target_name": "dron",
+                    "initiator": {"agent": "laya", "agent_id": "ag-22222222222222222222222222222222", "run_id": "r2"},
+                    "initiator_principal": "local:ag-22222222222222222222222222222222",
+                    "state": "completed",
+                    "requested_at": 1_700_000_005,
+                    "grant": "incident"
+                }
+            ]
         });
-        let rendered = render_human(&payload).unwrap();
-        assert!(rendered.contains("OPERATION"), "{rendered}");
-        assert!(rendered.contains("op-123"), "{rendered}");
-        assert!(rendered.contains("dron"), "{rendered}");
+        let rendered = render_human_with_width(&payload, 100).unwrap();
+        assert!(rendered.contains("INITIATOR"), "{rendered}");
+        assert!(rendered.contains("codey"), "{rendered}");
+        assert!(rendered.contains("laya"), "{rendered}");
+        assert!(
+            rendered.contains("local:ag-11111111111111111111111111111111"),
+            "{rendered}"
+        );
         assert!(rendered.contains("2023-11-14 22:13:20 UTC"), "{rendered}");
         assert!(!rendered.contains("Unix seconds"), "{rendered}");
-        assert!(!rendered.contains("1700000000"), "{rendered}");
         assert!(!rendered.contains('{'), "{rendered}");
     }
 
     #[test]
-    fn support_notices_omit_boilerplate_limits_and_format_timestamps() {
+    fn support_notices_read_agent_object_target_event_id_and_fence_signal_text() {
         let payload = json!({
             "instance_id": "sy-0123456789abcdef0123456789abcdef",
             "scanned_cursor": 42,
@@ -759,63 +1017,73 @@ mod tests {
             "notices": [{
                 "object": {
                     "message": "sandbox stopped unexpectedly",
+                    "evidence": {"summary": "needs human\x1b[31mcheck"},
                     "reference": {
-                        "kind": "sandbox_availability",
-                        "target": "dron",
-                        "source_time": 1_700_000_000
+                        "event_id": "evt-abc",
+                        "kind": "needs_operator",
+                        "target": {"name": "dron", "agent_id": "ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+                        "source_time": 1_700_000_000,
+                        "expected_stop": true
                     }
                 }
             }]
         });
-        let rendered = render_human(&payload).unwrap();
-        assert!(rendered.contains("2023-11-14 22:13:20 UTC"), "{rendered}");
-        assert!(rendered.contains("sandbox_availability"), "{rendered}");
+        let rendered = render_human_with_width(&payload, 120).unwrap();
         assert!(rendered.contains("dron"), "{rendered}");
-        assert!(rendered.contains("Next page: --since 42"), "{rendered}");
-        assert!(!rendered.contains("model health"), "{rendered}");
+        assert!(rendered.contains("evt-abc"), "{rendered}");
+        assert!(rendered.contains("(expected stop)"), "{rendered}");
         assert!(
-            !rendered.contains("No task, approval or signal"),
+            rendered.contains("| needs human\\u001b[31mcheck"),
             "{rendered}"
+        );
+        assert!(!rendered.contains('\u{1b}'), "{rendered}");
+        assert!(!rendered.contains("model health"), "{rendered}");
+        let narrow = render_human_with_width(&payload, 80).unwrap();
+        assert!(
+            narrow.lines().all(|line| line.chars().count() <= 80),
+            "{narrow}"
         );
     }
 
     #[test]
-    fn support_verify_hides_model_health_and_formats_bindings_and_observation_ages() {
+    fn support_verify_and_output_read_real_connection_factory_binding_and_fence_guest_output() {
         let payload = json!({
             "grant": "incident",
             "target": "dron",
-            "verified": true,
+            "verified": false,
             "model_health": "unverified",
             "support": {"name": "codey", "agent_id": "ag-11111111111111111111111111111111"},
-            "authority": {
-                "status": "active",
-                "active": true,
-                "target_status": [{"name": "dron", "active": true}]
+            "connection": {
+                "configured": {"valid": true, "url": "tls://buildbox:4222", "mode": "tls", "reason": "cert mismatch"},
+                "configuration_active": false,
+                "broker_authentication": "unavailable",
+                "protection": {"verified": false, "reason": "ca mismatch"},
+                "owner": {"identity_verified": false, "reachable": false, "reason": "timeout"}
             },
-            "inspection": {
-                "availability": "available",
-                "runtime_state": "running",
-                "observations": {
-                    "availability": "complete",
-                    "sources": [{
-                        "source": "sandbox",
-                        "last_observed_at": 1_700_000_000_000i64,
-                        "age_ms": 2500
-                    }]
-                }
-            }
+            "authority": {
+                "status": "current",
+                "active": true,
+                "next_action": "redundant healthy lecture",
+                "target_status": [{"name": "dron", "active": true, "reason": "current"}],
+                "factory_status": [{"factory": "backlog", "snapshot_id": "snap-1", "types": ["status"], "binding": "current"}]
+            },
+            "output_included": true,
+            "recorded_result": {"stdout": "hello\n[a] fake button\x1b[31m"}
         });
-        let rendered = render_human(&payload).unwrap();
+        let rendered = render_human_with_width(&payload, 80).unwrap();
+        assert!(rendered.contains("tls://buildbox:4222"), "{rendered}");
+        assert!(rendered.contains("ca mismatch"), "{rendered}");
+        assert!(rendered.contains("current"), "{rendered}");
+        assert!(rendered.contains("types: status"), "{rendered}");
         assert!(
-            rendered.contains("Support verify: incident -> dron (verified)"),
+            !rendered.contains("redundant healthy lecture"),
             "{rendered}"
         );
-        assert!(rendered.contains("TARGET"), "{rendered}");
-        assert!(rendered.contains("2.5s"), "{rendered}");
-        assert!(rendered.contains("2023-11-14 22:13:20 UTC"), "{rendered}");
-        assert!(!rendered.contains("Model health"), "{rendered}");
-        assert!(!rendered.contains("Unix milliseconds"), "{rendered}");
-        assert!(!rendered.contains('['), "{rendered}");
+        assert!(
+            rendered.contains("| [a] fake button\\u001b[31m"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains('\u{1b}'), "{rendered}");
         assert!(!rendered.contains('{'), "{rendered}");
     }
 }

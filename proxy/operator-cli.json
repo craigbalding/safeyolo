@@ -11324,8 +11324,7 @@
       "label_saved_home_route_name": "Saved home route name",
       "label_connection_action": "Connection action",
       "label_route": "Route",
-      "label_loopback_monitor_port": "Loopback monitor port",
-      "label_restart_this_owner_s_services": "Restart this owner's services?"
+      "label_loopback_monitor_port": "Loopback monitor port"
     },
     "connection": {
       "menu": "Connection - this instance\n  1  Verify    Inspect a local endpoint or saved route\n  2  Broker    Prepare the destination listener and trusted handoff\n  3  Import    Adopt a handoff addressed to this source\n  4  Activate  Restart this owner's proxy and Coord\n  q  Quit",
@@ -11334,14 +11333,13 @@
       "protection_prompt": "Protection [{default}]: ",
       "review": "Connection review\n  Direction: {source} -> {owner}; no reverse route\n  Listener before: {before}\n  Listener after: {listen}:{client_port} ({protection})\n  Source endpoint: {endpoint}\n  Protection: {validation}",
       "ca": "  CA fingerprint: {digest}\n  CA trust changed: {change}",
-      "credential": "  Peer credential: {change}\n  Permissions added: broker authentication only; no room, support or approval grant\n  Private keys: retained on {owner}; not included in the handoff\n  Activation: restart {owner}'s proxy and Coord; requests/feeds may be interrupted",
+      "credential": "  Peer credential: {change}\n  Private keys: retained on {owner}; not included in the handoff\n  Activation: restart {owner}'s proxy and Coord; requests/feeds may be interrupted",
       "choices": "  [a] Apply (save configuration and trust)   [e] Edit a field   [d] Details   [q] Cancel",
       "cancelled": "No broker configuration or trust applied.\nGenerated material kept on {owner}. Resume: {command} configure connection",
       "saved": "Broker configuration and source trust saved. Activation still required.",
       "handoff": "Private handoff saved: {path}\nContains the scoped broker credential and public CA; keep it private.\nOn {source}: {command} configure connection import --from {path}\nOn {owner}: {command} configure connection activate --client-port {client_port} --monitor-port {monitor_port}",
       "self": "Select a different initialized source instance. No broker configuration or trust applied.",
-      "import_address": "Handoff addressed to: {source} - this instance\nDestination: {owner}\nUse only a handoff received through your trusted administrative channel.",
-      "import_review": "Connection review\n  Source: {source} - {root}\n  Route {name} before: {before}\n  Destination: {owner} - {destination_root}\n  Endpoint: {endpoint}\n  Protection: {protection}\n  CA trust rotation: {change}\n  Credential: scoped broker credential, retained privately on {source}\n  Activation: next request; no local listener or reverse route added\n  Permissions added: no room, support or approval grant\n  [a] Apply (install destination and trust)   [e] Edit a field   [d] Details   [q] Cancel",
+      "import_review": "Connection review\n  Source: {source} - {root}\n  Route {name} before: {before}\n  Destination: {owner} - {destination_root}\n  Endpoint: {endpoint}\n  Protection: {protection}\n  CA trust rotation: {change}\n  Credential: scoped broker credential, retained privately on {source}\n  Activation: next request; no local listener or reverse route added\n  [a] Apply (install destination and trust)   [e] Edit a field   [d] Details   [q] Cancel",
       "import_cancelled": "Route {name} not changed. Private handoff kept.\nResume: {command} configure connection",
       "import_wrong": "Handoff is not addressed to this instance. No route installed. Obtain this source's handoff through the trusted administrative channel.",
       "route_saved": "Route {name} saved; ready for the next request.",
@@ -11352,7 +11350,7 @@
       "ports_invalid": "Client and monitor ports must be distinct and nonzero. No services stopped.",
       "local_ready": "Local broker: authenticated and connected.",
       "local_unavailable": "Local broker unavailable. Saved connection retained.\nInspect: {command} coord status",
-      "route_status": "Route {name}: configured; effective on the next request\nEndpoint protection: {protection}\nBroker authentication: {authentication}\nDestination identity and request/reply: {identity}\nNotification delivery: unverified",
+      "route_status": "Route {name}: configured; effective on the next request\nEndpoint protection: {protection}\nBroker authentication: {authentication}\nDestination identity and request/reply: {identity}",
       "proxy_stop_failed": "Activation stopped: proxy stop failed; Coord was not changed. Inspect: {command} status",
       "proxy_start_failed": "Coord active on {client_port}/{monitor_port}; proxy startup failed. Inspect: {command} status",
       "tls_material_prompt": "TLS material [generate/renew/import/reuse; default {default}]: ",
@@ -12804,7 +12802,18 @@
             "approvals",
             "tls",
             "mount",
-            "init"
+            "init",
+            "config"
+          ]
+        ],
+        [
+          "Diagnostics & evidence",
+          [
+            "diagnose",
+            "observations",
+            "traffic",
+            "signals",
+            "support"
           ]
         ],
         [
@@ -12814,20 +12823,9 @@
             "factory",
             "project",
             "job",
-            "support",
-            "signals",
-            "traffic",
-            "observations",
-            "diagnose"
-          ]
-        ],
-        [
-          "Labs & setup",
-          [
             "demo",
             "lab",
-            "guest",
-            "config"
+            "guest"
           ]
         ],
         [
@@ -12853,7 +12851,6 @@
             "add",
             "list",
             "start",
-            "run",
             "stop",
             "attach",
             "shell",
@@ -12865,7 +12862,6 @@
           "Configuration & mounts",
           [
             "config",
-            "configure",
             "auth",
             "mount",
             "unmount",
@@ -12886,8 +12882,15 @@
             "remove",
             "cleanup",
             "diag",
-            "diagnostics",
             "recover"
+          ]
+        ],
+        [
+          "Compatibility aliases",
+          [
+            "run",
+            "configure",
+            "diagnostics"
           ]
         ]
       ],
@@ -12901,17 +12904,17 @@
             "watch",
             "history",
             "catch-up",
-            "status",
-            "state"
+            "brief",
+            "status"
           ]
         ],
         [
-          "Work & proposals",
+          "Work & signals",
           [
             "work",
             "proposals",
-            "brief",
             "signal",
+            "state",
             "completion-notes",
             "dispatch-trigger"
           ]

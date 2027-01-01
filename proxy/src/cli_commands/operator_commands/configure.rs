@@ -279,7 +279,12 @@ fn format_factory_directions(directions: &Value) -> Option<String> {
                     .as_str()
                     .or_else(|| entry["name"].as_str())
                     .unwrap_or("factory");
-                let kinds = strings(&entry["directions"]);
+                let raw_kinds = if entry.get("types").is_some() {
+                    &entry["types"]
+                } else {
+                    &entry["directions"]
+                };
+                let kinds = strings(raw_kinds);
                 if kinds.is_empty() {
                     safe(factory)
                 } else {
@@ -309,31 +314,59 @@ fn format_factory_directions(directions: &Value) -> Option<String> {
     None
 }
 
+fn format_compact_value(value: &Value) -> String {
+    match value {
+        Value::Null => "none".into(),
+        Value::String(s) => safe(s),
+        Value::Bool(b) => if *b { "yes" } else { "no" }.into(),
+        Value::Number(n) => n.to_string(),
+        Value::Array(items) => {
+            let parts: Vec<String> = items.iter().map(format_compact_value).collect();
+            if parts.is_empty() {
+                "none".into()
+            } else {
+                parts.join(", ")
+            }
+        }
+        Value::Object(map) => {
+            let parts: Vec<String> = map
+                .iter()
+                .filter(|(_, v)| !v.is_null())
+                .map(|(k, v)| {
+                    format!(
+                        "{}: {}",
+                        safe(&k.replace('_', " ")),
+                        format_compact_value(v)
+                    )
+                })
+                .collect();
+            if parts.is_empty() {
+                "none".into()
+            } else {
+                parts.join(", ")
+            }
+        }
+    }
+}
+
 fn show_authority(value: &Value) -> Result<(), Error> {
     let report = &value["authority"]["considered"];
     if report.is_null() {
         println!("Authority composition: unavailable.");
         return Ok(());
     }
+    let labels = super::principal_label_map(value);
+    let local_owner = report["coverage"]
+        .as_array()
+        .and_then(|c| c.first())
+        .and_then(|c| c["owner"]["instance_id"].as_str());
     println!("Authority composition: {}", safe(text(&report["summary"])));
     for coverage in report["coverage"].as_array().into_iter().flatten() {
         let owner = safe(text(&coverage["owner"]["instance_id"]));
         let status = safe(text(&coverage["status"]));
-        let observed = coverage["observed_at"]
-            .as_i64()
-            .and_then(|ms| time::OffsetDateTime::from_unix_timestamp(ms.div_euclid(1_000)).ok())
-            .map(|dt| {
-                format!(
-                    "{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
-                    dt.year(),
-                    u8::from(dt.month()),
-                    dt.day(),
-                    dt.hour(),
-                    dt.minute(),
-                    dt.second()
-                )
-            })
-            .unwrap_or_else(|| "unknown".into());
+        let observed =
+            safeyolo_proxy::operator_output::format_unix_millis(&coverage["observed_at"])
+                .unwrap_or_else(|| "unknown".into());
         println!("  Owner {owner}: {status} (observed {observed})");
     }
     for (heading, key) in [
@@ -347,11 +380,12 @@ fn show_authority(value: &Value) -> Result<(), Error> {
                 continue;
             }
             for item in items {
-                let summary = item["explanation"]
+                let raw_summary = item["explanation"]
                     .as_str()
                     .or_else(|| item.as_str())
                     .map(safe)
-                    .unwrap_or_else(|| safeyolo_proxy::operator_output::text(item));
+                    .unwrap_or_else(|| format_compact_value(item));
+                let summary = super::replace_principal_uuids(&raw_summary, local_owner, &labels);
                 println!("  {heading}: {summary}");
             }
         } else if report.get(key).is_some() {
@@ -363,23 +397,14 @@ fn show_authority(value: &Value) -> Result<(), Error> {
             && !items.is_empty()
         {
             for conflict in items {
-                let controller = conflict["controller"]["name"]
-                    .as_str()
-                    .or_else(|| conflict["controller"]["agent_id"].as_str())
-                    .unwrap_or("unknown");
-                let reviewer = conflict["reviewer"]["name"]
-                    .as_str()
-                    .or_else(|| conflict["reviewer"]["agent_id"].as_str())
-                    .unwrap_or("unknown");
-                let beneficiary = conflict["beneficiary"]["name"]
-                    .as_str()
-                    .or_else(|| conflict["beneficiary"]["agent_id"].as_str())
-                    .unwrap_or("unknown");
+                let controller =
+                    super::format_principal_ref(&conflict["controller"], local_owner, &labels);
+                let reviewer =
+                    super::format_principal_ref(&conflict["reviewer"], local_owner, &labels);
+                let beneficiary =
+                    super::format_principal_ref(&conflict["beneficiary"], local_owner, &labels);
                 println!(
-                    "  {heading} reviewer conflict: {} controls both reviewer {} and beneficiary {}",
-                    safe(controller),
-                    safe(reviewer),
-                    safe(beneficiary)
+                    "  {heading} reviewer conflict: {controller} controls both reviewer {reviewer} and beneficiary {beneficiary}"
                 );
             }
         }
@@ -565,7 +590,7 @@ fn scope_summary(scope: &Value) -> String {
             "room_scope",
             &[("permissions", &strings(&scope["permissions"]))],
         ),
-        _ => context_json(scope).unwrap_or_else(|_| "scope unavailable".into()),
+        _ => format_compact_value(scope),
     }
 }
 fn delegation_summary(value: &Value) -> String {
@@ -715,10 +740,13 @@ fn decision_preview(value: &Value, approvals: bool) -> Result<(), Error> {
             "factory_directions",
         ] {
             if let Some(items) = after[field].as_array().filter(|items| !items.is_empty()) {
-                let formatted = if items.iter().all(Value::is_string) {
+                let formatted = if field == "factory_directions" {
+                    format_factory_directions(&after[field])
+                        .unwrap_or_else(|| format_compact_value(&after[field]))
+                } else if items.iter().all(Value::is_string) {
                     safe(&strings(&after[field]))
                 } else {
-                    context_json(&after[field])?
+                    format_compact_value(&after[field])
                 };
                 println!("  {}: {}", field.replace('_', " "), formatted);
             }
@@ -775,10 +803,9 @@ pub(super) fn show_preview(value: &Value, approvals: bool) -> Result<(), Error> 
         println!("{}", safe(effect));
     }
     if let Some(remaining) = value.get("independent_access") {
-        println!(
-            "Independent access after revocation: {}",
-            context_json(remaining)?
-        );
+        let mut buf = String::new();
+        super::render_independent_access(&mut buf, remaining);
+        print!("{buf}");
     }
     if let Some(revocation) = value["revocation"].as_str() {
         println!("{}", safe(revocation));
@@ -1303,7 +1330,10 @@ async fn submit_apply(
                     .as_str()
                     .is_some_and(|state| !matches!(state, "recorded" | "delivered" | "complete"))
                 {
-                    println!("Audit delivery: {}", context_json(&saved["audit_status"])?);
+                    println!(
+                        "Audit delivery: {}",
+                        format_compact_value(&saved["audit_status"])
+                    );
                 }
             }
             Ok(true)
@@ -2405,7 +2435,7 @@ async fn pending_scope(
             "{}: {} — {}",
             index + 1,
             safe(text(&entry["agent"])),
-            context_json(&entry["summary"])?
+            format_compact_value(&entry["summary"])
         );
     }
     let index = ask(label("label_request_number"), "")?.parse::<usize>()?;
