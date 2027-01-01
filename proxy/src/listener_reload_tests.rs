@@ -65,7 +65,10 @@ async fn failed_addition_preserves_marker_identity_and_cleans_staged_socket() {
     assert!(proxy.reload(config.clone()).await.is_err());
     assert_eq!(std::fs::read(&config.readiness_file).unwrap(), before);
     assert_eq!(std::fs::metadata(&old_path).unwrap().ino(), inode);
-    assert_eq!(proxy.listeners[&old_path].agent_id, "alice");
+    assert_eq!(
+        proxy.listeners_for_test()[&old_path].agent_id_for_test(),
+        "alice"
+    );
     assert!(Arc::ptr_eq(&current, &proxy.runtime.read().unwrap()));
     assert!(!staged.exists());
     assert_eq!(std::fs::read(occupied).unwrap(), b"owned ordinary file");
@@ -78,20 +81,29 @@ async fn same_path_transfer_keeps_inode_and_stops_old_accept_owner() {
     let mut config = config(directory.path());
     let mut proxy = Proxy::start(config.clone()).await.unwrap();
     let path = config.listeners[0].socket_path.clone();
-    let old_socket = proxy.listeners[&path].listener.clone();
-    let old_task = proxy.listeners[&path].task.abort_handle();
-    let old_stop = proxy.listeners[&path].stop.subscribe();
+    let old_socket = proxy.listeners_for_test()[&path]
+        .listener_for_test()
+        .clone();
+    let old_task = proxy.listeners_for_test()[&path]
+        .task_for_test()
+        .abort_handle();
+    let old_stop = proxy.listeners_for_test()[&path]
+        .stop_for_test()
+        .subscribe();
     let inode = std::fs::metadata(&path).unwrap().ino();
     config.listeners[0].agent_id = "bob".into();
     config.listeners[0].source_id = Some("192.0.2.2".into());
     config.reload_id = Some("new-identity".into());
     proxy.reload(config.clone()).await.unwrap();
     assert!(*old_stop.borrow());
-    assert!(Arc::ptr_eq(&old_socket, &proxy.listeners[&path].listener));
+    assert!(Arc::ptr_eq(
+        &old_socket,
+        proxy.listeners_for_test()[&path].listener_for_test()
+    ));
     assert_eq!(std::fs::metadata(&path).unwrap().ino(), inode);
-    assert_eq!(proxy.listeners[&path].agent_id, "bob");
+    assert_eq!(proxy.listeners_for_test()[&path].agent_id_for_test(), "bob");
     assert_eq!(
-        proxy.listeners[&path].source_id.as_deref(),
+        proxy.listeners_for_test()[&path].source_id_for_test(),
         Some("192.0.2.2")
     );
     assert_eq!(marker(&config.readiness_file)["reload_id"], "new-identity");
@@ -121,7 +133,7 @@ async fn late_circuit_failure_preserves_listener_and_acknowledgement() {
     // A real existing synchronous circuit callback poisons the owner while
     // holding its lock. Reload reaches this owner only after staging the binds.
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _ = current.circuits.restore(
+        let _ = current.circuits().restore(
             &json!({"states":{"owned.invalid":{
                 "state":"open","opened_at":0,"failure_streak":1,
             }}}),
@@ -142,7 +154,10 @@ async fn late_circuit_failure_preserves_listener_and_acknowledgement() {
     assert!(proxy.reload(config.clone()).await.is_err());
     assert_eq!(std::fs::read(&config.readiness_file).unwrap(), before);
     assert_eq!(std::fs::metadata(&old_path).unwrap().ino(), inode);
-    assert_eq!(proxy.listeners[&old_path].agent_id, "alice");
+    assert_eq!(
+        proxy.listeners_for_test()[&old_path].agent_id_for_test(),
+        "alice"
+    );
     assert!(Arc::ptr_eq(&current, &proxy.runtime.read().unwrap()));
     assert!(!staged.exists());
     proxy.shutdown().await;
@@ -161,7 +176,7 @@ async fn marker_failure_after_commit_is_unconfirmed_and_can_be_reconciled() {
     assert!(!old_ready.exists());
     assert!(!config.readiness_file.exists());
     assert_eq!(
-        proxy.listeners[&config.listeners[0].socket_path].agent_id,
+        proxy.listeners_for_test()[&config.listeners[0].socket_path].agent_id_for_test(),
         "bob"
     );
     assert_eq!(
@@ -181,8 +196,12 @@ async fn missing_socket_path_is_rebound_before_identity_transfer() {
     let mut config = config(directory.path());
     let mut proxy = Proxy::start(config.clone()).await.unwrap();
     let path = config.listeners[0].socket_path.clone();
-    let old_socket = proxy.listeners[&path].listener.clone();
-    let old_stop = proxy.listeners[&path].stop.subscribe();
+    let old_socket = proxy.listeners_for_test()[&path]
+        .listener_for_test()
+        .clone();
+    let old_stop = proxy.listeners_for_test()[&path]
+        .stop_for_test()
+        .subscribe();
     std::fs::remove_file(&path).unwrap();
     config.listeners[0].agent_id = "bob".into();
     config.reload_id = Some("restored-path".into());
@@ -193,9 +212,12 @@ async fn missing_socket_path_is_rebound_before_identity_transfer() {
             .file_type()
             .is_socket()
     );
-    assert!(!Arc::ptr_eq(&old_socket, &proxy.listeners[&path].listener));
+    assert!(!Arc::ptr_eq(
+        &old_socket,
+        proxy.listeners_for_test()[&path].listener_for_test()
+    ));
     assert!(*old_stop.borrow());
-    assert_eq!(proxy.listeners[&path].agent_id, "bob");
+    assert_eq!(proxy.listeners_for_test()[&path].agent_id_for_test(), "bob");
     assert_eq!(marker(&config.readiness_file)["reload_id"], "restored-path");
     drop(old_socket);
     proxy.shutdown().await;
@@ -210,8 +232,12 @@ async fn occupied_replacement_path_rejects_transfer_without_new_acknowledgement(
     let before = std::fs::read(&config.readiness_file).unwrap();
     let current = proxy.runtime.read().unwrap().clone();
     let path = config.listeners[0].socket_path.clone();
-    let old_socket = proxy.listeners[&path].listener.clone();
-    let old_stop = proxy.listeners[&path].stop.subscribe();
+    let old_socket = proxy.listeners_for_test()[&path]
+        .listener_for_test()
+        .clone();
+    let old_stop = proxy.listeners_for_test()[&path]
+        .stop_for_test()
+        .subscribe();
     std::fs::remove_file(&path).unwrap();
     std::fs::write(&path, b"owned replacement file").unwrap();
     config.listeners[0].agent_id = "bob".into();
@@ -219,9 +245,15 @@ async fn occupied_replacement_path_rejects_transfer_without_new_acknowledgement(
     assert!(proxy.reload(config.clone()).await.is_err());
     assert_eq!(std::fs::read(&config.readiness_file).unwrap(), before);
     assert!(Arc::ptr_eq(&current, &proxy.runtime.read().unwrap()));
-    assert!(Arc::ptr_eq(&old_socket, &proxy.listeners[&path].listener));
+    assert!(Arc::ptr_eq(
+        &old_socket,
+        proxy.listeners_for_test()[&path].listener_for_test()
+    ));
     assert!(!*old_stop.borrow());
-    assert_eq!(proxy.listeners[&path].agent_id, "alice");
+    assert_eq!(
+        proxy.listeners_for_test()[&path].agent_id_for_test(),
+        "alice"
+    );
     assert_eq!(std::fs::read(&path).unwrap(), b"owned replacement file");
     drop(old_socket);
     proxy.shutdown().await;
@@ -315,8 +347,9 @@ async fn dropping_listener_stops_its_unpolled_task() {
     let runtime = std::sync::Arc::new(
         Runtime::new(config(directory.path()), "owned-listener-drop", None, None).unwrap(),
     );
-    let (socket, path) = crate::SocketPath::bind(&directory.path().join("alice.sock")).unwrap();
-    let listener = crate::RunningListener::start(
+    let (socket, path) =
+        crate::SocketPath::bind_for_test(&directory.path().join("alice.sock")).unwrap();
+    let listener = crate::RunningListener::start_for_test(
         socket,
         path,
         crate::AgentListener {
@@ -327,7 +360,7 @@ async fn dropping_listener_stops_its_unpolled_task() {
         std::sync::Arc::new(std::sync::RwLock::new(runtime.clone())),
         std::sync::Arc::default(),
     );
-    let task = listener.task.abort_handle();
+    let task = listener.task_for_test().abort_handle();
     // Directly dropping the listener closes its stop channel. The task must
     // observe sender loss even when it has not yet been polled.
     drop(listener);

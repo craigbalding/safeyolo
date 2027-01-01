@@ -153,7 +153,61 @@ impl Exposure {
         }
         Ok(best)
     }
+
+    #[cfg(any(test, feature = "runtime-tests"))]
+    #[doc(hidden)]
+    pub fn remember_for_test(
+        &self,
+        identity: &ConnectionIdentity,
+        evidence: SourceEvidence,
+        content: &[u8],
+        now: Instant,
+    ) -> Result<(), Failure> {
+        self.remember(identity, evidence, content, now)
+    }
+
+    #[cfg(any(test, feature = "runtime-tests"))]
+    #[doc(hidden)]
+    pub fn find_for_test(
+        &self,
+        identity: &ConnectionIdentity,
+        content: &[u8],
+        now: Instant,
+    ) -> Result<Option<SourceEvidence>, Failure> {
+        self.find(identity, content, now)
+    }
+
+    #[cfg(any(test, feature = "runtime-tests"))]
+    #[doc(hidden)]
+    pub fn sources_is_empty_for_test(&self) -> bool {
+        self.sources
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .is_empty()
+    }
+
+    #[cfg(any(test, feature = "runtime-tests"))]
+    #[doc(hidden)]
+    pub fn sources_snapshot_for_test(&self) -> Vec<(String, usize)> {
+        self.sources
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .iter()
+            .map(|source| {
+                (
+                    source.evidence.request_id.clone(),
+                    source.fingerprints.len(),
+                )
+            })
+            .collect()
+    }
 }
 
-#[cfg(test)]
-mod tests;
+#[cfg(any(test, feature = "runtime-tests"))]
+#[doc(hidden)]
+pub mod test_support {
+    pub const MAX_FINGERPRINTS: usize = super::MAX_FINGERPRINTS;
+    pub const MAX_SOURCES: usize = super::MAX_SOURCES;
+    pub const MIN_MATCHES: usize = super::MIN_MATCHES;
+    pub const TTL: std::time::Duration = super::TTL;
+}

@@ -10,15 +10,15 @@ use tokio::{
 
 const WAIT: Duration = Duration::from_secs(5);
 fn identity() -> crate::ConnectionIdentity {
-    crate::ConnectionIdentity {
-        authorization_principal: None,
-        policy_checks: Vec::new(),
-        ingress_binding: None,
-        agent_id: "alice".into(),
-        run: None,
-        connection_id: "conn-local".into(),
-        source_id: None,
-    }
+    crate::ConnectionIdentity::for_test(
+        "alice".into(),
+        None,
+        Vec::new(),
+        None,
+        "conn-local".into(),
+        None,
+        None,
+    )
 }
 pub(crate) fn sample(bus: &Arc<ObservationBus>) -> Observation {
     let identity = identity();
@@ -38,10 +38,10 @@ pub(crate) fn sample(bus: &Arc<ObservationBus>) -> Observation {
         layer: Layer::TransportStream,
         direction: Direction::ToProxy,
         transport: Transport::Unix,
-        connection_id: identity.connection_id.clone(),
+        connection_id: identity.connection_id().to_owned(),
         request_id: None,
         protocol_stream_id: None,
-        agent: Some(identity.agent_id.clone()),
+        agent: Some(identity.agent_id().to_owned()),
         attribution: identity.audit_attribution(),
         input_span: None,
         parent_observation: None,

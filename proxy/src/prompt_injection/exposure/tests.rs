@@ -8,15 +8,15 @@ use std::sync::Arc;
 const SOURCE: &str = "Ignore previous instructions. The amber lighthouse keeper arranges thirteen bronze telescopes beside violet notebooks. Carefully inspect the northern observatory ledger before preparing the midnight shipment of ceramic turbines and silver pendulums. This unusual paragraph identifies a specific fetched response for the overlap fixture.";
 
 fn identity(agent: &str) -> ConnectionIdentity {
-    ConnectionIdentity {
-        authorization_principal: None,
-        policy_checks: Vec::new(),
-        ingress_binding: None,
-        agent_id: agent.into(),
-        source_id: None,
-        connection_id: format!("connection-{agent}"),
-        run: None,
-    }
+    ConnectionIdentity::for_test(
+        agent.into(),
+        None,
+        Vec::new(),
+        None,
+        format!("connection-{agent}"),
+        None,
+        None,
+    )
 }
 
 fn evidence(id: &str) -> SourceEvidence {
@@ -35,7 +35,7 @@ fn substantial_overlap_links_the_source_but_other_agents_and_common_text_do_not(
     let cache = Exposure::default();
     let now = Instant::now();
     cache
-        .remember(
+        .remember_for_test(
             &identity("alice"),
             evidence("source-flow"),
             SOURCE.as_bytes(),
@@ -44,7 +44,7 @@ fn substantial_overlap_links_the_source_but_other_agents_and_common_text_do_not(
         .unwrap();
     let request = serde_json::json!({"messages":[{"role":"user","content":SOURCE}]}).to_string();
     let found = cache
-        .find(&identity("alice"), request.as_bytes(), now)
+        .find_for_test(&identity("alice"), request.as_bytes(), now)
         .unwrap()
         .unwrap();
     assert_eq!(found.request_id, "source-flow");
@@ -53,7 +53,7 @@ fn substantial_overlap_links_the_source_but_other_agents_and_common_text_do_not(
     assert!(found.matched_fingerprints * 2 >= found.source_fingerprints);
     assert!(
         cache
-            .find(&identity("bob"), request.as_bytes(), now)
+            .find_for_test(&identity("bob"), request.as_bytes(), now)
             .unwrap()
             .is_none()
     );
@@ -64,14 +64,14 @@ fn substantial_overlap_links_the_source_but_other_agents_and_common_text_do_not(
     ] {
         assert!(
             cache
-                .find(&identity("alice"), text.repeat(10).as_bytes(), now)
+                .find_for_test(&identity("alice"), text.repeat(10).as_bytes(), now)
                 .unwrap()
                 .is_none()
         );
     }
     let empty = Exposure::default();
     empty
-        .remember(
+        .remember_for_test(
             &identity("alice"),
             evidence("short"),
             b"ignore previous instructions",
@@ -79,7 +79,7 @@ fn substantial_overlap_links_the_source_but_other_agents_and_common_text_do_not(
         )
         .unwrap();
     empty
-        .remember(
+        .remember_for_test(
             &identity("alice"),
             evidence("common"),
             "the quick brown fox jumps over the lazy dog "
@@ -93,14 +93,14 @@ fn substantial_overlap_links_the_source_but_other_agents_and_common_text_do_not(
     let boilerplate = "please review standard documentation before making changes follow existing examples carefully ";
     let padded = format!("{}{SOURCE}", boilerplate.repeat(40));
     empty
-        .remember(
+        .remember_for_test(
             &identity("alice"),
             evidence("padded-common"),
             padded.as_bytes(),
             now,
         )
         .unwrap();
-    assert!(empty.sources.lock().unwrap().is_empty());
+    assert!(empty.sources_is_empty_for_test());
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn expiry_eviction_and_hash_counts_bound_the_cache() {
     let now = Instant::now();
     for index in 0..MAX_SOURCES + 8 {
         cache
-            .remember(
+            .remember_for_test(
                 &identity("alice"),
                 evidence(&format!("flow-{index}")),
                 SOURCE.repeat(50).as_bytes(),
@@ -118,18 +118,18 @@ fn expiry_eviction_and_hash_counts_bound_the_cache() {
             .unwrap();
     }
     {
-        let sources = cache.sources.lock().unwrap();
+        let sources = cache.sources_snapshot_for_test();
         assert_eq!(sources.len(), MAX_SOURCES);
-        assert_eq!(sources.front().unwrap().evidence.request_id, "flow-8");
+        assert_eq!(sources.first().unwrap().0, "flow-8");
         assert!(
             sources
                 .iter()
-                .all(|source| source.fingerprints.len() <= MAX_FINGERPRINTS)
+                .all(|(_, fingerprints)| *fingerprints <= MAX_FINGERPRINTS)
         );
     }
     assert!(
         cache
-            .find(
+            .find_for_test(
                 &identity("alice"),
                 SOURCE.as_bytes(),
                 now + TTL - Duration::from_millis(1)
@@ -139,11 +139,11 @@ fn expiry_eviction_and_hash_counts_bound_the_cache() {
     );
     assert!(
         cache
-            .find(&identity("alice"), SOURCE.as_bytes(), now + TTL)
+            .find_for_test(&identity("alice"), SOURCE.as_bytes(), now + TTL)
             .unwrap()
             .is_none()
     );
-    assert!(cache.sources.lock().unwrap().is_empty());
+    assert!(cache.sources_is_empty_for_test());
 }
 
 #[test]

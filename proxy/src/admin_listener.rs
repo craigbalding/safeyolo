@@ -1,14 +1,5 @@
 //! Startup-owned operator listener, separate from trusted per-agent ingress.
 
-#[cfg(test)]
-mod stats_tests;
-
-#[cfg(test)]
-mod mutation_tests;
-
-#[cfg(test)]
-mod commander_tests;
-
 use std::{
     future::{Future, poll_fn},
     net::{Ipv4Addr, SocketAddr},

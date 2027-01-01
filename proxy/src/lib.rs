@@ -3,9 +3,6 @@
 
 #[doc(hidden)]
 pub mod active_requests;
-#[cfg(test)]
-#[path = "admin_api/api.rs"]
-mod admin_api;
 pub mod admin_support;
 extern crate self as safeyolo_proxy;
 #[doc(hidden)]
@@ -102,17 +99,11 @@ pub use safeyolo_inspection::host_names;
 mod declaration_clock;
 #[doc(hidden)]
 pub mod host_platform;
-#[cfg(test)]
-#[path = "http_proxy/http/mod.rs"]
-mod http;
 pub mod http_support;
 pub use declaration_clock::declaration_time;
 pub mod tls_client;
-pub use safeyolo_inspection::http_content;
-#[cfg(test)]
-#[path = "http_proxy/ignored_host_logger.rs"]
-mod ignored_host_logger;
 pub use safeyolo_inspection as inspection;
+pub use safeyolo_inspection::http_content;
 #[path = "jobs_core.rs"]
 pub mod jobs;
 #[doc(hidden)]
@@ -145,9 +136,6 @@ pub mod policy_runtime;
 pub mod project;
 #[doc(hidden)]
 pub mod prompt_injection;
-#[cfg(test)]
-#[path = "http_proxy/provider_stream.rs"]
-mod provider_stream;
 pub mod proxy_lifecycle;
 pub use safeyolo_python_json as python_json;
 #[doc(hidden)]
@@ -155,9 +143,6 @@ pub mod expiring_access;
 #[doc(hidden)]
 pub mod python_text;
 pub use safeyolo_coord_client::repo_map;
-#[cfg(test)]
-#[path = "http_proxy/request_headers.rs"]
-mod request_headers;
 pub mod request_logger;
 #[doc(hidden)]
 pub mod request_trace;
@@ -174,16 +159,15 @@ pub mod subscription_login;
 pub mod tailnet;
 pub mod tasks;
 pub mod test_context;
-#[cfg(test)]
-pub(crate) mod test_owned_endpoint;
+#[cfg(any(test, feature = "runtime-tests"))]
+#[doc(hidden)]
+pub mod test_owned_endpoint;
 #[doc(hidden)]
 pub mod tls;
 mod tls_identity;
 pub use safeyolo_request_trace as trace;
 #[doc(hidden)]
 pub use safeyolo_traffic_view as traffic_view;
-#[cfg(test)]
-mod traffic_view_runtime_tests;
 #[doc(hidden)]
 pub mod tunnels;
 pub use safeyolo_traffic_view::ws as websocket;
@@ -213,9 +197,6 @@ use tokio::{
     sync::watch,
     task::{JoinHandle, JoinSet},
 };
-
-#[cfg(test)]
-use tokio::net::UnixStream;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -779,14 +760,15 @@ impl Runtime {
         self.gateway_vault.lock()
     }
 
-    #[cfg(test)]
-    fn new(
+    #[cfg(any(test, feature = "runtime-tests"))]
+    #[doc(hidden)]
+    pub fn new(
         config: Config,
         default_via: &str,
         previous: Option<&Runtime>,
         admin_address: Option<std::net::SocketAddr>,
     ) -> Result<Self, Error> {
-        let http = http::handler();
+        let http = test_handlers::http_handler();
         Self::new_with_http(config, default_via, previous, admin_address, http)
     }
 
@@ -2355,67 +2337,83 @@ fn clear_readiness(path: &Path, instance_id: &str) {
     }
 }
 
-/// Removes only this process's socket inode, including during partial startup failure.
-struct SocketPath {
-    path: PathBuf,
-    device: u64,
-    inode: u64,
-}
+mod socket_path {
+    use super::*;
 
-impl SocketPath {
-    fn is_current(&self) -> std::io::Result<bool> {
-        match std::fs::symlink_metadata(&self.path) {
-            Ok(metadata) => Ok(metadata.dev() == self.device && metadata.ino() == self.inode),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(error),
-        }
+    /// Removes only this process's socket inode, including during partial startup failure.
+    pub struct SocketPath {
+        path: PathBuf,
+        device: u64,
+        inode: u64,
     }
 
-    fn bind(path: &Path) -> Result<(UnixListener, Self), Error> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        match std::fs::symlink_metadata(path) {
-            Ok(metadata) if metadata.file_type().is_socket() => {
-                match std::os::unix::net::UnixStream::connect(path) {
-                    Ok(_) => {
-                        return Err(format!("listener already active: {}", path.display()).into());
-                    }
-                    Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
-                        let current = std::fs::symlink_metadata(path)?;
-                        if current.dev() != metadata.dev() || current.ino() != metadata.ino() {
-                            return Err("socket changed during stale listener cleanup".into());
-                        }
-                        std::fs::remove_file(path)?;
-                    }
-                    Err(error) => return Err(error.into()),
-                }
+    impl SocketPath {
+        pub(super) fn is_current(&self) -> std::io::Result<bool> {
+            match std::fs::symlink_metadata(&self.path) {
+                Ok(metadata) => Ok(metadata.dev() == self.device && metadata.ino() == self.inode),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+                Err(error) => Err(error),
             }
-            Ok(_) => return Err(format!("socket path is not a socket: {}", path.display()).into()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
         }
-        let listener = UnixListener::bind(path)?;
-        let metadata = std::fs::symlink_metadata(path)?;
-        let owned = Self {
-            path: path.to_owned(),
-            device: metadata.dev(),
-            inode: metadata.ino(),
-        };
-        Ok((listener, owned))
+
+        pub(super) fn bind(path: &Path) -> Result<(UnixListener, Self), Error> {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            match std::fs::symlink_metadata(path) {
+                Ok(metadata) if metadata.file_type().is_socket() => {
+                    match std::os::unix::net::UnixStream::connect(path) {
+                        Ok(_) => {
+                            return Err(
+                                format!("listener already active: {}", path.display()).into()
+                            );
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
+                            let current = std::fs::symlink_metadata(path)?;
+                            if current.dev() != metadata.dev() || current.ino() != metadata.ino() {
+                                return Err("socket changed during stale listener cleanup".into());
+                            }
+                            std::fs::remove_file(path)?;
+                        }
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+                Ok(_) => {
+                    return Err(format!("socket path is not a socket: {}", path.display()).into());
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+            let listener = UnixListener::bind(path)?;
+            let metadata = std::fs::symlink_metadata(path)?;
+            let owned = Self {
+                path: path.to_owned(),
+                device: metadata.dev(),
+                inode: metadata.ino(),
+            };
+            Ok((listener, owned))
+        }
+
+        #[cfg(any(test, feature = "runtime-tests"))]
+        #[doc(hidden)]
+        pub fn bind_for_test(path: &Path) -> Result<(UnixListener, Self), Error> {
+            Self::bind(path)
+        }
+    }
+
+    impl Drop for SocketPath {
+        fn drop(&mut self) {
+            if let Ok(metadata) = std::fs::symlink_metadata(&self.path)
+                && metadata.dev() == self.device
+                && metadata.ino() == self.inode
+            {
+                let _ = std::fs::remove_file(&self.path);
+            }
+        }
     }
 }
 
-impl Drop for SocketPath {
-    fn drop(&mut self) {
-        if let Ok(metadata) = std::fs::symlink_metadata(&self.path)
-            && metadata.dev() == self.device
-            && metadata.ino() == self.inode
-        {
-            let _ = std::fs::remove_file(&self.path);
-        }
-    }
-}
+use socket_path::SocketPath;
 
 #[doc(hidden)]
 pub struct RunningListener {
@@ -2436,6 +2434,48 @@ impl RunningListener {
         ingress_peers: Arc<external_ingress::Peers>,
     ) -> Self {
         Self::start_with_job(listener, socket, target, runtime, ingress_peers, None)
+    }
+
+    #[cfg(any(test, feature = "runtime-tests"))]
+    #[doc(hidden)]
+    pub fn start_for_test(
+        listener: impl Into<Arc<UnixListener>>,
+        socket: SocketPath,
+        target: AgentListener,
+        runtime: Arc<RwLock<Arc<Runtime>>>,
+        ingress_peers: Arc<external_ingress::Peers>,
+    ) -> Self {
+        Self::start(listener, socket, target, runtime, ingress_peers)
+    }
+
+    #[cfg(any(test, feature = "runtime-tests"))]
+    #[doc(hidden)]
+    pub fn listener_for_test(&self) -> &Arc<UnixListener> {
+        &self.listener
+    }
+
+    #[cfg(any(test, feature = "runtime-tests"))]
+    #[doc(hidden)]
+    pub fn agent_id_for_test(&self) -> &str {
+        &self.agent_id
+    }
+
+    #[cfg(any(test, feature = "runtime-tests"))]
+    #[doc(hidden)]
+    pub fn source_id_for_test(&self) -> Option<&str> {
+        self.source_id.as_deref()
+    }
+
+    #[cfg(any(test, feature = "runtime-tests"))]
+    #[doc(hidden)]
+    pub fn stop_for_test(&self) -> &Arc<watch::Sender<bool>> {
+        &self.stop
+    }
+
+    #[cfg(any(test, feature = "runtime-tests"))]
+    #[doc(hidden)]
+    pub fn task_for_test(&self) -> &JoinHandle<()> {
+        &self.task
     }
 
     fn start_with_job(
@@ -2770,12 +2810,18 @@ pub struct Proxy {
 }
 
 impl Proxy {
+    #[cfg(any(test, feature = "runtime-tests"))]
+    #[doc(hidden)]
+    pub fn listeners_for_test(&self) -> &HashMap<PathBuf, RunningListener> {
+        &self.listeners
+    }
+
     #[cfg(test)]
     async fn start(config: Config) -> Result<Self, Error> {
         Self::start_with_ports(
             config,
-            admin_api::route,
-            http::handler(),
+            test_handlers::admin_router,
+            test_handlers::http_handler(),
             coord_support::noop_coord(),
             proxy_lifecycle::default_lifecycle(),
             approvals::outcome_port::default_outcomes(),
@@ -3564,11 +3610,92 @@ impl Drop for Proxy {
     }
 }
 
-#[cfg(test)]
-mod audit_runtime_tests;
+#[cfg(any(test, feature = "runtime-tests"))]
+pub(crate) mod test_handlers {
+    use super::*;
+    use http_body_util::{BodyExt, Full};
+    use hyper::{Request, Response, StatusCode, body::Incoming};
+    #[cfg(test)]
+    use std::pin::Pin;
+    use std::sync::Arc;
 
-#[cfg(test)]
-mod listener_reload_tests;
+    struct NoopHttpHandler;
+
+    impl http_support::HttpHandler for NoopHttpHandler {
+        fn after_reload(&self) -> Arc<dyn http_support::HttpHandler> {
+            Arc::new(Self)
+        }
+        fn clear(&self) {}
+        fn shutdown(&self) -> http_support::ShutdownFuture<'_> {
+            Box::pin(async {})
+        }
+        fn serve_request(
+            &self,
+            _runtime: Arc<Runtime>,
+            _state: RuntimeState,
+            _identity: ConnectionIdentity,
+            _request: Request<Incoming>,
+            _upgrades: UpgradeTasks,
+        ) -> http_support::RequestFuture {
+            Box::pin(async {
+                Ok(Response::builder()
+                    .status(StatusCode::SERVICE_UNAVAILABLE)
+                    .body(
+                        Full::new(bytes::Bytes::from_static(b"test HTTP handler unavailable"))
+                            .map_err(|never| match never {})
+                            .boxed(),
+                    )
+                    .expect("static noop HTTP response"))
+            })
+        }
+    }
+
+    pub(crate) fn http_handler() -> Arc<dyn http_support::HttpHandler> {
+        Arc::new(NoopHttpHandler)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn admin_router<'a>(
+        _request: Request<Incoming>,
+        _expected_token: &'a str,
+        _context: admin_support::OperatorContext<'a>,
+    ) -> Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = Result<Response<admin_support::AdminBody>, admin_support::Error>,
+                > + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async {
+            Ok(admin_support::response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                serde_json::json!({"error": "test admin router unavailable"}),
+            ))
+        })
+    }
+}
+
+#[cfg(any(test, feature = "runtime-tests"))]
+#[doc(hidden)]
+pub mod listener_test_support {
+    pub use super::socket_path::SocketPath;
+
+    pub fn peer_closed_after_readable_event(descriptor: libc::c_int) -> bool {
+        super::peer_closed_after_readable_event(descriptor)
+    }
+
+    pub fn poll_agent_disconnect(descriptor: libc::c_int) -> std::io::Result<bool> {
+        super::poll_agent_disconnect(descriptor)
+    }
+
+    pub fn monitor_agent_disconnect(
+        socket: &impl std::os::unix::io::AsRawFd,
+        tasks: &std::sync::Arc<super::connection_tasks::ConnectionTasks>,
+    ) -> Option<tokio::task::JoinHandle<()>> {
+        super::monitor_agent_disconnect(socket, tasks)
+    }
+}
 
 #[cfg(test)]
 mod active_policy_tests;

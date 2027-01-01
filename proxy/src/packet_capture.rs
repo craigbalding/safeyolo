@@ -1,10 +1,6 @@
 //! Runtime configuration and token inputs for bounded packet capture.
 pub use safeyolo_observations::packet_capture::Settings;
 pub(crate) use safeyolo_observations::packet_capture::{BoundTcp, Receiver, Sink, compat, wire};
-#[cfg(test)]
-use safeyolo_observations::packet_capture::{Delivery, write_stream};
-#[cfg(test)]
-pub(crate) use safeyolo_observations::packet_capture::{Profile, SecretOutput, Tcp};
 
 pub(crate) async fn bind_tcp(config: &mut crate::Config) -> Option<Result<BoundTcp, ()>> {
     let settings = &mut config.native_settings.as_mut()?.packet_capture;
@@ -57,13 +53,4 @@ impl Running {
     pub(crate) async fn stop(self) {
         self.0.stop().await;
     }
-}
-
-#[cfg(test)]
-mod tests;
-
-#[cfg(test)]
-mod pcapng {
-    pub(super) use safeyolo_observations::packet_capture::pcapng::*;
-    mod tests;
 }

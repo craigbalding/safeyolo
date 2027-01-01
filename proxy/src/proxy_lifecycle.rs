@@ -278,8 +278,8 @@ mod tests {
         let config = test_config(dir.path(), policy);
         let mut proxy = crate::Proxy::start_with_ports(
             config.clone(),
-            crate::admin_api::route,
-            crate::http::handler(),
+            crate::test_handlers::admin_router,
+            crate::test_handlers::http_handler(),
             crate::coord_support::noop_coord(),
             Box::new(RecordingLifecycle {
                 events: events.clone(),
@@ -362,8 +362,8 @@ mod tests {
         let start_events = Arc::new(Mutex::new(Vec::new()));
         let start_result = crate::Proxy::start_with_ports(
             config.clone(),
-            crate::admin_api::route,
-            crate::http::handler(),
+            crate::test_handlers::admin_router,
+            crate::test_handlers::http_handler(),
             crate::coord_support::noop_coord(),
             Box::new(RecordingLifecycle {
                 events: start_events.clone(),
@@ -391,8 +391,8 @@ mod tests {
         let reconcile_events = Arc::new(Mutex::new(Vec::new()));
         let mut proxy = crate::Proxy::start_with_ports(
             config,
-            crate::admin_api::route,
-            crate::http::handler(),
+            crate::test_handlers::admin_router,
+            crate::test_handlers::http_handler(),
             crate::coord_support::noop_coord(),
             Box::new(RecordingLifecycle {
                 events: reconcile_events.clone(),

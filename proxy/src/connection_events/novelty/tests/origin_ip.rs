@@ -75,10 +75,7 @@ pub(super) fn assert_first_events(rows: &[Value], count: usize) {
 
 #[test]
 fn canonical_origin_ips_share_fifo_and_repeats_do_not_refresh_age() {
-    let mut history = History {
-        capacity: 2,
-        ..History::default()
-    };
+    let mut history = History::with_capacity(2);
     let a: IpAddr = "192.0.2.1".parse().unwrap();
     let b: IpAddr = "2001:db8::1".parse().unwrap();
     let first = history.origin_ip("alice", a, observation("first")).unwrap();
@@ -110,7 +107,7 @@ fn canonical_origin_ips_share_fifo_and_repeats_do_not_refresh_age() {
     );
     let destination = key("alice", "origin.invalid:80");
     history.destination(&destination, observation("destination"));
-    assert!(!history.entries.contains_key(&Key::OriginIp {
+    assert!(!history.contains_key_for_test(&Key::OriginIp {
         agent: "alice".into(),
         ip: a
     }));
@@ -129,9 +126,9 @@ fn canonical_origin_ips_share_fifo_and_repeats_do_not_refresh_age() {
             .origin_ip("bob", a, observation("other-agent"))
             .is_some()
     );
-    assert!(!history.entries.contains_key(&destination));
-    assert_eq!(history.entries.len(), 2);
-    assert_eq!(history.oldest.len(), 2);
+    assert!(!history.contains_key_for_test(&destination));
+    assert_eq!(history.entries_len_for_test(), 2);
+    assert_eq!(history.oldest_len_for_test(), 2);
 }
 
 async fn serve_origin(listener: TcpListener, tls: Option<Arc<rustls::ServerConfig>>, count: usize) {

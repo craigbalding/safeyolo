@@ -4160,7 +4160,13 @@ def test_private_component_tests_keep_ownership_and_mixed_production_proof(histo
     selected = run_native(root, base, event)
     assert all(selected[name] == "true" for name in flags) and selected["component_tests"] == "true"
     if other is None:
-        assert selected == dict.fromkeys((*flags, "component_tests"), "true")
+        expected = dict.fromkeys((*flags, "component_tests"), "true")
+        if path == "proxy/component-tests/http-proxy.rs":
+            expected.update(
+                runtime_integration_tests="true",
+                runtime_test_targets=json.dumps(["runtime_proxy"]),
+            )
+        assert selected == expected
         assert native_producers(selected, event) == ["focused-pr"]
         assert "focused-pr-build" not in native_producers(selected, event, include_linux_lanes=True)
         steps = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr-build"]["steps"]
@@ -4837,7 +4843,10 @@ def test_runtime_test_registration_covers_every_source_and_keeps_executable_jour
         else:
             for relative in re.findall(r'#\[path = "([^"]+)"\]', source.read_text()):
                 included = (source.parent / relative).resolve()
-                covered.add(included)
+                if included.is_dir():
+                    continue
+                if included.parent == proxy / "tests":
+                    covered.add(included)
                 assert target in select_ci_checks.RUNTIME_INTEGRATION_INPUTS[str(included.relative_to(ROOT))]
     assert covered == set((proxy / "tests").glob("*.rs"))
     retained = {row["name"] for row in root["test"]}
@@ -5574,7 +5583,10 @@ def test_retained_observation_runtime_tests_do_not_select_the_leaf_crate(history
     write_candidate(path)
     git(root, "add", ".")
     git(root, "commit", "-qm", "changed runtime-owned observation tests")
-    assert run_native(root, base, event) == {"runtime_private_tests": "true"}
+    assert run_native(root, base, event) == {
+        "runtime_integration_tests": "true",
+        "runtime_test_targets": json.dumps(["runtime_proxy"]),
+    }
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
@@ -5606,7 +5618,10 @@ def test_retained_traffic_view_runtime_tests_do_not_select_the_leaf_crate(histor
     write_candidate(path)
     git(root, "add", ".")
     git(root, "commit", "-qm", "changed runtime-owned traffic view tests")
-    assert run_native(root, base, event) == {"runtime_private_tests": "true"}
+    assert run_native(root, base, event) == {
+        "runtime_integration_tests": "true",
+        "runtime_test_targets": json.dumps(["runtime_proxy"]),
+    }
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
@@ -5652,7 +5667,10 @@ def test_retained_tls_identity_runtime_tests_do_not_select_the_leaf_crate(histor
     write_candidate(changed)
     git(root, "add", ".")
     git(root, "commit", "-qm", "changed runtime-owned tls_identity tests")
-    assert run_native(root, base, event) == {"policy": "true", "proxy_dependency_tests": "true", "macos": "true"}
+    assert run_native(root, base, event) == {
+        "runtime_integration_tests": "true",
+        "runtime_test_targets": json.dumps(["runtime_proxy"]),
+    }
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])

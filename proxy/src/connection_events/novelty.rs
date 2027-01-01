@@ -14,21 +14,365 @@ use super::ConnectionEvents;
 pub use safeyolo_audit_log::schemas::novelty::CAPACITY;
 use safeyolo_audit_log::schemas::novelty::SCOPE;
 
-pub(super) struct Destination {
-    authority: String,
-    route: &'static str,
+mod internals {
+    use super::*;
+
+    pub struct Destination {
+        pub(super) authority: String,
+        pub(super) route: &'static str,
+    }
+
+    impl Destination {
+        pub fn new(host: &str, port: u16, route: &'static str) -> Self {
+            let host = normalize_host(host);
+            let authority = if host.contains(':') {
+                format!("[{host}]:{port}")
+            } else {
+                format!("{host}:{port}")
+            };
+            Self { authority, route }
+        }
+
+        #[cfg(any(test, feature = "runtime-tests"))]
+        #[doc(hidden)]
+        pub fn authority_for_test(&self) -> &str {
+            &self.authority
+        }
+    }
+
+    #[derive(Clone, Hash, Eq, PartialEq)]
+    pub enum Key {
+        Destination {
+            agent: String,
+            destination: String,
+            route: &'static str,
+        },
+        Client(String),
+        ClientDestination {
+            agent: String,
+            fingerprint: ClientFingerprint,
+            destination: String,
+            route: &'static str,
+        },
+        OriginSpki {
+            agent: String,
+            spki_sha256: String,
+            ip: IpAddr,
+        },
+        OriginIp {
+            agent: String,
+            ip: IpAddr,
+        },
+    }
+
+    impl Key {
+        pub(super) fn destination_and_route(&self) -> (Option<String>, Option<String>) {
+            match self {
+                Self::Destination {
+                    destination, route, ..
+                }
+                | Self::ClientDestination {
+                    destination, route, ..
+                } => (Some(destination.clone()), Some((*route).into())),
+                Self::Client(_) | Self::OriginSpki { .. } | Self::OriginIp { .. } => (None, None),
+            }
+        }
+    }
+
+    pub struct History {
+        entries: HashMap<Key, TlsHistory>,
+        oldest: VecDeque<Key>,
+        capacity: usize,
+    }
+
+    impl Default for History {
+        fn default() -> Self {
+            Self {
+                entries: HashMap::new(),
+                oldest: VecDeque::new(),
+                capacity: CAPACITY,
+            }
+        }
+    }
+
+    impl History {
+        #[cfg(any(test, feature = "runtime-tests"))]
+        #[doc(hidden)]
+        pub fn with_capacity(capacity: usize) -> Self {
+            assert!(capacity > 0, "novelty history capacity must be non-zero");
+            Self {
+                entries: HashMap::new(),
+                oldest: VecDeque::new(),
+                capacity,
+            }
+        }
+
+        #[cfg(any(test, feature = "runtime-tests"))]
+        #[doc(hidden)]
+        pub fn set_capacity_for_test(&mut self, capacity: usize) {
+            assert!(capacity > 0, "novelty history capacity must be non-zero");
+            self.capacity = capacity;
+        }
+
+        #[cfg(any(test, feature = "runtime-tests"))]
+        #[doc(hidden)]
+        pub fn contains_key_for_test(&self, key: &Key) -> bool {
+            self.entries.contains_key(key)
+        }
+
+        #[cfg(any(test, feature = "runtime-tests"))]
+        #[doc(hidden)]
+        pub fn entries_len_for_test(&self) -> usize {
+            self.entries.len()
+        }
+
+        #[cfg(any(test, feature = "runtime-tests"))]
+        #[doc(hidden)]
+        pub fn oldest_len_for_test(&self) -> usize {
+            self.oldest.len()
+        }
+
+        fn insert(&mut self, key: &Key, entry: TlsHistory) {
+            while self.entries.len() >= self.capacity {
+                let oldest = self.oldest.pop_front().expect("bounded history entry");
+                self.entries.remove(&oldest);
+            }
+            self.oldest.push_back(key.clone());
+            self.entries.insert(key.clone(), entry);
+        }
+
+        pub fn destination(&mut self, key: &Key, current: Observation) -> Option<Evidence> {
+            if self.entries.contains_key(key) {
+                return None;
+            }
+            self.insert(key, TlsHistory::default());
+            let (destination, route) = key.destination_and_route();
+            Some(Evidence {
+                history_scope: SCOPE.into(),
+                history_capacity: self.capacity,
+                destination,
+                route,
+                verification_name: None,
+                current,
+                previous: None,
+                client: None,
+            })
+        }
+
+        pub fn client_fingerprint(
+            &mut self,
+            agent: &str,
+            hello: &ClientHello,
+            current: Observation,
+        ) -> Option<Evidence> {
+            let current = current.with_client_fingerprint(hello)?;
+            let key = Key::Client(agent.into());
+            let previous = match self.entries.get_mut(&key) {
+                Some(entry) => entry.client_fingerprint.replace(current.clone()),
+                None => {
+                    self.insert(
+                        &key,
+                        TlsHistory {
+                            client_fingerprint: Some(current.clone()),
+                            ..TlsHistory::default()
+                        },
+                    );
+                    None
+                }
+            };
+            let evidence = Evidence {
+                history_scope: SCOPE.into(),
+                history_capacity: self.capacity,
+                destination: None,
+                route: None,
+                verification_name: None,
+                current,
+                previous,
+                client: None,
+            };
+            evidence
+                .valid(Some(&evidence.current.connection_id))
+                .then_some(evidence)
+        }
+
+        pub fn origin_ip(
+            &mut self,
+            agent: &str,
+            ip: IpAddr,
+            mut current: Observation,
+        ) -> Option<Evidence> {
+            let ip = ip.to_canonical();
+            current.origin_ip = Some(ip);
+            self.destination(
+                &Key::OriginIp {
+                    agent: agent.into(),
+                    ip,
+                },
+                current,
+            )
+        }
+
+        pub fn client_destination(
+            &mut self,
+            agent: &str,
+            destination: &Destination,
+            client: Observation,
+            current: Observation,
+        ) -> Option<Evidence> {
+            if !client.valid() || !current.valid() {
+                return None;
+            }
+            let key = Key::ClientDestination {
+                agent: agent.into(),
+                fingerprint: client.client_fingerprint.clone()?,
+                destination: destination.authority.clone(),
+                route: destination.route,
+            };
+            let mut evidence = self.destination(&key, current)?;
+            evidence.client = Some(client);
+            Some(evidence)
+        }
+
+        pub fn certificate(
+            &mut self,
+            key: &Key,
+            name: &str,
+            session: &TlsSession,
+            mut current: Observation,
+        ) -> Option<Evidence> {
+            let cert = full_origin_certificate(session)?;
+            let baseline = &mut self.entries.get_mut(key)?.certificate;
+            current.cert_sha256 = Some(cert.cert_sha256.clone());
+            current.spki_sha256 = cert.spki_sha256.clone();
+            Self::compare(self.capacity, key, name, baseline, current)
+        }
+
+        pub fn origin_spki(
+            &mut self,
+            agent: &str,
+            destination: &Destination,
+            tls: (&str, &TlsSession),
+            ip: Option<IpAddr>,
+            mut current: Observation,
+        ) -> Option<Evidence> {
+            let cert = full_origin_certificate(tls.1)?;
+            let spki_sha256 = cert.spki_sha256.as_ref()?;
+            let ip = ip?.to_canonical();
+            current.cert_sha256 = Some(cert.cert_sha256.clone());
+            current.spki_sha256 = Some(spki_sha256.clone());
+            current.origin_ip = Some(ip);
+            if !current.valid() {
+                return None;
+            }
+            let key = Key::OriginSpki {
+                agent: agent.into(),
+                spki_sha256: spki_sha256.clone(),
+                ip,
+            };
+            if let Some(entry) = self.entries.get_mut(&key) {
+                entry.origin_spki = Some(current);
+                return None;
+            }
+            // Select the most recently inserted retained IP for this agent/key.
+            // Stable repeats update its evidence without changing FIFO age.
+            let previous = self.oldest.iter().rev().find_map(|key| match key {
+                Key::OriginSpki {
+                    agent: a,
+                    spki_sha256: s,
+                    ..
+                } if a == agent && s == spki_sha256 => self.entries.get(key)?.origin_spki.clone(),
+                _ => None,
+            });
+            self.insert(
+                &key,
+                TlsHistory {
+                    origin_spki: Some(current.clone()),
+                    ..TlsHistory::default()
+                },
+            );
+            let evidence = Evidence {
+                history_scope: SCOPE.into(),
+                history_capacity: self.capacity,
+                destination: Some(destination.authority.clone()),
+                route: Some(destination.route.into()),
+                verification_name: Some(normalize_host(tls.0)),
+                current,
+                previous,
+                client: None,
+            };
+            evidence
+                .valid(Some(&evidence.current.connection_id))
+                .then_some(evidence)
+        }
+
+        pub fn negotiation(
+            &mut self,
+            key: &Key,
+            name: &str,
+            session: &TlsSession,
+            mut current: Observation,
+        ) -> Option<Evidence> {
+            // Resumption still measures these negotiated values on this connection.
+            // No session or missing version cannot establish even a no-ALPN result.
+            if session.peer != "origin"
+                || !matches!(
+                    session.handshake_kind.as_deref(),
+                    Some("Full" | "FullWithHelloRetryRequest" | "Resumed")
+                )
+            {
+                return None;
+            }
+            current.negotiation = Some(Negotiation {
+                version: session.version.clone()?,
+                alpn: session.alpn.clone(),
+            });
+            if !current.valid() {
+                return None;
+            }
+            let baseline = &mut self.entries.get_mut(key)?.negotiation;
+            Self::compare(self.capacity, key, name, baseline, current)
+        }
+
+        fn compare(
+            capacity: usize,
+            key: &Key,
+            name: &str,
+            baseline: &mut Option<TlsObservation>,
+            current: Observation,
+        ) -> Option<Evidence> {
+            let verification_name = normalize_host(name);
+            let previous = baseline.replace(TlsObservation {
+                verification_name: verification_name.clone(),
+                observation: current.clone(),
+            })?;
+            if previous.verification_name != verification_name {
+                return None;
+            }
+            let (destination, route) = key.destination_and_route();
+            let evidence = Evidence {
+                history_scope: SCOPE.into(),
+                history_capacity: capacity,
+                destination,
+                route,
+                verification_name: Some(verification_name),
+                current,
+                previous: Some(previous.observation),
+                client: None,
+            };
+            evidence
+                .valid(Some(&evidence.current.connection_id))
+                .then_some(evidence)
+        }
+    }
 }
 
-impl Destination {
-    pub(super) fn new(host: &str, port: u16, route: &'static str) -> Self {
-        let host = normalize_host(host);
-        let authority = if host.contains(':') {
-            format!("[{host}]:{port}")
-        } else {
-            format!("{host}:{port}")
-        };
-        Self { authority, route }
-    }
+use internals::Key;
+pub(super) use internals::{Destination, History};
+
+#[cfg(any(test, feature = "runtime-tests"))]
+#[doc(hidden)]
+pub mod test_support {
+    pub use super::internals::{Destination, History, Key};
 }
 
 fn normalize_host(host: &str) -> String {
@@ -36,45 +380,6 @@ fn normalize_host(host: &str) -> String {
         |_| host.trim_end_matches('.').to_ascii_lowercase(),
         |ip| ip.to_string(),
     )
-}
-
-#[derive(Clone, Hash, Eq, PartialEq)]
-enum Key {
-    Destination {
-        agent: String,
-        destination: String,
-        route: &'static str,
-    },
-    Client(String),
-    ClientDestination {
-        agent: String,
-        fingerprint: ClientFingerprint,
-        destination: String,
-        route: &'static str,
-    },
-    OriginSpki {
-        agent: String,
-        spki_sha256: String,
-        ip: IpAddr,
-    },
-    OriginIp {
-        agent: String,
-        ip: IpAddr,
-    },
-}
-
-impl Key {
-    fn destination_and_route(&self) -> (Option<String>, Option<String>) {
-        match self {
-            Self::Destination {
-                destination, route, ..
-            }
-            | Self::ClientDestination {
-                destination, route, ..
-            } => (Some(destination.clone()), Some((*route).into())),
-            Self::Client(_) | Self::OriginSpki { .. } | Self::OriginIp { .. } => (None, None),
-        }
-    }
 }
 
 pub use safeyolo_audit_log::schemas::novelty::{
@@ -103,251 +408,6 @@ struct TlsHistory {
     negotiation: Option<TlsObservation>,
     client_fingerprint: Option<Observation>,
     origin_spki: Option<Observation>,
-}
-
-pub(super) struct History {
-    entries: HashMap<Key, TlsHistory>,
-    oldest: VecDeque<Key>,
-    capacity: usize,
-}
-
-impl Default for History {
-    fn default() -> Self {
-        Self {
-            entries: HashMap::new(),
-            oldest: VecDeque::new(),
-            capacity: CAPACITY,
-        }
-    }
-}
-
-impl History {
-    fn insert(&mut self, key: &Key, entry: TlsHistory) {
-        while self.entries.len() >= self.capacity {
-            let oldest = self.oldest.pop_front().expect("bounded history entry");
-            self.entries.remove(&oldest);
-        }
-        self.oldest.push_back(key.clone());
-        self.entries.insert(key.clone(), entry);
-    }
-
-    fn destination(&mut self, key: &Key, current: Observation) -> Option<Evidence> {
-        if self.entries.contains_key(key) {
-            return None;
-        }
-        self.insert(key, TlsHistory::default());
-        let (destination, route) = key.destination_and_route();
-        Some(Evidence {
-            history_scope: SCOPE.into(),
-            history_capacity: self.capacity,
-            destination,
-            route,
-            verification_name: None,
-            current,
-            previous: None,
-            client: None,
-        })
-    }
-
-    fn client_fingerprint(
-        &mut self,
-        agent: &str,
-        hello: &ClientHello,
-        current: Observation,
-    ) -> Option<Evidence> {
-        let current = current.with_client_fingerprint(hello)?;
-        let key = Key::Client(agent.into());
-        let previous = match self.entries.get_mut(&key) {
-            Some(entry) => entry.client_fingerprint.replace(current.clone()),
-            None => {
-                self.insert(
-                    &key,
-                    TlsHistory {
-                        client_fingerprint: Some(current.clone()),
-                        ..TlsHistory::default()
-                    },
-                );
-                None
-            }
-        };
-        let evidence = Evidence {
-            history_scope: SCOPE.into(),
-            history_capacity: self.capacity,
-            destination: None,
-            route: None,
-            verification_name: None,
-            current,
-            previous,
-            client: None,
-        };
-        evidence
-            .valid(Some(&evidence.current.connection_id))
-            .then_some(evidence)
-    }
-
-    fn origin_ip(&mut self, agent: &str, ip: IpAddr, mut current: Observation) -> Option<Evidence> {
-        let ip = ip.to_canonical();
-        current.origin_ip = Some(ip);
-        self.destination(
-            &Key::OriginIp {
-                agent: agent.into(),
-                ip,
-            },
-            current,
-        )
-    }
-
-    fn client_destination(
-        &mut self,
-        agent: &str,
-        destination: &Destination,
-        client: Observation,
-        current: Observation,
-    ) -> Option<Evidence> {
-        if !client.valid() || !current.valid() {
-            return None;
-        }
-        let key = Key::ClientDestination {
-            agent: agent.into(),
-            fingerprint: client.client_fingerprint.clone()?,
-            destination: destination.authority.clone(),
-            route: destination.route,
-        };
-        let mut evidence = self.destination(&key, current)?;
-        evidence.client = Some(client);
-        Some(evidence)
-    }
-
-    fn certificate(
-        &mut self,
-        key: &Key,
-        name: &str,
-        session: &TlsSession,
-        mut current: Observation,
-    ) -> Option<Evidence> {
-        let cert = full_origin_certificate(session)?;
-        let baseline = &mut self.entries.get_mut(key)?.certificate;
-        current.cert_sha256 = Some(cert.cert_sha256.clone());
-        current.spki_sha256 = cert.spki_sha256.clone();
-        Self::compare(self.capacity, key, name, baseline, current)
-    }
-
-    fn origin_spki(
-        &mut self,
-        agent: &str,
-        destination: &Destination,
-        tls: (&str, &TlsSession),
-        ip: Option<IpAddr>,
-        mut current: Observation,
-    ) -> Option<Evidence> {
-        let cert = full_origin_certificate(tls.1)?;
-        let spki_sha256 = cert.spki_sha256.as_ref()?;
-        let ip = ip?.to_canonical();
-        current.cert_sha256 = Some(cert.cert_sha256.clone());
-        current.spki_sha256 = Some(spki_sha256.clone());
-        current.origin_ip = Some(ip);
-        if !current.valid() {
-            return None;
-        }
-        let key = Key::OriginSpki {
-            agent: agent.into(),
-            spki_sha256: spki_sha256.clone(),
-            ip,
-        };
-        if let Some(entry) = self.entries.get_mut(&key) {
-            entry.origin_spki = Some(current);
-            return None;
-        }
-        // Select the most recently inserted retained IP for this agent/key.
-        // Stable repeats update its evidence without changing FIFO age.
-        let previous = self.oldest.iter().rev().find_map(|key| match key {
-            Key::OriginSpki {
-                agent: a,
-                spki_sha256: s,
-                ..
-            } if a == agent && s == spki_sha256 => self.entries.get(key)?.origin_spki.clone(),
-            _ => None,
-        });
-        self.insert(
-            &key,
-            TlsHistory {
-                origin_spki: Some(current.clone()),
-                ..TlsHistory::default()
-            },
-        );
-        let evidence = Evidence {
-            history_scope: SCOPE.into(),
-            history_capacity: self.capacity,
-            destination: Some(destination.authority.clone()),
-            route: Some(destination.route.into()),
-            verification_name: Some(normalize_host(tls.0)),
-            current,
-            previous,
-            client: None,
-        };
-        evidence
-            .valid(Some(&evidence.current.connection_id))
-            .then_some(evidence)
-    }
-
-    fn negotiation(
-        &mut self,
-        key: &Key,
-        name: &str,
-        session: &TlsSession,
-        mut current: Observation,
-    ) -> Option<Evidence> {
-        // Resumption still measures these negotiated values on this connection.
-        // No session or missing version cannot establish even a no-ALPN result.
-        if session.peer != "origin"
-            || !matches!(
-                session.handshake_kind.as_deref(),
-                Some("Full" | "FullWithHelloRetryRequest" | "Resumed")
-            )
-        {
-            return None;
-        }
-        current.negotiation = Some(Negotiation {
-            version: session.version.clone()?,
-            alpn: session.alpn.clone(),
-        });
-        if !current.valid() {
-            return None;
-        }
-        let baseline = &mut self.entries.get_mut(key)?.negotiation;
-        Self::compare(self.capacity, key, name, baseline, current)
-    }
-
-    fn compare(
-        capacity: usize,
-        key: &Key,
-        name: &str,
-        baseline: &mut Option<TlsObservation>,
-        current: Observation,
-    ) -> Option<Evidence> {
-        let verification_name = normalize_host(name);
-        let previous = baseline.replace(TlsObservation {
-            verification_name: verification_name.clone(),
-            observation: current.clone(),
-        })?;
-        if previous.verification_name != verification_name {
-            return None;
-        }
-        let (destination, route) = key.destination_and_route();
-        let evidence = Evidence {
-            history_scope: SCOPE.into(),
-            history_capacity: capacity,
-            destination,
-            route,
-            verification_name: Some(verification_name),
-            current,
-            previous: Some(previous.observation),
-            client: None,
-        };
-        evidence
-            .valid(Some(&evidence.current.connection_id))
-            .then_some(evidence)
-    }
 }
 
 impl ConnectionEvents {
@@ -523,6 +583,3 @@ impl ConnectionEvents {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

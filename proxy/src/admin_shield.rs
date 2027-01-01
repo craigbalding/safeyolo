@@ -211,6 +211,12 @@ impl AdminShield {
         self.capture_endpoint = Some(bound);
     }
 
+    #[cfg(any(test, feature = "runtime-tests"))]
+    #[doc(hidden)]
+    pub fn protect_capture_endpoint_for_test(&mut self, bound: BoundTcpEndpoint) {
+        self.protect_capture_endpoint(bound);
+    }
+
     /// Apply the source's exact local IP set to each resolved immediate-route
     /// candidate. Extra ports protect existing local control endpoints too.
     /// This closes their alias hole without classifying all loopback IPs or

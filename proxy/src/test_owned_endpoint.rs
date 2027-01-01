@@ -7,7 +7,7 @@ use std::{
 
 use tokio::net::TcpListener;
 
-pub(crate) async fn bind() -> (TcpListener, SocketAddr) {
+pub async fn bind() -> (TcpListener, SocketAddr) {
     let listener = match TcpListener::bind((Ipv4Addr::new(127, 0, 0, 2), 0)).await {
         Ok(listener) => listener,
         Err(error) if error.kind() == ErrorKind::AddrNotAvailable => {
@@ -20,7 +20,7 @@ pub(crate) async fn bind() -> (TcpListener, SocketAddr) {
     endpoint(listener)
 }
 
-pub(crate) async fn bind_on(ip: IpAddr) -> (TcpListener, SocketAddr) {
+pub async fn bind_on(ip: IpAddr) -> (TcpListener, SocketAddr) {
     let listener = TcpListener::bind(SocketAddr::new(ip, 0))
         .await
         .expect("bind selected owned test endpoint");

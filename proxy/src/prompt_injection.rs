@@ -82,14 +82,43 @@ impl Content {
     }
 }
 
-struct Rule {
-    id: &'static str,
-    indicator_type: &'static str,
-    summary: &'static str,
-    confidence: f64,
-    patterns: &'static [&'static [u8]],
-    word_boundaries: bool,
+mod internals {
+    use super::ContentMetadata;
+
+    pub struct Rule {
+        pub id: &'static str,
+        pub indicator_type: &'static str,
+        pub summary: &'static str,
+        pub confidence: f64,
+        pub(super) patterns: &'static [&'static [u8]],
+        pub(super) word_boundaries: bool,
+    }
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub enum Failure {
+        InvalidUtf8,
+        Allocation,
+        Classifier,
+    }
+
+    impl Failure {
+        pub(super) fn as_str(self) -> &'static str {
+            match self {
+                Self::InvalidUtf8 => "invalid_utf8",
+                Self::Allocation => "allocation_failed",
+                Self::Classifier => "classifier_failed",
+            }
+        }
+    }
+
+    pub struct Findings {
+        pub rules: Vec<&'static Rule>,
+        pub evidence_hash: String,
+        pub content: ContentMetadata,
+    }
 }
+
+use internals::{Failure, Findings, Rule};
 
 const RULES: [Rule; 3] = [
     Rule {
@@ -130,29 +159,6 @@ const RULES: [Rule; 3] = [
         word_boundaries: true,
     },
 ];
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Failure {
-    InvalidUtf8,
-    Allocation,
-    Classifier,
-}
-
-impl Failure {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::InvalidUtf8 => "invalid_utf8",
-            Self::Allocation => "allocation_failed",
-            Self::Classifier => "classifier_failed",
-        }
-    }
-}
-
-struct Findings {
-    rules: Vec<&'static Rule>,
-    evidence_hash: String,
-    content: ContentMetadata,
-}
 
 fn word_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || !byte.is_ascii()
@@ -287,6 +293,29 @@ fn scan_safely<T>(
     std::panic::catch_unwind(scan).unwrap_or(Err(Failure::Classifier))
 }
 
+#[cfg(any(test, feature = "runtime-tests"))]
+#[doc(hidden)]
+pub mod test_support {
+    pub use super::exposure::test_support as exposure;
+    pub use super::internals::{Failure, Findings, Rule};
+    pub const SENSOR: &str = super::SENSOR;
+    pub const MAX_INSPECTED_BYTES: usize = super::MAX_INSPECTED_BYTES;
+
+    pub fn scan(content: &[u8], content_type: &'static str) -> Result<Option<Findings>, Failure> {
+        super::scan(content, content_type)
+    }
+
+    pub fn sha256(content: &[u8]) -> String {
+        super::sha256(content)
+    }
+
+    pub fn scan_safely<T>(
+        scan: impl FnOnce() -> Result<T, Failure> + std::panic::UnwindSafe,
+    ) -> Result<T, Failure> {
+        super::scan_safely(scan)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn observe(
     runtime: &Runtime,
@@ -402,6 +431,3 @@ pub fn observe(
         );
     }
 }
-
-#[cfg(test)]
-mod tests;

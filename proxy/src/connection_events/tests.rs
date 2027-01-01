@@ -22,15 +22,15 @@ async fn production_connection_events_queue_directly_encoded_records() {
         &crate::metrics::Metrics::new(|| 0.0),
     )
     .unwrap();
-    let identity = ConnectionIdentity {
-        agent_id: "alice".into(),
-        authorization_principal: None,
-        policy_checks: Vec::new(),
-        run: None,
-        connection_id: "C1".into(),
-        source_id: None,
-        ingress_binding: None,
-    };
+    let identity = ConnectionIdentity::for_test(
+        "alice".into(),
+        None,
+        Vec::new(),
+        None,
+        "C1".into(),
+        None,
+        None,
+    );
     let lock =
         safeyolo_audit_log::host_state_lock(&path.with_extension("jsonl.lock"), false).unwrap();
     writer
@@ -133,19 +133,16 @@ async fn delegated_job_events_keep_gate_and_job_attribution_without_sandbox_auth
         agent_id: format!("job-{}", "a".repeat(32)),
         run_id: "a".repeat(32),
     };
-    let mut identity = ConnectionIdentity {
-        agent_id: run.agent.clone(),
-        authorization_principal: Some("gate:proof".into()),
-        policy_checks: Vec::new(),
-        run: Some(run.clone()),
-        connection_id: "C1".into(),
-        source_id: None,
-        ingress_binding: None,
-    };
     for delegated in [true, false] {
-        if !delegated {
-            identity.authorization_principal = None;
-        }
+        let identity = ConnectionIdentity::for_test(
+            run.agent.clone(),
+            delegated.then(|| "gate:proof".into()),
+            Vec::new(),
+            Some(run.clone()),
+            "C1".into(),
+            None,
+            None,
+        );
         let mut flow = audit::Event::new(
             "traffic.flow",
             audit::Kind::Traffic,

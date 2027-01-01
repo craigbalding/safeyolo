@@ -217,7 +217,7 @@ async fn capture_tls(root: &Path, native: bool, enabled: bool, exhausted: bool) 
     let wss = if enabled && !exhausted {
         Some(
             wss_clients(
-                runtime.admin_address.unwrap(),
+                runtime.admin_address().unwrap(),
                 server_tls,
                 connector.clone(),
             )
