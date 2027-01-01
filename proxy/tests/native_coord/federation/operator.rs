@@ -78,7 +78,7 @@ async fn remote_decisions_use_activated_authority_and_preserve_pending_on_failed
     let mut proxies = Vec::new();
     for root in [&a, &b] {
         let mut config = native_config::read(&root.join("config.toml")).unwrap();
-        safeyolo_proxy::host_commands::prepare_proxy(&mut config)
+        safeyolo_host_lifecycle::host_commands::prepare_proxy(&mut config)
             .await
             .unwrap();
         proxies.push(start_proxy(config).await.unwrap());

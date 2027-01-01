@@ -1,0 +1,61 @@
+[package]
+name = "safeyolo-host-lifecycle"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+license-file = "../../../LICENSE"
+
+[lib]
+path = "../host_lifecycle_runtime.rs"
+
+[dependencies]
+safeyolo-proxy-runtime.workspace = true
+safeyolo-audit-log.workspace = true
+safeyolo-boot.workspace = true
+safeyolo-coord-client.workspace = true
+safeyolo-coord-timeline.workspace = true
+safeyolo-guest-archive.workspace = true
+safeyolo-host-platform.workspace = true
+safeyolo-policy.workspace = true
+safeyolo-records.workspace = true
+async-nats.workspace = true
+base64.workspace = true
+bytes.workspace = true
+flate2.workspace = true
+futures-util.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+libc.workspace = true
+percent-encoding.workspace = true
+rand.workspace = true
+regex.workspace = true
+ring.workspace = true
+rusqlite.workspace = true
+rustls.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+shlex.workspace = true
+subtle.workspace = true
+tempfile.workspace = true
+time.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+toml_edit.workspace = true
+tungstenite.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+zstd.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+safeyolo-host-executor.workspace = true
+
+[dev-dependencies]
+safeyolo-proxy-runtime = { workspace = true, features = ["runtime-tests"] }
+safeyolo-admin-api = { workspace = true, default-features = false }
+safeyolo-traffic-view = { workspace = true, features = ["runtime-tests"] }
+safeyolo-observations = { workspace = true, features = ["runtime-tests"] }
+tokio = { workspace = true, features = ["test-util"] }
+toml.workspace = true

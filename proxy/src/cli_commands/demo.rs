@@ -5,7 +5,8 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, body::Incoming};
 use hyper_util::rt::TokioIo;
-use safeyolo_proxy::{Error, host_agents, host_commands, host_lifecycle, host_platform};
+use safeyolo_host_lifecycle::{host_agents, host_commands, host_lifecycle};
+use safeyolo_proxy::{Error, host_platform};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -344,7 +345,7 @@ impl Demo {
             fs::create_dir(&workspace)?;
         }
         let prepared = (|| {
-            let workspace = safeyolo_proxy::host_boot::workspace(&workspace, false)?;
+            let workspace = safeyolo_host_lifecycle::host_boot::workspace(&workspace, false)?;
             if fs::read_dir(&workspace)?.next().is_some() {
                 return Err("Demo needs an empty workspace; existing files remain intact".into());
             }
@@ -1073,7 +1074,7 @@ pub async fn run(config: &Path, args: &[String]) -> Result<(), Error> {
             let codex_home = std::env::var_os("CODEX_HOME").map(PathBuf::from)
                 .or_else(|| std::env::var_os("HOME").map(|path| PathBuf::from(path).join(".codex")));
             let auth = codex_home.map(|path| path.join("auth.json"));
-            if let Some(auth) = auth.filter(|path| safeyolo_proxy::subscription_login::inspect(path, safeyolo_proxy::subscription_login::Client::Codex)["state"] == "found") {
+            if let Some(auth) = auth.filter(|path| safeyolo_host_lifecycle::subscription_login::inspect(path, safeyolo_proxy::subscription_login::Client::Codex)["state"] == "found") {
                 println!("{}", human("copy"));
                 if choice(&mut input, "copy").await?.as_deref() == Some("y") { options.auth_file = Some(auth); }
                 else { println!("{}", human("login_missing")); if choice(&mut input, "login").await?.is_none() { return Ok(()); } }

@@ -627,7 +627,7 @@ pub(crate) fn save_policy_with_metadata(
 
 /// Share the policy.toml mutation lock among native admin, grant, and expiry
 /// writers, including writers in other processes that use the same lock file.
-pub(crate) fn lock_policy(path: &Path) -> std::io::Result<File> {
+pub fn lock_policy(path: &Path) -> std::io::Result<File> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())

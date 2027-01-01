@@ -8,25 +8,20 @@ use std::{
 };
 
 #[cfg(target_os = "linux")]
-#[path = "linux_host/ownership.rs"]
-mod ownership;
+#[path = "linux_host/runtime_env.rs"]
+pub mod runtime_env;
+#[cfg(all(any(test, feature = "runtime-tests"), target_os = "linux"))]
+pub use runtime_env::TestNamespaceProfile;
 #[cfg(target_os = "linux")]
-#[path = "linux_host/prepare.rs"]
-mod prepare;
-#[cfg(all(test, target_os = "linux"))]
-pub(crate) use prepare::TestNamespaceProfile;
-#[cfg(target_os = "linux")]
-pub(crate) use prepare::namespace_command;
+pub use runtime_env::{NAMESPACE_ENTRY, namespace_command, runsc_platform};
 #[cfg(target_os = "linux")]
 #[path = "linux_host/runsc.rs"]
-mod runsc;
+pub mod runsc;
 #[cfg(target_os = "linux")]
 #[path = "linux_host/shares.rs"]
-pub(crate) mod shares;
+pub mod shares;
 #[cfg(target_os = "linux")]
-pub(crate) mod worker_memory;
-
-pub const HELP: &str = crate::cli_spec::usage::HOST;
+pub mod worker_memory;
 
 pub use safeyolo_guest_archive::{ARCHIVE_BASE, ID_COUNT};
 
@@ -49,7 +44,7 @@ pub struct Settings {
 pub use safeyolo_guest_archive::Mapping;
 
 impl Settings {
-    pub(crate) fn mapping(&self) -> Result<Mapping, Error> {
+    pub fn mapping(&self) -> Result<Mapping, Error> {
         Mapping {
             host_uid: self.host_uid,
             host_gid: self.host_gid,
@@ -59,7 +54,7 @@ impl Settings {
         .validate()
     }
 
-    pub(crate) fn validate(&self) -> Result<(), Error> {
+    pub fn validate(&self) -> Result<(), Error> {
         self.mapping()?;
         if self
             .worker_cgroup
@@ -122,7 +117,7 @@ pub fn mapping_for_root(root: &Path) -> Result<Mapping, Error> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn selected_mapping() -> Result<Mapping, Error> {
+pub fn selected_mapping() -> Result<Mapping, Error> {
     let settings = crate::native_config::host_settings()?;
     let mapping = match settings.linux {
         Some(settings) => settings.mapping()?,
@@ -184,10 +179,10 @@ async fn remove_scheduler_spool_in(
 
 #[cfg(any(target_os = "linux", test))]
 #[derive(Clone, Debug)]
-struct Allocation {
-    owner: String,
-    start: u32,
-    count: u32,
+pub struct Allocation {
+    pub owner: String,
+    pub start: u32,
+    pub count: u32,
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -242,7 +237,7 @@ fn check_overlaps(ranges: &[Allocation], file: &str) -> Result<(), Error> {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn owned_ranges(ranges: &[Allocation], owner: &str) -> Vec<(u32, u32)> {
+pub fn owned_ranges(ranges: &[Allocation], owner: &str) -> Vec<(u32, u32)> {
     let mut owned: Vec<_> = ranges
         .iter()
         .filter(|r| r.owner == owner)
@@ -261,7 +256,7 @@ fn owned_ranges(ranges: &[Allocation], owner: &str) -> Vec<(u32, u32)> {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn existing_base(ranges: &[Allocation], owner: &str, occupied: &[u32]) -> Option<u32> {
+pub fn existing_base(ranges: &[Allocation], owner: &str, occupied: &[u32]) -> Option<u32> {
     let suitable: Vec<_> = owned_ranges(ranges, owner)
         .into_iter()
         .filter(|(start, end)| end - start >= ID_COUNT)
@@ -285,7 +280,7 @@ fn existing_base(ranges: &[Allocation], owner: &str, occupied: &[u32]) -> Option
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn free_base(
+pub fn free_base(
     ranges: &[Allocation],
     occupied: &[u32],
     minimum: u32,
@@ -318,7 +313,7 @@ fn free_base(
 }
 
 #[cfg(target_os = "linux")]
-fn occupied_ids(database: &str) -> Result<Vec<u32>, Error> {
+pub fn occupied_ids(database: &str) -> Result<Vec<u32>, Error> {
     let output = std::process::Command::new("getent")
         .arg(database)
         .output()?;
@@ -341,7 +336,7 @@ fn occupied_ids(database: &str) -> Result<Vec<u32>, Error> {
 }
 
 #[cfg(target_os = "linux")]
-fn login(uid: u32) -> Result<String, Error> {
+pub fn login(uid: u32) -> Result<String, Error> {
     // Read the account through NSS, as shadow's account tools do.
     let output = std::process::Command::new("getent")
         .args(["passwd", &uid.to_string()])
@@ -358,7 +353,7 @@ fn login(uid: u32) -> Result<String, Error> {
 }
 
 #[cfg(target_os = "linux")]
-fn host_ranges(file: &str, owner: &str, uid: u32) -> Result<Vec<Allocation>, Error> {
+pub fn host_ranges(file: &str, owner: &str, uid: u32) -> Result<Vec<Allocation>, Error> {
     let text = match fs::read_to_string(file) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -388,7 +383,7 @@ pub fn current_mapping() -> Result<Mapping, Error> {
 }
 
 #[cfg(target_os = "linux")]
-fn validate_current_mapping(mapping: Mapping) -> Result<(), Error> {
+pub fn validate_current_mapping(mapping: Mapping) -> Result<(), Error> {
     mapping.validate()?;
     let uid = unsafe { libc::getuid() };
     if mapping.host_uid != uid || mapping.host_gid != unsafe { libc::getgid() } {
@@ -423,21 +418,11 @@ fn validate_current_mapping(mapping: Mapping) -> Result<(), Error> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) use prepare::runsc_platform;
-#[cfg(target_os = "linux")]
 pub use runsc::report as runsc_report;
 #[cfg(target_os = "linux")]
-pub(crate) use runsc::verify_selected_runtime;
+pub use runsc::verify_selected_runtime;
 #[cfg(target_os = "linux")]
-pub(crate) use runsc::{check_runtime, runtime_path};
-#[cfg(target_os = "linux")]
-pub fn run(root: &Path, args: &[String]) -> Result<(), Error> {
-    prepare::run(root, args)
-}
-#[cfg(not(target_os = "linux"))]
-pub fn run(_root: &Path, _args: &[String]) -> Result<(), Error> {
-    Err("host preparation is for supported Ubuntu and Alpine Linux hosts".into())
-}
+pub use runsc::{check_runtime, runtime_path};
 
 #[cfg(test)]
 mod tests {
@@ -453,7 +438,7 @@ mod tests {
         let mapping = current_mapping().unwrap();
         let entry = fixture.path().join("host/namespace-entry");
         fs::create_dir(entry.parent().unwrap()).unwrap();
-        fs::write(&entry, prepare::NAMESPACE_ENTRY).unwrap();
+        fs::write(&entry, NAMESPACE_ENTRY).unwrap();
         fs::set_permissions(&entry, fs::Permissions::from_mode(0o755)).unwrap();
         let _profile = TestNamespaceProfile::load(&entry);
         let alice = fixture.path().join("alice");

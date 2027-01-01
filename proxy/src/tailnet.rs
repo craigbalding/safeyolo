@@ -78,7 +78,7 @@ pub async fn tailscale_json(args: &[&str]) -> Result<Value, Error> {
     Ok(value)
 }
 
-pub(crate) async fn available() -> Result<String, Error> {
+pub async fn available() -> Result<String, Error> {
     let status = tailscale_json(&["status", "--json"]).await?;
     if status.get("BackendState").and_then(Value::as_str) != Some("Running") {
         return Err("Tailscale is not connected".into());
@@ -96,7 +96,7 @@ pub(crate) async fn available() -> Result<String, Error> {
     Ok(name.to_owned())
 }
 
-pub(crate) async fn preflight(port: u16) -> Result<String, Error> {
+pub async fn preflight(port: u16) -> Result<String, Error> {
     if port == 0 {
         return Err("tailnet HTTPS port must be 1-65535".into());
     }
@@ -111,14 +111,14 @@ pub(crate) async fn preflight(port: u16) -> Result<String, Error> {
     Ok(name.to_owned())
 }
 
-pub(crate) struct Session {
+pub struct Session {
     child: Child,
     dns_name: String,
     exposed_port: u16,
 }
 
 impl Session {
-    pub(crate) async fn start(local_port: u16, exposed_port: u16) -> Result<Self, Error> {
+    pub async fn start(local_port: u16, exposed_port: u16) -> Result<Self, Error> {
         let dns_name = preflight(exposed_port).await?;
         let target = format!("http://127.0.0.1:{local_port}");
         let output = tempfile::tempfile()?;
@@ -173,7 +173,7 @@ impl Session {
         })
     }
 
-    pub(crate) fn url(&self, path: &str) -> String {
+    pub fn url(&self, path: &str) -> String {
         let authority = if self.exposed_port == 443 {
             self.dns_name.clone()
         } else {
@@ -182,19 +182,19 @@ impl Session {
         format!("https://{authority}{path}")
     }
 
-    pub(crate) fn pid(&self) -> Option<u32> {
+    pub fn pid(&self) -> Option<u32> {
         self.child.id()
     }
 
-    pub(crate) fn child_mut(&mut self) -> &mut Child {
+    pub fn child_mut(&mut self) -> &mut Child {
         &mut self.child
     }
 
-    pub(crate) fn is_running(&mut self) -> bool {
+    pub fn is_running(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
     }
 
-    pub(crate) async fn stop(&mut self) {
+    pub async fn stop(&mut self) {
         stop_child(&mut self.child).await;
     }
 }
@@ -212,7 +212,7 @@ async fn stop_child(child: &mut Child) {
     }
 }
 
-pub(crate) fn write_state(path: &Path, state: &Value) -> Result<(), Error> {
+pub fn write_state(path: &Path, state: &Value) -> Result<(), Error> {
     let parent = path.parent().ok_or("Tailnet status path has no parent")?;
     std::fs::create_dir_all(parent)?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;

@@ -1,12 +1,8 @@
 //! Fill missing terminal inputs, then use the existing credential operations.
 
 use super::*;
-use safeyolo_proxy::{
-    credential_source,
-    native_config::CredentialSource,
-    subscription_login::{self, Client},
-    terminal_input,
-};
+use safeyolo_host_lifecycle::subscription_login::{self, Client};
+use safeyolo_proxy::{credential_source, native_config::CredentialSource, terminal_input};
 use std::path::PathBuf;
 
 pub(super) fn text(state: &str, fields: &[(&str, &str)]) -> String {

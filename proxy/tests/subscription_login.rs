@@ -1,4 +1,4 @@
-use safeyolo_proxy::subscription_login::{Client, import_login};
+use safeyolo_host_lifecycle::subscription_login::{Client, import_login};
 use serde_json::json;
 
 #[test]

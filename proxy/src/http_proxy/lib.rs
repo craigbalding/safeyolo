@@ -19,7 +19,7 @@ pub async fn start_proxy(config: Config) -> Result<safeyolo_proxy::Proxy, Error>
         http::handler(),
         coord,
         safeyolo_coord_runtime::default_lifecycle(),
-        safeyolo_proxy::approvals::outcome_port::default_outcomes(),
+        safeyolo_host_lifecycle::default_outcomes(),
     )
     .await
 }

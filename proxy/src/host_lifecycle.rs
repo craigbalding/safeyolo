@@ -9,7 +9,7 @@ use std::{
         unix::ffi::OsStrExt,
         unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     },
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 use serde_json::{Value, json};
@@ -18,56 +18,11 @@ use crate::{Error, host_agents::Agent};
 
 mod rename;
 pub mod scheduled;
-pub mod service_process;
 pub(crate) use rename::rename;
-
-/// Proxy lifecycle decisions use the activated policy. Explicit offline host
-/// commands use saved configuration. Neither mode falls back to the other.
-#[derive(Clone, Copy)]
-pub enum PolicySource<'a> {
-    Saved,
-    Active(&'a crate::RuntimeState),
-}
-
-impl PolicySource<'_> {
-    pub(crate) fn policy(self) -> Result<std::sync::Arc<crate::policy::Policy>, Error> {
-        match self {
-            Self::Active(state) => crate::active_policy(state),
-            Self::Saved => Ok(std::sync::Arc::new(
-                crate::policy::Policy::from_native_path(&crate::host_agents::policy_path()?)?,
-            )),
-        }
-    }
-
-    fn agents(self) -> Result<Vec<Agent>, Error> {
-        match self {
-            Self::Saved => crate::host_agents::list(),
-            Self::Active(_) => self.policy()?.configured_agents(),
-        }
-    }
-
-    pub(crate) fn validate_script(self, path: &std::path::Path) -> Result<(), Error> {
-        if !path.is_file() || path.metadata()?.permissions().mode() & 0o111 == 0 {
-            return Err("Host launcher is missing or not executable".into());
-        }
-        self.validate_path(path)
-    }
-
-    fn validate_path(self, path: &std::path::Path) -> Result<(), Error> {
-        validate_host_path_with_agents(path, &self.agents()?)
-    }
-
-    fn agent(self, selected: &Agent) -> Result<Agent, Error> {
-        match self {
-            Self::Saved => crate::host_agents::refresh(selected),
-            Self::Active(_) => self
-                .policy()?
-                .agent_metadata(&selected.name)?
-                .filter(|agent| agent.id == selected.id)
-                .ok_or_else(|| "active worker identity changed or was removed".into()),
-        }
-    }
-}
+pub use safeyolo_proxy::host_lifecycle::{
+    PolicySource, current_instance_command, process_token, recovery_command, service_process,
+    shell_quote, validate_host_path_with_agents,
+};
 
 fn tmux_command() -> tokio::process::Command {
     tokio::process::Command::new(crate::host_platform::config_dir().join("bin/tmux"))
@@ -1248,13 +1203,6 @@ fn harness(agent: &Agent) -> Option<&'static str> {
         .or_else(|| (script.file_name()? == "mise-shell-host-setup.sh").then_some("shell"))
 }
 
-#[cfg(target_os = "linux")]
-pub use safeyolo_coord_client::process_identity::process_token;
-#[cfg(target_os = "macos")]
-pub fn process_token(pid: i64) -> Option<String> {
-    crate::host_platform::macos_process_token(pid)
-}
-
 pub(super) fn process_matches(record: &Value, pid_key: &str, token_key: &str) -> bool {
     let Some(pid) = record.get(pid_key).and_then(Value::as_i64) else {
         return false;
@@ -2178,91 +2126,6 @@ fn configured_guest_command(agent: &Agent, interactive: bool) -> Result<String, 
     }
 }
 
-pub fn current_instance_command() -> Result<String, Error> {
-    instance_command(false)
-}
-
-/// Recovery instructions can outlive the invoking shell and its instance defaults.
-pub fn recovery_command() -> Result<String, Error> {
-    instance_command(true)
-}
-
-fn instance_command(explicit: bool) -> Result<String, Error> {
-    use std::os::unix::fs::MetadataExt;
-    let executable = std::env::current_exe()?;
-    let identity = std::fs::metadata(&executable)?;
-    let on_path = std::env::var_os("PATH").is_some_and(|paths| {
-        std::env::split_paths(&paths)
-            .map(|path| path.join("safeyolo"))
-            .find(|path| path.is_file())
-            .is_some_and(|path| {
-                std::fs::metadata(path).is_ok_and(|other| {
-                    other.dev() == identity.dev() && other.ino() == identity.ino()
-                })
-            })
-    });
-    let command = if on_path {
-        "safeyolo".into()
-    } else {
-        shell_quote(&executable.to_string_lossy())
-    };
-    let selected = crate::host_platform::config_path();
-    let inferred = std::env::var_os("SAFEYOLO_NATIVE_CONFIG_PATH")
-        .map(PathBuf::from)
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "toml")
-        })
-        .or_else(|| {
-            std::env::var_os("SAFEYOLO_CONFIG_DIR")
-                .or_else(|| std::env::var_os("SAFEYOLO_HOME"))
-                .map(|path| PathBuf::from(path).join("config.toml"))
-        })
-        .or_else(|| {
-            executable
-                .ancestors()
-                .skip(1)
-                .find(|directory| {
-                    directory.join("bin/safeyolo").is_file()
-                        && (directory.join("config.toml").is_file()
-                            || directory.join("data/instance_id").is_file())
-                })
-                .map(|root| root.join("config.toml"))
-        })
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                .join(".safeyolo/config.toml")
-        });
-    let same = |a: &Path, b: &Path| {
-        a.canonicalize().unwrap_or_else(|_| a.to_owned())
-            == b.canonicalize().unwrap_or_else(|_| b.to_owned())
-    };
-    if !explicit && same(&selected, &inferred) {
-        return Ok(command);
-    }
-    Ok(
-        if selected
-            .file_name()
-            .is_some_and(|name| name == "config.toml")
-        {
-            format!(
-                "{command} --instance-dir {}",
-                shell_quote(
-                    &selected
-                        .parent()
-                        .ok_or("configuration has no directory")?
-                        .to_string_lossy()
-                )
-            )
-        } else {
-            format!(
-                "{command} --config {}",
-                shell_quote(&selected.to_string_lossy())
-            )
-        },
-    )
-}
-
 /// Capture the ordinary terminal owner's explicit lifetime on this launch.
 /// Attach clients reuse it; background/supervisor records never acquire it.
 pub(crate) fn set_interactive_exit(
@@ -2406,8 +2269,6 @@ pub(crate) async fn finish_interactive(
         .into()),
     }
 }
-
-pub use safeyolo_audit_log::shell_quote;
 
 fn tmux_session() -> Result<String, Error> {
     let session = crate::native_config::host_settings()?
@@ -2724,71 +2585,6 @@ pub(crate) fn validate_host_script(path: &std::path::Path) -> Result<(), Error> 
 /// Apply the existing writable-mount boundary to protected host state too.
 pub(crate) fn validate_host_path(path: &std::path::Path) -> Result<(), Error> {
     PolicySource::Saved.validate_path(path)
-}
-
-fn validate_host_path_with_agents(path: &std::path::Path, agents: &[Agent]) -> Result<(), Error> {
-    let path = path.canonicalize()?;
-    for agent in agents {
-        let directory = agent_dir(&agent.name);
-        let mut writable = vec![
-            directory.join("home"),
-            directory.join("status"),
-            directory.join("cache"),
-        ];
-        if let Some(folder) = &agent.folder {
-            writable.push(PathBuf::from(folder));
-        }
-        for mount in &agent.mounts {
-            let parts = mount.split(':').collect::<Vec<_>>();
-            if !(parts.len() == 2 || parts.len() == 3 && parts[2] == "ro") {
-                return Err("invalid agent mount metadata".into());
-            }
-            if parts.len() == 2 {
-                writable.push(PathBuf::from(parts[0]));
-            }
-        }
-        let context = directory.join("config-share/host-launch-context.json");
-        if let Some(context) = read_json(&context)? {
-            if let Some(workspace) = context.get("workspace").and_then(Value::as_str) {
-                writable.push(PathBuf::from(workspace));
-            }
-            if let Some(mounts) = context.get("writable_mounts") {
-                let mounts = mounts.as_array().ok_or("invalid staged writable mounts")?;
-                for mount in mounts {
-                    writable.push(PathBuf::from(
-                        mount.as_str().ok_or("invalid staged writable mount")?,
-                    ));
-                }
-            }
-        }
-        if let Some(run) = crate::host_runs::read(&agent.name)?
-            && !crate::host_runs::saved_process_is_dead(&run, "backend")
-        {
-            let shares = crate::host_mounts::recorded(&run);
-            if !shares.is_null() {
-                for share in shares.as_array().ok_or("invalid live mount metadata")? {
-                    if share["state"] != "removed" && share["read_only"] == false {
-                        writable.push(PathBuf::from(
-                            share["host_path"]
-                                .as_str()
-                                .ok_or("invalid live mount source")?,
-                        ));
-                    }
-                }
-            }
-        }
-        for root in writable {
-            match root.canonicalize() {
-                Ok(root) if path.starts_with(&root) => {
-                    return Err("Protected host path is inside an agent-writable mount".into());
-                }
-                Ok(_) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
-    }
-    Ok(())
 }
 
 fn script_command(path: &std::path::Path, action: &str, record: &Value) -> tokio::process::Command {

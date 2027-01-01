@@ -1,7 +1,7 @@
 //! The finite operator-action vocabulary. Pending approvals own decisions;
 //! the desktop presenter owns preview execution and cleanup.
 
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -15,13 +15,7 @@ use crate::{
     policy::Policy,
 };
 
-pub mod diagnostic_lifetime;
-pub mod host_health;
-pub mod host_inspect;
-pub mod service_triage;
-
-pub const DESKTOP_PRESENT: &str = "desktop.present";
-pub const WEB_PRESENT: &str = "web.publish";
+pub use safeyolo_proxy::operator_actions::*;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,29 +24,6 @@ pub struct Request {
     #[serde(default)]
     pub parameters: Value,
     pub reason: Option<String>,
-}
-
-pub fn config_path(state: &RuntimeState) -> Result<PathBuf> {
-    let runtime = state.read().map_err(|_| invalid("runtime unavailable"))?;
-    Ok(runtime
-        .config
-        .native_config_path
-        .clone()
-        .or_else(|| {
-            runtime
-                .config
-                .native_config_dir
-                .as_ref()
-                .map(|root| root.join("config.toml"))
-        })
-        .unwrap_or_else(host_platform::config_path))
-}
-
-pub fn diagnostic_action(action: &Value) -> bool {
-    matches!(
-        action.as_str(),
-        Some(service_triage::ACTION | host_health::ACTION | host_inspect::ACTION)
-    )
 }
 
 pub fn configuration_current(state: &RuntimeState, action: &Value) -> bool {

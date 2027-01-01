@@ -62,7 +62,7 @@ impl Policy {
             .then(|| entry["credential_approval_ids"][fingerprint].as_str())
             .flatten()
     }
-    pub(crate) fn service_credential(&self, agent: &str, service: &str) -> Option<String> {
+    pub fn service_credential(&self, agent: &str, service: &str) -> Option<String> {
         self.native.as_ref()?.authored["agents"][agent]["services"][service]["token"]
             .as_str()
             .filter(|name| !name.is_empty())

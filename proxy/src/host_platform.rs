@@ -6,7 +6,7 @@
 #[cfg(target_os = "linux")]
 pub use safeyolo_host_platform::runsc_root;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) use safeyolo_host_platform::wait_guest_command_output_bounded;
+pub use safeyolo_host_platform::wait_guest_command_output_bounded;
 pub use safeyolo_host_platform::{
     HostStateLock, config_dir, config_path, in_config, in_instance, lock_host_state,
     process_has_config_path, process_has_path_argument, try_lock_host_state, valid_agent_name,
@@ -43,7 +43,7 @@ use std::{
 };
 
 #[cfg(target_os = "macos")]
-pub(crate) fn macos_process_token(pid: i64) -> Option<String> {
+pub fn macos_process_token(pid: i64) -> Option<String> {
     macos_process_token_detail(pid).ok()
 }
 #[cfg(target_os = "macos")]
@@ -65,12 +65,12 @@ fn macos_process_token_detail(pid: i64) -> Result<String, String> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn vm_process_token(name: &str, pid: i32) -> Option<String> {
+pub fn vm_process_token(name: &str, pid: i32) -> Option<String> {
     vm_process_token_detail(name, pid).ok()
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn vm_process_token_in(root: &std::path::Path, name: &str, pid: i32) -> Option<String> {
+pub fn vm_process_token_in(root: &std::path::Path, name: &str, pid: i32) -> Option<String> {
     vm_process_token_detail_in(root, name, pid).ok()
 }
 
@@ -184,7 +184,7 @@ pub fn agent_proxy_listener(name: &str, ip: &str) -> crate::AgentListener {
     }
 }
 
-pub(crate) fn is_managed_agent_listener(listener: &crate::AgentListener) -> bool {
+pub fn is_managed_agent_listener(listener: &crate::AgentListener) -> bool {
     let path = &listener.socket_path;
     if path == &agent_proxy_dir(&listener.agent_id).join("proxy.sock") {
         return true;
@@ -331,7 +331,7 @@ fn macos_guest_command(command: &str) -> String {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn userns_pid(name: &str) -> Option<u32> {
+pub fn userns_pid(name: &str) -> Option<u32> {
     let path = config_dir().join("agents").join(name).join("userns.pid");
     let pid = std::fs::read_to_string(path)
         .ok()?
@@ -351,7 +351,7 @@ pub(crate) fn userns_pid(name: &str) -> Option<u32> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn checked_namespace(pid: u32) -> Option<u32> {
+pub fn checked_namespace(pid: u32) -> Option<u32> {
     // A stale PID can point at another process. Verify the namespace and
     // subordinate mappings established by SafeYolo before nsenter or signal.
     let own_userns = std::fs::metadata("/proc/self/ns/user").ok()?.ino();
@@ -393,7 +393,7 @@ pub(crate) fn checked_namespace(pid: u32) -> Option<u32> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn control_pid(name: &str) -> Option<u32> {
+pub fn control_pid(name: &str) -> Option<u32> {
     if let Some(pid) = userns_pid(name) {
         return Some(pid);
     }
@@ -404,7 +404,7 @@ pub(crate) fn control_pid(name: &str) -> Option<u32> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn backend_pid(name: &str) -> Option<u32> {
+pub fn backend_pid(name: &str) -> Option<u32> {
     let run = crate::host_runs::read(name).ok()??;
     let pid = u32::try_from(run["backend_pid"].as_u64()?).ok()?;
     let token = crate::host_lifecycle::process_token(i64::from(pid))?;
@@ -424,14 +424,14 @@ pub(crate) fn backend_pid(name: &str) -> Option<u32> {
 
 #[cfg(target_os = "linux")]
 #[cfg(target_os = "linux")]
-pub(crate) fn runsc_command(name: &str) -> io::Result<Command> {
+pub fn runsc_command(name: &str) -> io::Result<Command> {
     let mut command = userns_command(name, "runsc")?;
     command.arg("--root").arg(runsc_root());
     Ok(command)
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn userns_command(name: &str, program: &str) -> io::Result<Command> {
+pub fn userns_command(name: &str, program: &str) -> io::Result<Command> {
     let mut command = Command::new("nsenter");
     if let Some(pid) = userns_pid(name) {
         command.args(["--user", "--net", "--target", &pid.to_string(), "--"]);
@@ -447,7 +447,7 @@ pub(crate) fn userns_command(name: &str, program: &str) -> io::Result<Command> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn pinned_namespaces(name: &str) -> io::Result<(std::fs::File, std::fs::File)> {
+pub fn pinned_namespaces(name: &str) -> io::Result<(std::fs::File, std::fs::File)> {
     use std::os::fd::{AsRawFd, FromRawFd};
 
     let unverified = || {
@@ -482,7 +482,7 @@ pub(crate) fn pinned_namespaces(name: &str) -> io::Result<(std::fs::File, std::f
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn pin_namespace_arguments(name: &str, command: &mut Command) -> io::Result<()> {
+pub fn pin_namespace_arguments(name: &str, command: &mut Command) -> io::Result<()> {
     use std::os::fd::AsRawFd;
 
     let (user, net) = pinned_namespaces(name)?;
@@ -659,7 +659,7 @@ async fn start_userns(name: &str) -> io::Result<u32> {
 
 #[cfg(target_os = "linux")]
 #[derive(Debug)]
-pub(crate) enum LinuxStartError {
+pub enum LinuxStartError {
     BeforeBackend(io::Error),
     Backend(io::Error),
 }
@@ -674,7 +674,7 @@ impl LinuxStartError {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) async fn start_sandbox(
+pub async fn start_sandbox(
     name: &str,
     ip: &str,
     memory_mb: u64,
@@ -684,7 +684,7 @@ pub(crate) async fn start_sandbox(
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) async fn start_job_sandbox(name: &str, memory_mb: u64) -> io::Result<()> {
+pub async fn start_job_sandbox(name: &str, memory_mb: u64) -> io::Result<()> {
     // Job result interpretation uses the tested runtime's raw wait-status log.
     crate::linux_host::verify_selected_runtime().map_err(io::Error::other)?;
     start_linux_sandbox(name, "127.0.0.1", memory_mb, true, true)
@@ -988,7 +988,7 @@ async fn start_prepared_linux_sandbox(
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) async fn guest_exec_available(name: &str) -> bool {
+pub async fn guest_exec_available(name: &str) -> bool {
     let observed = crate::host_runs::observe(name).await;
     observed["exec"] == true
 }
@@ -1086,7 +1086,7 @@ pub async fn exec_guest_command(name: &str, command: &str) -> io::Result<i32> {
 
 /// The diagnostic has fixed arguments and must not run agent login scripts.
 #[cfg(target_os = "linux")]
-pub(crate) async fn spawn_desktop_probe(name: &str) -> io::Result<tokio::process::Child> {
+pub async fn spawn_desktop_probe(name: &str) -> io::Result<tokio::process::Child> {
     if !valid_agent_name(name) || !guest_exec_available(name).await {
         return Err(unavailable());
     }
@@ -1108,7 +1108,7 @@ pub(crate) async fn spawn_desktop_probe(name: &str) -> io::Result<tokio::process
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) async fn spawn_desktop_probe(name: &str) -> io::Result<tokio::process::Child> {
+pub async fn spawn_desktop_probe(name: &str) -> io::Result<tokio::process::Child> {
     spawn_macos_guest_command(
         name,
         "exec /safeyolo/safeyolo-guest desktop-probe",
@@ -1121,7 +1121,7 @@ pub(crate) async fn spawn_desktop_probe(name: &str) -> io::Result<tokio::process
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(crate) async fn spawn_desktop_probe(_name: &str) -> io::Result<tokio::process::Child> {
+pub async fn spawn_desktop_probe(_name: &str) -> io::Result<tokio::process::Child> {
     Err(unavailable())
 }
 
@@ -1161,7 +1161,7 @@ async fn spawn_guest_command_with_output_authorized(
     Ok(transport.spawn()?)
 }
 
-pub(crate) async fn check_stop_sandbox(name: &str) -> io::Result<()> {
+pub async fn check_stop_sandbox(name: &str) -> io::Result<()> {
     if !valid_agent_name(name) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -1192,7 +1192,7 @@ pub(crate) async fn check_stop_sandbox(name: &str) -> io::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) async fn stop_sandbox(name: &str) -> io::Result<()> {
+pub async fn stop_sandbox(name: &str) -> io::Result<()> {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
     if !valid_agent_name(name) {
@@ -1317,7 +1317,7 @@ pub(crate) async fn stop_sandbox(name: &str) -> io::Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) async fn guest_exec_available(name: &str) -> bool {
+pub async fn guest_exec_available(name: &str) -> bool {
     crate::host_runs::observe(name).await["exec"] == true
 }
 
@@ -1545,7 +1545,7 @@ async fn vz_stop_pid(name: &str) -> io::Result<i32> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) async fn stop_sandbox(name: &str) -> io::Result<()> {
+pub async fn stop_sandbox(name: &str) -> io::Result<()> {
     if !valid_agent_name(name) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -1636,7 +1636,7 @@ pub(crate) async fn stop_sandbox(name: &str) -> io::Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn remove_stopped_vz_sockets(name: &str) -> io::Result<()> {
+pub fn remove_stopped_vz_sockets(name: &str) -> io::Result<()> {
     let paths = ["data/vm-control", "data/shell-sockets"]
         .map(|directory| config_dir().join(directory).join(format!("{name}.sock")));
     // Called under the lifecycle lock after backend absence is established.
@@ -1798,7 +1798,7 @@ async fn cleanup_failed_vz_start(
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn spawn_vz_helper(
+pub fn spawn_vz_helper(
     name: &str,
     _ip: &str,
     memory_mb: u64,
@@ -2029,12 +2029,12 @@ fn spawn_vz(
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) async fn wait_vz_start(name: &str, mut child: tokio::process::Child) -> io::Result<()> {
+pub async fn wait_vz_start(name: &str, mut child: tokio::process::Child) -> io::Result<()> {
     wait_vz(name, &mut child, true).await
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) async fn start_job_sandbox(name: &str, memory_mb: u64) -> io::Result<()> {
+pub async fn start_job_sandbox(name: &str, memory_mb: u64) -> io::Result<()> {
     let mut child = spawn_vz(name, memory_mb, true, true)?;
     // Identity comes from the private VM control socket. Job readiness is
     // subsequently established by authenticated SSH, without a writable share.
@@ -2211,7 +2211,7 @@ async fn wait_guest_command_output(
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) async fn coding_agent_observation(name: &str) -> io::Result<String> {
+pub async fn coding_agent_observation(name: &str) -> io::Result<String> {
     let output = guest_command_output(
         name,
         "/safeyolo/safeyolo-guest observe check",
@@ -2239,7 +2239,7 @@ pub(crate) async fn coding_agent_observation(name: &str) -> io::Result<String> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(crate) async fn guest_exec_available(_name: &str) -> bool {
+pub async fn guest_exec_available(_name: &str) -> bool {
     false
 }
 
@@ -2249,7 +2249,7 @@ pub async fn open_guest_port(_name: &str, _port: u16) -> io::Result<BoxStream> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(crate) async fn exec_guest_command(_name: &str, _command: &str) -> io::Result<i32> {
+pub async fn exec_guest_command(_name: &str, _command: &str) -> io::Result<i32> {
     Err(unavailable())
 }
 
@@ -2263,12 +2263,12 @@ pub async fn spawn_guest_command(
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(crate) async fn stop_sandbox(_name: &str) -> io::Result<()> {
+pub async fn stop_sandbox(_name: &str) -> io::Result<()> {
     Err(unavailable())
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(crate) async fn start_sandbox(
+pub async fn start_sandbox(
     _name: &str,
     _ip: &str,
     _memory_mb: u64,
@@ -2278,7 +2278,7 @@ pub(crate) async fn start_sandbox(
 }
 
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
-pub(crate) fn vz_cpus(launch_context: &serde_json::Value) -> u64 {
+pub fn vz_cpus(launch_context: &serde_json::Value) -> u64 {
     launch_context
         .get("cpus")
         .and_then(serde_json::Value::as_u64)
@@ -2287,7 +2287,7 @@ pub(crate) fn vz_cpus(launch_context: &serde_json::Value) -> u64 {
 }
 
 #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
-pub(crate) fn prepare_vz_disks(
+pub fn prepare_vz_disks(
     agent_dir: &std::path::Path,
     launch_context: &serde_json::Value,
 ) -> io::Result<Vec<(PathBuf, String)>> {
@@ -2410,9 +2410,9 @@ pub(crate) fn prepare_vz_disks(
     Ok(attached)
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(any(test, feature = "runtime-tests"), target_os = "linux"))]
 #[path = "../tests/support/owned_run.rs"]
-pub(crate) mod guest_command_test_run;
+pub mod guest_command_test_run;
 
 #[cfg(test)]
 mod tests;

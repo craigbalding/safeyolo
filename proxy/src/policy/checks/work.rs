@@ -239,7 +239,7 @@ impl Checks {
         self.named_truth(&binding.job, condition, subject, evidence, at)
     }
 
-    pub(crate) fn named_truth(
+    pub fn named_truth(
         &self,
         name: &str,
         condition: &Condition,
@@ -272,7 +272,7 @@ impl Checks {
 
 impl Policy {
     /// Full adopted authority identity, separate from the legacy summary hash.
-    pub(crate) fn work_authority_digest(&self) -> String {
+    pub fn work_authority_digest(&self) -> String {
         #[derive(Serialize)]
         struct Authority<'a> {
             authored: Option<&'a Value>,

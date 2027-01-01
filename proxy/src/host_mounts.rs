@@ -2,29 +2,9 @@
 
 use crate::{Error, host_agents, host_boot, host_lifecycle, host_platform, host_runs};
 use serde_json::{Value, json};
-use std::{path::Path, time::Duration};
+use std::path::Path;
 
-pub(crate) fn recorded(run: &Value) -> Value {
-    #[cfg(target_os = "linux")]
-    let shares = &run["linux"]["extra_shares"];
-    #[cfg(not(target_os = "linux"))]
-    let shares = &run["macos"]["extra_shares"];
-    shares.clone()
-}
-
-pub(crate) fn observed(name: &str, run: &Value) -> Value {
-    #[cfg(target_os = "linux")]
-    {
-        let mut shares = recorded(run);
-        crate::linux_host::shares::observe(name, run, &mut shares);
-        shares
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = name;
-        recorded(run)
-    }
-}
+pub use safeyolo_proxy::host_mounts::{guest, observed, recorded};
 
 fn validate_writable_source(source: &Path) -> Result<(), Error> {
     let mut scripts = Vec::new();
@@ -56,49 +36,6 @@ fn validate_writable_source(source: &Path) -> Result<(), Error> {
         }
     }
     Ok(())
-}
-
-pub(crate) async fn guest(name: &str, generation: &str, args: &[&str]) -> Result<Value, Error> {
-    #[cfg(target_os = "linux")]
-    let child = host_platform::runsc_command(name)?
-        .args([
-            "exec",
-            "--user",
-            "0:0",
-            "--cwd",
-            "/",
-            &format!("safeyolo-{generation}"),
-            crate::guest_commands::HELPER,
-            "extra-mount",
-            generation,
-        ])
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()?;
-    #[cfg(not(target_os = "linux"))]
-    let child = {
-        let command = [
-            "sudo",
-            "-n",
-            crate::guest_commands::HELPER,
-            "extra-mount",
-            generation,
-        ]
-        .into_iter()
-        .chain(args.iter().copied())
-        .map(|part| format!("'{}'", part.replace('\'', "'\\''")))
-        .collect::<Vec<_>>()
-        .join(" ");
-        host_platform::spawn_guest_command_with_output(name, &command, true, false).await?
-    };
-    let output = tokio::time::timeout(Duration::from_secs(15), child.wait_with_output()).await??;
-    if !output.status.success() {
-        return Err(format!("guest extra-mount check failed: {}. Live sharing requires the current safeyolo-guest helper; prepare it on an explicit future stop/start if missing. This command did not restart the sandbox", String::from_utf8_lossy(&output.stderr)).into());
-    }
-    Ok(serde_json::from_slice(&output.stdout)?)
 }
 
 pub(crate) async fn operate(

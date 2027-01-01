@@ -410,7 +410,7 @@ async fn apply(path: &Path, action: &Action, inputs: &Inputs, force: bool) -> Ou
         // Settings can also change while waiting for the old proxy to exit.
         unchanged(path, inputs)?;
     }
-    host_commands::launch_locked(
+    safeyolo_host_lifecycle::host_commands::launch_locked(
         &root,
         safeyolo_proxy::startup_timings::StartupTimings::new("launcher"),
         !force,

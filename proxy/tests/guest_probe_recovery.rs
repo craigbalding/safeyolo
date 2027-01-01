@@ -74,7 +74,8 @@ fn successful_probe_returns_the_original_terminal_harness_without_replaying_it()
         }
     });
     let result =
-        safeyolo_proxy::recover_guest_probe(root.path(), NAME, Duration::from_secs(2)).unwrap();
+        safeyolo_host_lifecycle::recover_guest_probe(root.path(), NAME, Duration::from_secs(2))
+            .unwrap();
     let probe = guest.join().unwrap();
     assert_eq!(result["state"], probe);
     assert_eq!(result["result"]["probe_id"], probe["supervision_id"]);
@@ -115,8 +116,12 @@ fn probe_preserves_wrong_stale_and_occupied_harness_ownership() {
         let path = directory.join("home/.safeyolo-command-supervisor.json");
         write(&path, &state);
         assert!(
-            safeyolo_proxy::recover_guest_probe(root.path(), NAME, Duration::from_millis(50))
-                .is_err(),
+            safeyolo_host_lifecycle::recover_guest_probe(
+                root.path(),
+                NAME,
+                Duration::from_millis(50)
+            )
+            .is_err(),
             "{field}"
         );
         assert_eq!(read(&path), state, "{field}");
@@ -132,8 +137,9 @@ fn probe_preserves_wrong_stale_and_occupied_harness_ownership() {
 fn probe_timeout_keeps_its_uncertain_state_and_does_not_restore_a_stopped_harness() {
     let root = tempfile::tempdir().unwrap();
     let (directory, _) = prepare(root.path());
-    let error = safeyolo_proxy::recover_guest_probe(root.path(), NAME, Duration::from_millis(50))
-        .unwrap_err();
+    let error =
+        safeyolo_host_lifecycle::recover_guest_probe(root.path(), NAME, Duration::from_millis(50))
+            .unwrap_err();
     assert!(
         error.to_string().contains("completion is unverified"),
         "{error}"

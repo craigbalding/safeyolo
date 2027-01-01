@@ -45,10 +45,10 @@ pub fn hash_file(path: &Path) -> Result<String, Error> {
         .collect())
 }
 
-pub(crate) use hash_file as sha256_file;
+pub use hash_file as sha256_file;
 
 #[cfg(target_os = "linux")]
-pub(crate) fn validate_prepared_linux_assets(
+pub fn validate_prepared_linux_assets(
     path: &Path,
     mapping: crate::linux_host::Mapping,
 ) -> Result<(), Error> {
@@ -200,7 +200,7 @@ pub fn inspect_boot_inputs(root: &Path) -> Result<PathBuf, Error> {
     Ok(inputs)
 }
 
-pub(crate) fn reusable_boot_inputs(runtime: &Path, source: &Path) -> Result<PathBuf, Error> {
+pub fn reusable_boot_inputs(runtime: &Path, source: &Path) -> Result<PathBuf, Error> {
     let (host, share) = installed_paths(source)?;
     let inputs = selected_inputs_at(&host, &share)?;
     if runtime.join("package-info").try_exists()?
@@ -215,7 +215,7 @@ pub(crate) fn reusable_boot_inputs(runtime: &Path, source: &Path) -> Result<Path
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn asset_digest_in_namespace(root: &Path, path: &Path) -> Result<String, Error> {
+pub fn asset_digest_in_namespace(root: &Path, path: &Path) -> Result<String, Error> {
     let mut namespace =
         namespace::ImportNamespace::start(root, crate::linux_host::mapping_for_root(root)?)?;
     let output = namespace

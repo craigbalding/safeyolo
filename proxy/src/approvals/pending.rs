@@ -36,16 +36,16 @@ const STORED_PENDING_ROWS: &str =
 #[derive(Clone)]
 pub struct Store {
     path: PathBuf,
-    pub(crate) session_id: String,
+    pub session_id: String,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct OptionScope {
-    pub(crate) id: String,
-    pub(crate) effect: String,
-    pub(crate) session_id: Option<String>,
-    pub(crate) parameters: Value,
+    pub id: String,
+    pub effect: String,
+    pub session_id: Option<String>,
+    pub parameters: Value,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -53,20 +53,20 @@ pub struct OptionScope {
 pub struct Authority {
     #[serde(deserialize_with = "crate::policy::deserialize_json_value")]
     pub action: Value,
-    pub(crate) revision: String,
+    pub revision: String,
     pub method: String,
-    pub(crate) scheme: String,
-    pub(crate) port: Option<u16>,
+    pub scheme: String,
+    pub port: Option<u16>,
     /// Traffic or action correlation, without raw query or bearer values.
     /// The host's action separately states the actual permission scope.
-    pub(crate) resource_digest: String,
-    pub(crate) options: Vec<OptionScope>,
-    pub(crate) expires_at: Option<String>,
-    pub(crate) credential_bindings: std::collections::BTreeMap<String, String>,
+    pub resource_digest: String,
+    pub options: Vec<OptionScope>,
+    pub expires_at: Option<String>,
+    pub credential_bindings: std::collections::BTreeMap<String, String>,
 }
 
 impl Authority {
-    pub(crate) fn selected_option(&self, option: Option<&str>) -> Option<&OptionScope> {
+    pub fn selected_option(&self, option: Option<&str>) -> Option<&OptionScope> {
         match option {
             Some(id) => self.options.iter().find(|option| option.id == id),
             None if self.options.len() == 1 => self.options.first(),
@@ -142,8 +142,8 @@ pub struct Record {
     pub option: Option<String>,
     pub result: Value,
     pub untrusted_reason_text: Option<String>,
-    pub(crate) request_count: u64,
-    pub(crate) last_requested_at: i64,
+    pub request_count: u64,
+    pub last_requested_at: i64,
     pub(crate) decided_at: Option<i64>,
     pub attention: std::collections::BTreeMap<String, attention::Delivery>,
     #[serde(default)]
@@ -281,7 +281,7 @@ impl Store {
         Ok(connection)
     }
 
-    pub(crate) fn submit(
+    pub fn submit(
         &self,
         authority: Authority,
         request_id: &str,
@@ -950,13 +950,13 @@ impl Record {
     }
 }
 
-pub(crate) fn save_receipt(document: &mut toml_edit::DocumentMut, record: &Record) -> Result<()> {
+pub fn save_receipt(document: &mut toml_edit::DocumentMut, record: &Record) -> Result<()> {
     document["approval_results"][&record.approval_id] =
         toml_edit::value(serde_json::to_string(&record.receipt()).map_err(unavailable)?);
     Ok(())
 }
 
-pub(crate) fn revision(policy: &Policy, action: &Value) -> Option<String> {
+pub fn revision(policy: &Policy, action: &Value) -> Option<String> {
     let outcomes = super::outcome_port::default_outcomes();
     revision_with(outcomes.as_ref(), policy, action)
 }
@@ -1557,7 +1557,7 @@ pub(crate) fn issued_credentials_current(
 
 /// Deliberate policy writes can recover a committed receipt before editing.
 /// This document is not a source of current reviewer permission.
-pub(crate) fn saved_policy(state: &crate::RuntimeState, policy: &Policy) -> Result<Policy> {
+pub fn saved_policy(state: &crate::RuntimeState, policy: &Policy) -> Result<Policy> {
     let path = state
         .read()
         .map_err(|_| invalid("runtime unavailable"))?

@@ -10,8 +10,8 @@ use std::{
     process::Command,
 };
 
-pub(super) const VERSION: &str = "release-20261222.0-safeyolo.1";
-pub(super) const FILES: &[&str] = &[
+pub const VERSION: &str = "release-20261222.0-safeyolo.1";
+pub const FILES: &[&str] = &[
     "runsc",
     "gvisor-bin/gvisor-sentry-prewarmer",
     "gvisor-bin/gvisor_sentry",
@@ -19,7 +19,7 @@ pub(super) const FILES: &[&str] = &[
     "gvisor-bin/gvisor-proc-umounter",
 ];
 
-pub(crate) fn check_runtime(path: &Path) -> Result<String, Error> {
+pub fn check_runtime(path: &Path) -> Result<String, Error> {
     if !path.is_absolute() {
         return Err("selected gVisor executable must be an absolute path; keep its gvisor-bin directory beside it".into());
     }
@@ -62,7 +62,7 @@ pub(crate) fn check_runtime(path: &Path) -> Result<String, Error> {
     Ok(VERSION.into())
 }
 
-pub(super) fn verify_bundle_payload(package: &Path) -> Result<(), Error> {
+pub fn verify_bundle_payload(package: &Path) -> Result<(), Error> {
     let sums = fs::read_to_string(package.join("SHA256SUMS"))?;
     for name in FILES {
         let file = format!("./libexec/{name}");
@@ -106,12 +106,12 @@ pub(super) fn verify_bundle_payload(package: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-pub(crate) fn verify_selected_runtime() -> Result<String, Error> {
+pub fn verify_selected_runtime() -> Result<String, Error> {
     let path = runtime_path()?;
     check_runtime(&path)
 }
 
-pub(crate) fn runtime_path() -> Result<PathBuf, IoError> {
+pub fn runtime_path() -> Result<PathBuf, IoError> {
     let settings = crate::native_config::host_settings().map_err(IoError::other)?;
     if let Some(settings) = &settings.linux
         && settings.runsc_origin == "system"
@@ -169,7 +169,7 @@ pub fn report() -> Value {
         let version = check_runtime(&path)?;
         unavailable["version"] = json!(version);
         let mapping = super::selected_mapping()?;
-        let platform_selection = super::prepare::check_prerequisites(
+        let platform_selection = super::runtime_env::check_prerequisites(
             &crate::host_platform::config_dir(),
             settings.as_ref(),
             mapping,

@@ -39,7 +39,8 @@ pub fn merge_json_into_document(
 /// under a standard `[section.key]` table header while preserving surrounding
 /// operator comments.
 /// Use the document's integer context and restore its markers before saving.
-pub(crate) fn set_json_table_entry(
+#[allow(clippy::result_unit_err)]
+pub fn set_json_table_entry(
     document: &mut DocumentMut,
     path: &[&str],
     value: &Value,

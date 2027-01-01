@@ -11,7 +11,7 @@ use std::{
     path::Path,
 };
 
-pub(crate) const DEFAULT_MEMORY_MB: i64 = 128;
+pub(crate) use crate::host_agents::DEFAULT_VMCORE_MEMORY_MB as DEFAULT_MEMORY_MB;
 
 fn reserve(file: &File, bytes: u64) -> Result<(), Error> {
     let length = i64::try_from(bytes)?;

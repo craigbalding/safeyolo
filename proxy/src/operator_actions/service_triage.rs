@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-pub(crate) const ACTION: &str = "service.triage";
+pub const ACTION: &str = "service.triage";
 pub const COLLECTION: &str = "service_triage_grants";
 
 #[derive(Deserialize)]
@@ -50,7 +50,7 @@ pub(super) fn valid_unit_kind(unit: &str, suffix: &str) -> bool {
             .is_some_and(|stem| !stem.ends_with('@'))
 }
 
-pub(crate) fn available() -> bool {
+pub fn available() -> bool {
     cfg!(target_os = "linux")
         && std::path::Path::new("/run/systemd/system").is_dir()
         && std::path::Path::new("/usr/bin/systemctl").is_file()

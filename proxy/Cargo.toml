@@ -13,8 +13,8 @@ default = ["operator-output"]
 operator-output = ["dep:safeyolo-operator-output", "dep:safeyolo-cli-commands", "dep:safeyolo-host"]
 
 [workspace]
-members = ["runtime", "operator-output", "coord", "coord-client", "src/cli_commands", "src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "src/host", "src/host_platform", "src/credentials", "src/tls_identity", "src/observations", "src/traffic_view", "src/admin_api", "src/http_proxy", "src/coord_runtime", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
-default-members = ["runtime", "operator-output", "coord", "coord-client", "src/cli_commands", "src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "src/host", "src/host_platform", "src/credentials", "src/tls_identity", "src/observations", "src/traffic_view", "src/admin_api", "src/http_proxy", "src/coord_runtime", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
+members = ["runtime", "operator-output", "coord", "coord-client", "src/cli_commands", "src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "src/host", "src/host_platform", "src/credentials", "src/tls_identity", "src/observations", "src/traffic_view", "src/admin_api", "src/http_proxy", "src/host_lifecycle_runtime", "src/coord_runtime", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
+default-members = ["runtime", "operator-output", "coord", "coord-client", "src/cli_commands", "src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "src/host", "src/host_platform", "src/credentials", "src/tls_identity", "src/observations", "src/traffic_view", "src/admin_api", "src/http_proxy", "src/host_lifecycle_runtime", "src/coord_runtime", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
 
 [profile.dev]
 # Keep workspace panic/test backtraces actionable without emitting full DWARF for third-party dependencies.
@@ -24,6 +24,9 @@ debug = "line-tables-only"
 debug = 0
 
 [profile.release.package.safeyolo-proxy-runtime]
+debug = "line-tables-only"
+
+[profile.release.package.safeyolo-host-lifecycle]
 debug = "line-tables-only"
 
 [profile.release.package.safeyolo-coord-runtime]
@@ -38,6 +41,7 @@ debug = "line-tables-only"
 
 [workspace.dependencies]
 safeyolo-proxy-runtime = { path = "runtime" }
+safeyolo-host-lifecycle = { path = "src/host_lifecycle_runtime" }
 safeyolo-coord-runtime = { path = "src/coord_runtime" }
 safeyolo-operator-output = { path = "operator-output" }
 safeyolo-cli-commands = { path = "src/cli_commands" }
@@ -122,6 +126,7 @@ zstd = { version = "=0.14.3", default-features = false }
 [dependencies]
 safeyolo-http-proxy.workspace = true
 safeyolo-admin-api.workspace = true
+safeyolo-host-lifecycle.workspace = true
 safeyolo-coord-runtime.workspace = true
 safeyolo-proxy-runtime.workspace = true
 safeyolo-operator-output = { workspace = true, optional = true }

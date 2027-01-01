@@ -2329,7 +2329,7 @@ async fn diagnose(root: &Path, options: &Options) -> Result<Value, Error> {
         }
     };
     let mut value = json!({"root":root,"local_policy":policy,"admin":active,"audit_log":config.audit_log_path,
-            "diagnostic_commands":safeyolo_proxy::host_commands::diagnostic_commands(options.agent.as_deref())});
+            "diagnostic_commands":safeyolo_host_lifecycle::host_commands::diagnostic_commands(options.agent.as_deref())});
     if let Some(name) = &options.agent {
         validate_name(name)?;
         let last = root.join("agents").join(name).join("current-launch.json");
@@ -2496,7 +2496,7 @@ async fn inspect(root: &Path, options: &Options) -> Result<(), Error> {
                 .into_iter()
                 .find(|agent| agent.name == name)
                 .ok_or("Selected agent is no longer configured.")?;
-            observed = safeyolo_proxy::host_lifecycle::runtime(&agent).await?;
+            observed = safeyolo_host_lifecycle::host_lifecycle::runtime(&agent).await?;
             retry = observed["runtime_state"] == "running"
                 && matches!(
                     observed["agent_state"].as_str(),
@@ -2602,16 +2602,16 @@ async fn inspect(root: &Path, options: &Options) -> Result<(), Error> {
             match command {
                 "retry" => {
                     let agent = safeyolo_proxy::host_agents::list()?.into_iter().find(|agent| agent.name == name).ok_or("Selected agent is no longer configured.")?;
-                    let current = safeyolo_proxy::host_lifecycle::runtime(&agent).await?;
+                    let current = safeyolo_host_lifecycle::host_lifecycle::runtime(&agent).await?;
                     if current["run_id"] != observed["run_id"] || current["launch_id"] != observed["launch_id"] || current["agent_state"] != observed["agent_state"] { return Err("Agent state changed. No retry started; review its current state.".into()); }
-                    let result = Box::pin(safeyolo_proxy::host_commands::run(host_platform::config_path(), &["agent".into(), "start".into(), name.into(), "--background".into()])).await?;
+                    let result = Box::pin(safeyolo_host_lifecycle::host_commands::run(host_platform::config_path(), &["agent".into(), "start".into(), name.into(), "--background".into()])).await?;
                     if result == 0 { Ok(()) } else { Err("The coding harness did not report a successful start; inspect its current state before retrying.".into()) }
                 }
-                "state" => safeyolo_proxy::host_commands::print(&state(root, name).await?),
+                "state" => safeyolo_host_lifecycle::host_commands::print(&state(root, name).await?),
                 "diagnostics" => {
                     let current = safeyolo_proxy::host_agents::list()?;
                     let agent = current.iter().find(|agent| agent.name == *name).ok_or("selected agent is no longer configured")?;
-                    safeyolo_proxy::host_commands::print(&safeyolo_proxy::host_commands::diagnostics(agent).await?)
+                    safeyolo_host_lifecycle::host_commands::print(&safeyolo_host_lifecycle::host_commands::diagnostics(agent).await?)
                 }
                 "doctor" => {
                     let code = Box::pin(safeyolo_host::run_host(&host_platform::config_path(), &["doctor".into()])).await?;

@@ -331,7 +331,7 @@ pub struct Work {
     pub version: i64,
 }
 
-pub(crate) fn authorize(
+pub fn authorize(
     conn: &Connection,
     room: &str,
     actor: Actor<'_>,
@@ -524,7 +524,7 @@ pub fn describe(conn: &Connection, work: Work) -> Result<Value, WorkError> {
     describe_with_policy(conn, work, None)
 }
 
-pub(crate) fn describe_with_policy(
+pub fn describe_with_policy(
     conn: &Connection,
     work: Work,
     policy: Option<&crate::policy::Policy>,

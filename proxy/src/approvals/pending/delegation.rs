@@ -44,7 +44,7 @@ pub fn authorize(
     issue(policy, record, name, Some(decider), option)
 }
 
-pub(crate) fn issue(
+pub fn issue(
     policy: &Policy,
     record: &Record,
     name: &str,

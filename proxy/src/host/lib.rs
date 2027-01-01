@@ -34,11 +34,11 @@ pub async fn run_host(config: &Path, arguments: &[String]) -> Result<i32, Error>
             if let Some(code) = safeyolo_coord_runtime::project::launch(rest).await? {
                 return Ok(code);
             }
-            safeyolo_proxy::host_launch::run(rest).await
+            safeyolo_host_lifecycle::host_launch::run(rest).await
         })
         .await;
     }
-    safeyolo_proxy::host_commands::run(config, arguments).await
+    safeyolo_host_lifecycle::host_commands::run(config, arguments).await
 }
 
 /// Dispatch `safeyolo guest ...` (OCI download, acquire, upgrade, rollback, kernel-assets).

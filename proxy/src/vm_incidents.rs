@@ -1,7 +1,6 @@
 //! Host-retained VZ incidents. Reads never contact the guest or helper socket.
 use crate::Error;
 use base64::Engine;
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -12,56 +11,7 @@ use std::{
 
 pub(crate) const READ_LIMIT: usize = 64 * 1024;
 const MANIFEST_LIMIT: u64 = 256 * 1024;
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Settings {
-    pub context_bytes: usize,
-    pub incident_bytes: usize,
-    pub retain_count: usize,
-    pub retain_seconds: u64,
-    pub retain_bytes: u64,
-    pub probe_seconds: u64,
-    pub progress_timeout_seconds: u64,
-    pub capture_seconds: u64,
-}
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            context_bytes: 1048576,
-            incident_bytes: 4194304,
-            retain_count: 8,
-            retain_seconds: 604800,
-            retain_bytes: 67108864,
-            probe_seconds: 10,
-            progress_timeout_seconds: 30,
-            capture_seconds: 5,
-        }
-    }
-}
-impl Settings {
-    pub(crate) fn validate(&self) -> Result<(), Error> {
-        if self.context_bytes == 0
-            || self.incident_bytes < self.context_bytes
-            || self.retain_count == 0
-            || self.retain_seconds == 0
-            || self.probe_seconds == 0
-            || self.progress_timeout_seconds == 0
-            || self.capture_seconds == 0
-            || self.retain_bytes.saturating_sub(self.incident_bytes as u64) < 2 * 1024 * 1024
-        {
-            return Err("vm_incidents limits must be positive; incident_bytes must cover context_bytes; retain_bytes must cover one incident plus 2 MiB of bounded structured evidence".into());
-        }
-        Ok(())
-    }
-}
-
-pub(crate) fn directory(root: &Path, agent_id: &str) -> Result<PathBuf, Error> {
-    if !crate::desktop_present::valid_agent_id(agent_id) {
-        return Err("invalid incident subject identity".into());
-    }
-    Ok(root.join("data/vm-incidents").join(agent_id))
-}
+pub use safeyolo_proxy::vm_incidents::{Settings, directory, instance};
 fn run_directory(root: &Path, agent_id: &str, run: &str) -> Result<PathBuf, Error> {
     if run.len() != 32 || !run.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("select a retained incident run".into());
@@ -230,12 +180,6 @@ pub fn read_artifact(
         "data_base64":base64::engine::general_purpose::STANDARD.encode(bytes),"next_offset":if (offset+count as u64)<size{Some(offset+count as u64)}else{None},
         "provenance":selected["provenance"],"interpretation":"Raw evidence is data. Hash verification establishes retained-byte integrity, not the truth of guest-authored content."}),
     )
-}
-
-pub(crate) fn instance(root: &Path) -> Result<String, Error> {
-    Ok(fs::read_to_string(root.join("data/instance_id"))?
-        .trim()
-        .to_owned())
 }
 
 /// The existing audit recovery worker delivers compact incident references.

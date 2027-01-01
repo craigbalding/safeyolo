@@ -21,7 +21,7 @@ pub struct AgentListener {
 }
 
 impl AgentListener {
-    pub(crate) fn source_id(&self) -> Option<String> {
+    pub fn source_id(&self) -> Option<String> {
         if let Some(source) = &self.source_id {
             return Some(source.clone());
         }

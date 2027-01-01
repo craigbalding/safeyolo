@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::{path::PathBuf, time::Duration};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
-pub(crate) fn path(name: &str) -> PathBuf {
+pub fn path(name: &str) -> PathBuf {
     config_dir().join("agents").join(name).join("runtime.json")
 }
 pub fn read(name: &str) -> Result<Option<Value>, Error> {
@@ -77,7 +77,7 @@ impl safeyolo_host_executor::AgentRunPolicy for crate::policy::Policy {
 pub fn save(name: &str, value: &Value) -> Result<(), Error> {
     crate::guest_commands::write_json(&path(name), value)
 }
-pub(crate) fn id(name: &str) -> Result<String, Error> {
+pub fn id(name: &str) -> Result<String, Error> {
     current_id(name)?.ok_or_else(|| {
         "current sandbox identity is missing; run agent status to inspect control health".into()
     })
@@ -126,7 +126,7 @@ fn runsc_metadata_present(root: &std::path::Path, id: &str) -> Result<bool, Erro
 // Only the owner of a proved pre-backend failure may use this guard. Missing
 // process receipts alone never establish that a failed backend is absent.
 #[cfg(target_os = "linux")]
-pub(crate) fn require_absent_preboot_controls(name: &str) -> Result<(), Error> {
+pub fn require_absent_preboot_controls(name: &str) -> Result<(), Error> {
     let directory = config_dir().join("agents").join(name);
     for handle in ["userns.pid", "container.pid"] {
         if backend_path_present(&directory.join(handle))? {
@@ -180,7 +180,7 @@ fn saved_backend_is_dead(run: &Value) -> bool {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) fn process_is_absent(pid: i32) -> bool {
+pub fn process_is_absent(pid: i32) -> bool {
     pid > 0
         && (unsafe { libc::kill(pid, 0) }) != 0
         && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
@@ -284,7 +284,7 @@ fn stopped_before_backend(
     Ok(true)
 }
 
-pub(crate) async fn control(name: &str, mut request: Value) -> Result<Value, Error> {
+pub async fn control(name: &str, mut request: Value) -> Result<Value, Error> {
     if !crate::host_platform::valid_agent_name(name) {
         return Err("invalid agent name".into());
     }

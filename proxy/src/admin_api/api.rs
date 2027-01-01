@@ -68,6 +68,7 @@ pub enum Audit {
     },
     PolicyMutation(PolicyMutationAudit),
     PolicyActivated,
+    #[cfg_attr(not(feature = "host-lifecycle"), allow(dead_code))]
     DesktopPresented(DesktopPresentationAudit),
     DesktopPresentationFailed(DesktopPresentationFailureAudit),
     ModeChanged {
@@ -85,6 +86,7 @@ pub struct PolicyMutationAudit {
     pub(super) details: Value,
 }
 
+#[cfg_attr(not(feature = "host-lifecycle"), allow(dead_code))]
 pub struct DesktopPresentationAudit {
     pub(super) agent_id: String,
     pub(super) agent: String,
@@ -430,6 +432,30 @@ fn command_centre_agent_response(value: Value) -> Outcome {
         return response(status, value);
     }
     response(StatusCode::OK, value)
+}
+
+#[cfg(feature = "host-lifecycle")]
+async fn command_centre_agents(
+    host: &safeyolo_proxy::command_centre::Host,
+    operation: &str,
+    agent_id: Option<&str>,
+) -> Result<Value, safeyolo_proxy::Error> {
+    // Keep the large agent lifecycle future out of the nested instance
+    // scopes. Polling an Admin start on a normal Tokio worker otherwise
+    // overflows its stack in unoptimized builds.
+    let lifecycle = Box::pin(safeyolo_host_lifecycle::host_lifecycle::operate(
+        operation, agent_id,
+    ));
+    host.scope(lifecycle).await
+}
+
+#[cfg(not(feature = "host-lifecycle"))]
+async fn command_centre_agents(
+    _host: &safeyolo_proxy::command_centre::Host,
+    _operation: &str,
+    _agent_id: Option<&str>,
+) -> Result<Value, safeyolo_proxy::Error> {
+    Err("agent lifecycle unavailable".into())
 }
 
 fn truthy(value: &Value) -> bool {
@@ -882,10 +908,18 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
             .as_str()
             .filter(|id| id.starts_with("preview:"))
             .unwrap_or_default();
-        let open = safeyolo_proxy::desktop_present::open_existing(id);
-        let result = match command_centre {
-            Some(host) => host.scope(open).await,
-            None => open.await,
+        #[cfg(feature = "host-lifecycle")]
+        let result = {
+            let open = safeyolo_host_lifecycle::desktop_present::open_existing(id);
+            match command_centre {
+                Some(host) => host.scope(open).await,
+                None => open.await,
+            }
+        };
+        #[cfg(not(feature = "host-lifecycle"))]
+        let result: Option<Value> = {
+            let _ = id;
+            None
         };
         return Ok(match result {
             Some(value) => response(StatusCode::OK, value),
@@ -1475,6 +1509,10 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
                 ));
             }
         };
+        #[cfg(feature = "host-lifecycle")]
+        let desktop_present_available = safeyolo_host_lifecycle::desktop_present::available();
+        #[cfg(not(feature = "host-lifecycle"))]
+        let desktop_present_available = false;
         return Ok(response(
             StatusCode::OK,
             json!({
@@ -1491,7 +1529,7 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
                     "agent_lifecycle":true,
                     "approvals":true,
                     "audit_events":host.events_port().is_some(),
-                    "desktop_present":safeyolo_proxy::desktop_present::available()
+                    "desktop_present":desktop_present_available
                 }
             }),
         ));
@@ -1607,7 +1645,7 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
 
     if method == Method::GET && path == "/admin/agents" {
         if let Some(host) = command_centre {
-            let result = match host.agents("list", None).await {
+            let result = match command_centre_agents(host, "list", None).await {
                 Ok(value) => value,
                 Err(_) => {
                     return Ok(response(
@@ -1699,7 +1737,7 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
                 json!({"error":"agent lifecycle unavailable"}),
             ));
         };
-        let result = match host.agents(action, Some(agent_id)).await {
+        let result = match command_centre_agents(host, action, Some(agent_id)).await {
             Ok(value) => value,
             Err(_) => {
                 return Ok(response(
@@ -1751,44 +1789,57 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
                 json!({"error":"Active agent registry unavailable"}),
             ));
         }
-        let publication = async {
-            match method {
-                Method::GET => Ok(safeyolo_proxy::desktop_present::web::list(agent_id).await),
-                Method::POST => {
-                    safeyolo_proxy::desktop_present::web::present(
-                        task_state.unwrap(),
+        #[cfg(feature = "host-lifecycle")]
+        {
+            let publication = async {
+                match method {
+                    Method::GET => {
+                        Ok(safeyolo_host_lifecycle::desktop_present::web::list(agent_id).await)
+                    }
+                    Method::POST => {
+                        safeyolo_host_lifecycle::desktop_present::web::present(
+                            task_state.unwrap(),
+                            agent_id,
+                            parameters.as_ref().unwrap(),
+                            None,
+                        )
+                        .await
+                    }
+                    Method::DELETE => Ok(safeyolo_host_lifecycle::desktop_present::web::stop(
                         agent_id,
                         parameters.as_ref().unwrap(),
-                        None,
                     )
-                    .await
+                    .await),
+                    _ => {
+                        return response(
+                            StatusCode::METHOD_NOT_ALLOWED,
+                            json!({"error":"use GET, POST or DELETE"}),
+                        );
+                    }
                 }
-                Method::DELETE => Ok(safeyolo_proxy::desktop_present::web::stop(
-                    agent_id,
-                    parameters.as_ref().unwrap(),
+                .map_or_else(
+                    |error| {
+                        response(
+                            StatusCode::CONFLICT,
+                            json!({"error":error.operator_json(),"agent_id":agent_id}),
+                        )
+                    },
+                    |value| response(StatusCode::OK, value),
                 )
-                .await),
-                _ => {
-                    return response(
-                        StatusCode::METHOD_NOT_ALLOWED,
-                        json!({"error":"use GET, POST or DELETE"}),
-                    );
-                }
-            }
-            .map_or_else(
-                |error| {
-                    response(
-                        StatusCode::CONFLICT,
-                        json!({"error":error.operator_json(),"agent_id":agent_id}),
-                    )
-                },
-                |value| response(StatusCode::OK, value),
-            )
-        };
-        return Ok(match command_centre {
-            Some(host) => host.scope(publication).await,
-            None => publication.await,
-        });
+            };
+            return Ok(match command_centre {
+                Some(host) => host.scope(publication).await,
+                None => publication.await,
+            });
+        }
+        #[cfg(not(feature = "host-lifecycle"))]
+        {
+            let _ = parameters;
+            return Ok(response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error":"Web publication is unavailable."}),
+            ));
+        }
     }
     if method == Method::POST
         && let Some(agent_id) = path
@@ -1850,74 +1901,91 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
                 approval_request_id.as_deref(),
             ));
         };
-        let presentation =
-            safeyolo_proxy::desktop_present::present(state, agent_id.to_owned(), standalone);
-        let result = match match command_centre {
-            Some(host) => host.scope(presentation).await,
-            None => presentation.await,
-        } {
-            Ok(value) => value,
-            Err(safeyolo_proxy::desktop_present::Error::NotFound) => {
-                return Ok(desktop_failure(
-                    agent_id,
-                    StatusCode::NOT_FOUND,
-                    "agent_not_found",
-                    "Agent not found",
-                    approval_request_id.as_deref(),
-                ));
-            }
-            Err(safeyolo_proxy::desktop_present::Error::Unavailable) => {
-                return Ok(desktop_failure(
-                    agent_id,
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "desktop_presenter_unavailable",
-                    "desktop presenter is unavailable",
-                    approval_request_id.as_deref(),
-                ));
-            }
-            Err(
-                safeyolo_proxy::desktop_present::Error::Failed
-                | safeyolo_proxy::desktop_present::Error::Preview(_),
-            ) => {
-                return Ok(desktop_failure(
-                    agent_id,
-                    StatusCode::CONFLICT,
-                    "desktop_presentation_failed",
-                    "Desktop presentation failed",
-                    approval_request_id.as_deref(),
-                ));
-            }
-        };
-        let Some(fields) = result.as_object() else {
+        #[cfg(not(feature = "host-lifecycle"))]
+        {
+            let _ = (state, standalone);
             return Ok(desktop_failure(
                 agent_id,
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "desktop_presenter_protocol",
-                "desktop presenter returned an invalid result",
+                StatusCode::SERVICE_UNAVAILABLE,
+                "desktop_presenter_unavailable",
+                "desktop presenter is unavailable",
                 approval_request_id.as_deref(),
             ));
-        };
-        let audit = Audit::DesktopPresented(DesktopPresentationAudit {
-            agent_id: agent_id.to_owned(),
-            agent: fields
-                .get("agent")
-                .and_then(Value::as_str)
-                .unwrap_or(agent_id)
-                .to_owned(),
-            url: fields
-                .get("url")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-            reused: fields
-                .get("reused")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            approval_request_id,
-        });
-        let mut outcome = response(StatusCode::OK, result);
-        outcome.audit = Some(audit);
-        return Ok(outcome);
+        }
+        #[cfg(feature = "host-lifecycle")]
+        {
+            let presentation = safeyolo_host_lifecycle::desktop_present::present(
+                state,
+                agent_id.to_owned(),
+                standalone,
+            );
+            let result = match match command_centre {
+                Some(host) => host.scope(presentation).await,
+                None => presentation.await,
+            } {
+                Ok(value) => value,
+                Err(safeyolo_host_lifecycle::desktop_present::Error::NotFound) => {
+                    return Ok(desktop_failure(
+                        agent_id,
+                        StatusCode::NOT_FOUND,
+                        "agent_not_found",
+                        "Agent not found",
+                        approval_request_id.as_deref(),
+                    ));
+                }
+                Err(safeyolo_host_lifecycle::desktop_present::Error::Unavailable) => {
+                    return Ok(desktop_failure(
+                        agent_id,
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "desktop_presenter_unavailable",
+                        "desktop presenter is unavailable",
+                        approval_request_id.as_deref(),
+                    ));
+                }
+                Err(
+                    safeyolo_host_lifecycle::desktop_present::Error::Failed
+                    | safeyolo_host_lifecycle::desktop_present::Error::Preview(_),
+                ) => {
+                    return Ok(desktop_failure(
+                        agent_id,
+                        StatusCode::CONFLICT,
+                        "desktop_presentation_failed",
+                        "Desktop presentation failed",
+                        approval_request_id.as_deref(),
+                    ));
+                }
+            };
+            let Some(fields) = result.as_object() else {
+                return Ok(desktop_failure(
+                    agent_id,
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "desktop_presenter_protocol",
+                    "desktop presenter returned an invalid result",
+                    approval_request_id.as_deref(),
+                ));
+            };
+            let audit = Audit::DesktopPresented(DesktopPresentationAudit {
+                agent_id: agent_id.to_owned(),
+                agent: fields
+                    .get("agent")
+                    .and_then(Value::as_str)
+                    .unwrap_or(agent_id)
+                    .to_owned(),
+                url: fields
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                reused: fields
+                    .get("reused")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                approval_request_id,
+            });
+            let mut outcome = response(StatusCode::OK, result);
+            outcome.audit = Some(audit);
+            return Ok(outcome);
+        }
     }
     if method == Method::GET && path == "/modes" {
         let Some(modes) = operator_modes else {

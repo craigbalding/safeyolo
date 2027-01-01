@@ -512,7 +512,7 @@ async fn credentials_inner(config_path: &Path, arguments: &[String]) -> Result<(
                 "--passphrase-file",
             ],
         )?;
-        use safeyolo_proxy::subscription_login::{self, Client};
+        use safeyolo_host_lifecycle::subscription_login::{self, Client};
         let client = match fields.get("--client").copied() {
             Some("codex") => Client::Codex,
             Some("claude") => Client::Claude,

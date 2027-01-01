@@ -18,11 +18,9 @@ pub mod audit;
 pub mod circuit_runtime;
 pub use circuit_runtime::now as circuit_time;
 pub mod circuits;
+pub use safeyolo_coord_client::coding_client;
 pub use safeyolo_observations::proxy_latency;
 pub use safeyolo_operator_cli::cli_spec;
-mod client_observations;
-pub mod codex_package;
-pub use safeyolo_coord_client::coding_client;
 #[doc(hidden)]
 pub mod command_centre;
 #[doc(hidden)]
@@ -49,11 +47,9 @@ pub mod credential_source;
 #[doc(hidden)]
 pub mod credential_text;
 pub use safeyolo_credentials::store as credentials;
-pub(crate) mod desktop_diagnostics;
 #[doc(hidden)]
+#[path = "desktop_present_core.rs"]
 pub mod desktop_present;
-mod desktop_preview;
-pub(crate) mod desktop_session;
 pub mod dispatch;
 pub mod external_ingress;
 pub mod factory;
@@ -70,28 +66,25 @@ pub use safeyolo_host_platform::guest_commands;
 #[doc(hidden)]
 pub mod host_agents;
 #[doc(hidden)]
+#[path = "host_boot_core.rs"]
 pub mod host_boot;
-#[doc(hidden)]
-pub mod host_client_auth;
+#[path = "host_commands_core.rs"]
 pub mod host_commands;
-mod host_events;
+#[doc(hidden)]
+pub mod host_events;
 pub mod host_execution;
-mod host_harness;
 #[doc(hidden)]
-pub mod host_launch;
-#[doc(hidden)]
+#[path = "host_lifecycle_core.rs"]
 pub mod host_lifecycle;
-mod host_mounts;
+#[doc(hidden)]
+#[path = "host_mounts_core.rs"]
+pub mod host_mounts;
 pub mod host_root;
 #[doc(hidden)]
 pub mod host_runs;
-mod host_sudo;
+#[path = "instance_core.rs"]
 pub mod instance;
 pub mod linux_host;
-#[cfg(target_os = "macos")]
-mod macos_mounts;
-#[cfg(any(target_os = "macos", test))]
-mod macos_share_warning;
 pub mod observations;
 pub mod operator_output;
 pub mod operator_views;
@@ -99,22 +92,13 @@ mod packet_capture;
 pub use safeyolo_operator_cli::decision_record;
 pub use safeyolo_operator_cli::terminal_input;
 pub mod decision_assessment;
-#[doc(hidden)]
-pub mod vm_incidents;
-
-/// Run the bounded PID-1/shared-home diagnostic without guest SSH.
-pub fn recover_guest_probe(
-    root: &std::path::Path,
-    name: &str,
-    timeout: std::time::Duration,
-) -> Result<serde_json::Value, Error> {
-    host_lifecycle::recover_guest_probe(root, name, timeout)
-}
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod heap_release;
+#[doc(hidden)]
+#[path = "vm_incidents_core.rs"]
+pub mod vm_incidents;
 pub use safeyolo_inspection::host_names;
 mod declaration_clock;
-pub mod host_package;
 #[doc(hidden)]
 pub mod host_platform;
 #[cfg(test)]
@@ -129,8 +113,9 @@ pub use safeyolo_inspection::http_content;
 mod ignored_host_logger;
 pub use safeyolo_inspection as inspection;
 pub mod jobs;
-mod kernel_kfence;
-mod kernel_vmcore;
+#[doc(hidden)]
+#[path = "kernel_kfence_core.rs"]
+pub mod kernel_kfence;
 pub mod memory_monitor;
 #[doc(hidden)]
 pub mod memory_runtime;
@@ -142,6 +127,7 @@ mod native_config_tests;
 pub mod network_guard;
 pub mod oauth;
 #[doc(hidden)]
+#[path = "operator_actions/core.rs"]
 pub mod operator_actions;
 #[doc(hidden)]
 pub mod operator_events;
@@ -173,7 +159,7 @@ mod request_headers;
 pub mod request_logger;
 #[doc(hidden)]
 pub mod request_trace;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(any(test, feature = "runtime-tests"), target_os = "linux"))]
 #[path = "../tests/support/runsc_cmdline.rs"]
 mod runsc_cmdline;
 mod security_indicators;
@@ -181,6 +167,7 @@ pub mod services;
 pub mod signals;
 pub use safeyolo_coord_client::ssh_proxy;
 pub mod startup_timings;
+#[path = "subscription_login_core.rs"]
 pub mod subscription_login;
 #[doc(hidden)]
 pub mod tailnet;

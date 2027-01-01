@@ -17,125 +17,10 @@ pub(crate) use broker::Follow;
 
 pub(crate) const HELP: &str = crate::cli_spec::usage::AGENT_LIFECYCLE;
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Mode {
-    OnDemand,
-    Continuous,
-    Scheduled,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Configuration {
-    pub mode: Mode,
-    #[serde(default)]
-    pub paused: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub schedule: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub timezone: Option<String>,
-    /// An elapsed operating window measured from the broker occurrence.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub window_seconds: Option<u64>,
-    /// An elapsed limit measured from the selected activation.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub stop_after_seconds: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub stop_by: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub completion_room: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub completion_check: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub completion_require: Option<crate::policy::checks::Condition>,
-    /// Explicit operator-selected future Work in the same room.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub completion_excluded_work_ids: Vec<String>,
-}
-
-pub(crate) fn configuration(value: &Value) -> Result<Configuration, Error> {
-    let config: Configuration = serde_json::from_value(value.clone())?;
-    if (config.mode == Mode::Scheduled) != config.schedule.is_some()
-        || config
-            .schedule
-            .as_ref()
-            .is_some_and(|s| s.trim().is_empty())
-        || config
-            .timezone
-            .as_ref()
-            .is_some_and(|s| s.trim().is_empty())
-        || (config.schedule.as_ref().is_some_and(|s| {
-            !s.starts_with('@')
-                || matches!(
-                    s.as_str(),
-                    "@daily"
-                        | "@hourly"
-                        | "@weekly"
-                        | "@monthly"
-                        | "@yearly"
-                        | "@annually"
-                        | "@midnight"
-                )
-        }) && config.timezone.is_none())
-        || (config.window_seconds.is_some() && config.mode != Mode::Scheduled)
-        || config.window_seconds == Some(0)
-        || config.stop_after_seconds == Some(0)
-    {
-        return Err("lifecycle needs a scheduled expression only in scheduled mode, an explicit timezone for calendar schedules, and positive selected limits".into());
-    }
-    if let Some(boundary) = &config.stop_by {
-        timestamp(boundary)?;
-    }
-    let completion = [
-        config.completion_room.is_some(),
-        config.completion_check.is_some(),
-        config.completion_require.is_some(),
-    ];
-    if completion.iter().any(|s| *s) && !completion.iter().all(|s| *s) {
-        return Err("checked self-stop needs completion_room, completion_check and completion_require together".into());
-    }
-    if !config.completion_excluded_work_ids.is_empty() && config.completion_room.is_none() {
-        return Err("future Work exclusions require a selected completion scope".into());
-    }
-    if config
-        .completion_room
-        .as_ref()
-        .is_some_and(|s| s.is_empty())
-        || config
-            .completion_check
-            .as_ref()
-            .is_some_and(|s| s.is_empty())
-    {
-        return Err("completion room and check must be nonempty".into());
-    }
-    if let (Some(name), Some(condition)) = (&config.completion_check, &config.completion_require) {
-        let mut names = std::collections::BTreeSet::new();
-        condition.names(&mut names);
-        if names != std::collections::BTreeSet::from([name.clone()]) {
-            return Err("completion_require must use only the selected completion_check".into());
-        }
-    }
-    if let Some(deadline) = cutoff(&config, now(), now())? {
-        time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(deadline) * 1_000_000)?;
-    }
-    Ok(config)
-}
-
-/// Calendar syntax and timezone names are validated by native NATS on adoption.
-pub(crate) fn validate_schedule(schedule: &str, timezone: Option<&str>) -> Result<(), Error> {
-    configuration(&json!({"mode":"scheduled","schedule":schedule,"timezone":timezone}))?;
-    Ok(())
-}
-
-fn now() -> i64 {
-    (crate::circuit_runtime::now() * 1000.0) as i64
-}
-
-fn timestamp(value: &str) -> Result<i64, Error> {
-    let at = time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339)?;
-    Ok(i64::try_from(at.unix_timestamp_nanos() / 1_000_000)?)
-}
+pub use safeyolo_proxy::host_lifecycle::scheduled::{
+    Configuration, Mode, configuration, cutoff, load, now, timestamp, validate_schedule,
+    work_deferred,
+};
 
 fn revision(agent: &Agent) -> Result<String, Error> {
     Ok(crate::policy::checks::content_digest(&serde_json::to_vec(
@@ -143,17 +28,6 @@ fn revision(agent: &Agent) -> Result<String, Error> {
             "agent_id":agent.id, "lifecycle":agent.lifecycle,
         }),
     )?))
-}
-
-pub(super) fn load(conn: &Connection, agent_id: &str) -> Result<Option<Value>, Error> {
-    conn.query_row(
-        "SELECT document_json FROM coord_lifecycle WHERE agent_id=?1",
-        [agent_id],
-        |r| r.get::<_, String>(0),
-    )
-    .optional()?
-    .map(|s| Ok(serde_json::from_str(&s)?))
-    .transpose()
 }
 
 fn save(conn: &Connection, agent_id: &str, value: &Value) -> Result<(), Error> {
@@ -207,21 +81,6 @@ fn result_without_lifecycle(result: &Value) -> Value {
         fields.remove("lifecycle");
     }
     result
-}
-
-/// Scope closure defers new claims. Deliveries remain visible to the existing
-/// supervisor checkpoint, so shutdown cannot consume and lose an assignment.
-pub(crate) fn work_deferred(
-    conn: &Connection,
-    agent_id: &str,
-    room_id: &str,
-) -> Result<bool, Error> {
-    Ok(load(conn, agent_id)?.is_some_and(|s| {
-        matches!(
-            s["phase"].as_str(),
-            Some("closing" | "stopped" | "failed" | "interrupted")
-        ) && s["completion_room_id"] == room_id
-    }))
 }
 
 pub(crate) fn observation(root: &Path, agent: &Agent, sandbox_state: &Value) -> Value {
@@ -316,33 +175,6 @@ fn next_occurrence(agent: &Agent, receipt: Option<&Value>) -> Value {
         }
     }
     json!({"state":"unknown","reason":"No current future occurrence has been advertised by native NATS.","last_observation":observed})
-}
-
-fn cutoff(
-    config: &Configuration,
-    occurrence_at: i64,
-    activated_at: i64,
-) -> Result<Option<i64>, Error> {
-    let add = |start: i64, seconds: u64| -> Result<i64, Error> {
-        start
-            .checked_add(
-                i64::try_from(seconds)?
-                    .checked_mul(1000)
-                    .ok_or("lifecycle interval exceeds the host clock")?,
-            )
-            .ok_or_else(|| "lifecycle interval exceeds the host clock".into())
-    };
-    let mut limits = Vec::new();
-    if let Some(seconds) = config.window_seconds {
-        limits.push(add(occurrence_at, seconds)?);
-    }
-    if let Some(seconds) = config.stop_after_seconds {
-        limits.push(add(activated_at, seconds)?);
-    }
-    if let Some(at) = &config.stop_by {
-        limits.push(timestamp(at)?);
-    }
-    Ok(limits.into_iter().min())
 }
 
 /// Start the bounded stop sequence before its deadline using the existing waits:

@@ -11,6 +11,7 @@ path = "../coord_runtime.rs"
 
 [dependencies]
 safeyolo-proxy-runtime.workspace = true
+safeyolo-host-lifecycle.workspace = true
 safeyolo-audit-log.workspace = true
 safeyolo-coord-client.workspace = true
 safeyolo-coord-timeline.workspace = true

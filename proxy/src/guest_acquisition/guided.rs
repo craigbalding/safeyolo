@@ -454,9 +454,9 @@ async fn run_inner(root: &Path, arguments: &[OsString]) -> Result<(), Error> {
         let proxy = proxy_observation(root).unwrap_or_else(|error| json!({"state":"unknown", "error":error.to_string()}));
         let already_running = proxy["state"] == "running"
             && proxy["host_checksums_sha256"] == proposed(&prepared)?["host_checksums_sha256"];
-        if !already_running { safeyolo_proxy::host_commands::stop_proxy().await?; }
+        if !already_running { safeyolo_host_lifecycle::host_commands::stop_proxy().await?; }
         select(root, &prepared)?;
-        safeyolo_proxy::host_commands::start_proxy().await?;
+        safeyolo_host_lifecycle::host_commands::start_proxy().await?;
         let proxy = proxy_observation(root)?;
         if proxy["state"] != "running" || proxy["matches_selected_host"] != true {
             return Err("selected host could not be verified as the running proxy".into());

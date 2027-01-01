@@ -522,7 +522,7 @@ pub fn discovery(grant: Value) -> Value {
             "posture_account","posture_binding","posture_certificate","workload_state","workload_processes","workload_listeners","sandbox_workload_state","vm_workload_state","vm_workload_processes","vm_workload_listeners","docker_workload_state","docker_workload_processes"]})
 }
 
-pub(crate) fn available() -> bool {
+pub fn available() -> bool {
     cfg!(target_os = "linux") && std::path::Path::new("/proc/stat").is_file()
 }
 
@@ -556,7 +556,7 @@ pub fn request_pin(parameters: &Parameters) -> Result<Value> {
     pin(parameters)
 }
 
-pub(crate) fn pin(parameters: &Parameters) -> Result<Value> {
+pub fn pin(parameters: &Parameters) -> Result<Value> {
     #[cfg(target_os = "linux")]
     if let Target::Process { pid } = parameters.target {
         return linux::pin(pid).ok_or_else(|| invalid("selected process identity unavailable"));

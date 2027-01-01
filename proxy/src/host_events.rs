@@ -35,7 +35,7 @@ fn log_settings() -> Result<(PathBuf, audit::Settings), Error> {
     Ok((path, audit::Settings::from_env()?))
 }
 
-pub(crate) fn write(
+pub fn write(
     agent: &str,
     event: &str,
     kind: &str,

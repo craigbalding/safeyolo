@@ -49,11 +49,12 @@ async fn lifecycle_commands_keep_readable_policy_and_refuse_invalid_writes() {
 
 fn runtime(root: &Path) -> RuntimeState {
     std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(
-        crate::Runtime::new(
+        crate::Runtime::new_with_coord(
             crate::native_config::read(&root.join("config.toml")).unwrap(),
             "lifecycle-test",
             None,
             None,
+            crate::coord_support::noop_coord(),
         )
         .unwrap(),
     )))
