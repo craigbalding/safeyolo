@@ -3,21 +3,7 @@
 use serde_json::{Value, json};
 
 #[cfg(any(target_os = "macos", test))]
-pub(crate) fn vz_kernel_command_line(context: &Value, ephemeral: bool) -> String {
-    let mut line = "console=hvc0 root=/dev/vda rw quiet".to_owned();
-    if let Some(interval) = context["kfence_sample_interval_ms"].as_u64() {
-        line.push_str(&format!(" kfence.sample_interval={interval}"));
-    }
-    if context["vmcore"]["enabled"] == true
-        && let Some(memory) = context["vmcore"]["reserved_memory_mb"].as_u64()
-    {
-        line.push_str(&format!(" crashkernel={memory}M"));
-    }
-    if ephemeral {
-        line.push_str(" safeyolo.ephemeral_upper=1");
-    }
-    line
-}
+pub use safeyolo_proxy::kernel_kfence::vz_kernel_command_line;
 
 // Read the actual kernel, not the currently installed Image or its config.
 // A missing stats read must not turn a requested interval into active detection.

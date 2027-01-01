@@ -30,7 +30,7 @@ fn push(
     });
 }
 
-pub(crate) fn for_work(
+pub fn for_work(
     conn: &Connection,
     work: &Work,
     actor: Actor<'_>,

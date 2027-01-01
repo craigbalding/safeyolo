@@ -365,7 +365,7 @@ pub(crate) fn verify(name: &str, backend: u32) -> io::Result<()> {
     save(name, memory)
 }
 
-pub(crate) fn diagnostics(name: &str) -> Value {
+pub fn diagnostics(name: &str) -> Value {
     match record(name) {
         Ok(Some(mut memory)) => {
             if memory["state"] != "removed" {
@@ -386,7 +386,7 @@ pub(crate) fn diagnostics(name: &str) -> Value {
     }
 }
 
-pub(crate) async fn cleanup(name: &str) -> io::Result<()> {
+pub async fn cleanup(name: &str) -> io::Result<()> {
     let Some(mut memory) = record(name)? else {
         return Ok(());
     };

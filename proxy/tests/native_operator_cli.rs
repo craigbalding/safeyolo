@@ -2161,10 +2161,8 @@ async fn pending_gateway_credential_replacement_has_the_same_agent_and_operator_
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn subscription_metadata_replacement_supersedes_pending_gateway_options_and_routes() {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-    use safeyolo_proxy::{
-        credentials::{Secret, Vault},
-        subscription_login::{Client, import_login},
-    };
+    use safeyolo_host_lifecycle::subscription_login::{Client, import_login};
+    use safeyolo_proxy::credentials::{Secret, Vault};
 
     for field in ["chatgpt_account_id", "refresh_scope", "subscription_client"] {
         let fixture = Fixture::new().await;

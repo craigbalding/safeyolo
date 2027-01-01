@@ -24,7 +24,8 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         ));
     };
     if previews_only && request.method() == Method::GET {
-        let items: Vec<_> = safeyolo_proxy::desktop_present::expiring_access()
+        #[cfg(feature = "host-lifecycle")]
+        let items: Vec<_> = safeyolo_host_lifecycle::desktop_present::expiring_access()
             .await
             .into_iter()
             .map(|item| {
@@ -34,6 +35,8 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
                 view
             })
             .collect();
+        #[cfg(not(feature = "host-lifecycle"))]
+        let items: Vec<serde_json::Value> = Vec::new();
         return Ok(response(StatusCode::OK, json!({"items":items})));
     }
     if request.method() == Method::GET {
@@ -81,7 +84,8 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
                 }
             }
         }
-        items.extend(safeyolo_proxy::desktop_present::expiring_access().await);
+        #[cfg(feature = "host-lifecycle")]
+        items.extend(safeyolo_host_lifecycle::desktop_present::expiring_access().await);
         items.retain(|entry| agent.as_ref().is_none_or(|name| &entry.agent == name));
         items.sort_by_key(|item| item.expires_at);
         return Ok(response(StatusCode::OK, json!({"items":items})));
@@ -139,9 +143,16 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         ));
     }
     let result = if extension.id.starts_with("preview:") {
-        safeyolo_proxy::desktop_present::extend_expiring_access(&extension)
-            .await
-            .map_err(str::to_owned)
+        #[cfg(feature = "host-lifecycle")]
+        {
+            safeyolo_host_lifecycle::desktop_present::extend_expiring_access(&extension)
+                .await
+                .map_err(str::to_owned)
+        }
+        #[cfg(not(feature = "host-lifecycle"))]
+        {
+            Err("Desktop presentation is unavailable.".to_owned())
+        }
     } else if extension.id.starts_with("policy-grant:") {
         safeyolo_proxy::expiring_access::extend_policy_grant(state, &extension)
             .map_err(|error| error.to_string())

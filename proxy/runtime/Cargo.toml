@@ -10,7 +10,7 @@ license-file = "../../LICENSE"
 runtime-tests = ["dep:toml"]
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("coord-runtime", "agent-api"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("coord-runtime", "agent-api", "host-lifecycle"))'] }
 
 [lib]
 name = "safeyolo_proxy"
@@ -91,6 +91,7 @@ russh.workspace = true
 [dev-dependencies]
 safeyolo-http-proxy.workspace = true
 safeyolo-admin-api.workspace = true
+safeyolo-host-lifecycle.workspace = true
 safeyolo-coord-runtime.workspace = true
 safeyolo-traffic-view = { workspace = true, features = ["runtime-tests"] }
 safeyolo-observations = { workspace = true, features = ["runtime-tests"] }

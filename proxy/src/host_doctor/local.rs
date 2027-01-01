@@ -184,7 +184,7 @@ fn sandbox(_root: &Path, agent: &Value) -> Value {
             Some("running" | "starting")
         ) && run.is_some()
         {
-            safeyolo_proxy::host_commands::guest_relay::observe(
+            safeyolo_host_lifecycle::host_commands::guest_relay::observe(
                 &_root.join("agents").join(name).join("status"),
                 run,
             )

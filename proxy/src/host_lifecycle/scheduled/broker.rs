@@ -4,47 +4,10 @@ use async_nats::jetstream::{AckKind, consumer, stream};
 use futures_util::StreamExt;
 use tokio::task::{JoinHandle, JoinSet};
 
-const STREAM: &str = "SY_LIFECYCLE";
-const PREFIX: &str = "SY_LIFECYCLE";
+pub use safeyolo_proxy::host_lifecycle::scheduled::broker::{PREFIX, STREAM, publish, stream};
 
 fn activation_subject(id: &str) -> String {
     format!("{PREFIX}.schedule.{id}.activation")
-}
-
-#[doc(hidden)]
-pub async fn stream(root: &Path) -> Result<stream::Stream, Error> {
-    let js = coord_rooms::jetstream(root).await?;
-    Ok(js
-        .get_or_create_stream(stream::Config {
-            name: STREAM.into(),
-            subjects: vec![format!("{PREFIX}.>")],
-            allow_message_schedules: true,
-            allow_message_ttl: true,
-            ..Default::default()
-        })
-        .await?)
-}
-
-pub(crate) async fn publish(
-    root: &Path,
-    subject: String,
-    target: String,
-    pattern: &str,
-    timezone: Option<&str>,
-    value: &Value,
-) -> Result<(), Error> {
-    let js = coord_rooms::jetstream(root).await?;
-    let mut headers = async_nats::HeaderMap::new();
-    headers.insert("Nats-Schedule", pattern);
-    headers.insert("Nats-Schedule-Target", target);
-    headers.insert("Nats-Schedule-TTL", "never");
-    if let Some(zone) = timezone {
-        headers.insert("Nats-Schedule-Time-Zone", zone);
-    }
-    js.publish_with_headers(subject, headers, serde_json::to_vec(value)?.into())
-        .await?
-        .await?;
-    Ok(())
 }
 
 pub(super) async fn arm_stop(root: &Path, state: &Value, at: i64) -> Result<(), Error> {

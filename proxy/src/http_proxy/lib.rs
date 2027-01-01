@@ -19,7 +19,7 @@ pub async fn start_proxy(config: Config) -> Result<safeyolo_proxy::Proxy, Error>
         http::handler(),
         coord,
         safeyolo_coord_runtime::default_lifecycle(),
-        safeyolo_proxy::approvals::outcome_port::default_outcomes(),
+        safeyolo_host_lifecycle::default_outcomes(),
     )
     .await
 }
@@ -62,6 +62,10 @@ mod external_ingress;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "host_execution_tests.rs"]
 mod host_execution;
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "vz_stop_tests.rs"]
+mod vz_stop_tests;
 
 #[cfg(all(test, feature = "agent-api"))]
 mod delegated_agent_api_tests {

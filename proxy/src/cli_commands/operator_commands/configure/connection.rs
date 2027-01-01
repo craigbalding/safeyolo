@@ -1491,7 +1491,7 @@ async fn activate(root: &Path, args: &ConnectionArgs) -> Result<(), Error> {
             }
         }
     }
-    safeyolo_proxy::host_commands::stop_proxy()
+    safeyolo_host_lifecycle::host_commands::stop_proxy()
         .await
         .map_err(|error| -> Error {
             format!(
@@ -1506,7 +1506,7 @@ async fn activate(root: &Path, args: &ConnectionArgs) -> Result<(), Error> {
         })?;
     safeyolo_proxy::coord_rooms::stop(root).await?;
     safeyolo_proxy::coord_rooms::start(root, None, Some(client), Some(monitor)).await?;
-    safeyolo_proxy::host_commands::start_proxy()
+    safeyolo_host_lifecycle::host_commands::start_proxy()
         .await
         .map_err(|error| -> Error {
             format!(

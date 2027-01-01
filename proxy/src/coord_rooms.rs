@@ -261,7 +261,7 @@ pub fn open_read_only_db(db_path: &Path) -> Result<Connection, Error> {
 }
 
 /// Retirement inspects existing records without bootstrapping or mutating Coord.
-pub(crate) fn agent_references(root: &Path, agent_id: &str) -> Result<Value, Error> {
+pub fn agent_references(root: &Path, agent_id: &str) -> Result<Value, Error> {
     let connection = open_with_flags(root, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let rooms = connection
         .prepare(
@@ -654,7 +654,7 @@ pub async fn stop(root: &Path) -> Result<Value, Error> {
     stop_managed(root, false).await
 }
 
-pub(crate) async fn stop_managed(root: &Path, force: bool) -> Result<Value, Error> {
+pub async fn stop_managed(root: &Path, force: bool) -> Result<Value, Error> {
     let path = directory(root)?.join("nats");
     let lock = path.join("runtime.lock");
     let _lock = if force {

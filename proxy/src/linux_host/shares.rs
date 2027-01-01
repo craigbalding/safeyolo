@@ -616,11 +616,7 @@ impl GuestTarget {
     }
 }
 
-pub(crate) async fn attach(
-    name: &str,
-    expected: &str,
-    specification: &str,
-) -> Result<Value, Error> {
+pub async fn attach(name: &str, expected: &str, specification: &str) -> Result<Value, Error> {
     let run = Run::open(name, expected)?;
     let (source, target, read_only) = host_boot::mount(specification)?;
     let directory = host_platform::config_dir().join("agents").join(name);
@@ -827,7 +823,7 @@ pub(crate) async fn attach(
     Ok(share)
 }
 
-pub(crate) async fn remove(name: &str, expected: &str, target: &str) -> Result<Value, Error> {
+pub async fn remove(name: &str, expected: &str, target: &str) -> Result<Value, Error> {
     let run = Run::open(name, expected)?;
     let current = run.check()?;
     if current["linux"]["extra_share_mode"] != MODE {
@@ -1153,7 +1149,7 @@ async fn release_launcher(share: &Value, bundle: &Path) -> Result<(), Error> {
 }
 
 /// Called only after the selected sentry has stopped and closed its shares.
-pub(crate) async fn cleanup_stopped(name: &str) -> Result<(), Error> {
+pub async fn cleanup_stopped(name: &str) -> Result<(), Error> {
     let Some(mut run) = host_runs::read(name)? else {
         return Ok(());
     };

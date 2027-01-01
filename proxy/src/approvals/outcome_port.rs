@@ -220,11 +220,11 @@ impl ApprovalOutcomePort for RuntimeApprovalOutcomes {
 
     fn operator_action_preview(
         &self,
-        state: &RuntimeState,
-        record: &Record,
-        operator_detail: bool,
+        _state: &RuntimeState,
+        _record: &Record,
+        _operator_detail: bool,
     ) -> Option<Value> {
-        crate::operator_actions::preview(state, record, operator_detail)
+        None
     }
 
     fn coord_room_participants(
@@ -250,8 +250,12 @@ impl ApprovalOutcomePort for RuntimeApprovalOutcomes {
         crate::peer_support::events::instance(identity_root).ok()
     }
 
-    fn operator_action_configuration_current(&self, state: &RuntimeState, action: &Value) -> bool {
-        crate::operator_actions::configuration_current(state, action)
+    fn operator_action_configuration_current(
+        &self,
+        _state: &RuntimeState,
+        _action: &Value,
+    ) -> bool {
+        false
     }
 
     fn host_operation_principal_current(
@@ -279,17 +283,11 @@ impl ApprovalOutcomePort for RuntimeApprovalOutcomes {
 
     fn desktop_presentation_source_state(
         &self,
-        state: &RuntimeState,
-        action: &Value,
-        approval_id: &str,
+        _state: &RuntimeState,
+        _action: &Value,
+        _approval_id: &str,
     ) -> Option<(bool, Option<String>)> {
-        let path = crate::operator_actions::config_path(state).ok()?;
-        crate::host_platform::with_config(path, || {
-            crate::desktop_present::source_state(
-                &crate::operator_actions::publication_key(action)?,
-                approval_id,
-            )
-        })
+        None
     }
 
     fn coord_collaboration_active_participants(
@@ -322,24 +320,18 @@ impl ApprovalOutcomePort for RuntimeApprovalOutcomes {
 
     fn resolve_operator_action(
         &self,
-        state: &RuntimeState,
-        writer: &Writer,
-        id: &str,
-        decision: Decision,
-        option: Option<&str>,
+        _state: &RuntimeState,
+        _writer: &Writer,
+        _id: &str,
+        _decision: Decision,
+        _option: Option<&str>,
         reviewer: Option<&DelegationReviewer>,
     ) -> Result<(u16, Value)> {
-        let caller = reviewer
-            .map(|reviewer| {
-                serde_json::from_value::<crate::peer_support::Caller>(reviewer.caller.clone())
-                    .map(|caller| (caller, reviewer.delegation.as_str()))
-            })
-            .transpose()
-            .map_err(|_| invalid("reviewer identity unavailable"))?;
-        let caller_ref = caller
-            .as_ref()
-            .map(|(caller, delegation)| (caller, *delegation));
-        crate::operator_actions::resolve(state, writer, id, decision, option, caller_ref)
+        if let Some(reviewer) = reviewer {
+            let _: crate::peer_support::Caller = serde_json::from_value(reviewer.caller.clone())
+                .map_err(|_| invalid("reviewer identity unavailable"))?;
+        }
+        Err(invalid("operator action execution requires host lifecycle"))
     }
 
     fn verify_host_operation_principal(

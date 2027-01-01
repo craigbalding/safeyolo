@@ -87,7 +87,7 @@ fn configuration(root: &Path) -> Result<Configuration, Error> {
     parse(&fs::read_to_string(path).map_err(|_| "cannot read signal configuration")?)
 }
 
-pub(crate) fn stage_startup(root: &Path, agent: &str, run: &str) -> Result<(), Error> {
+pub fn stage_startup(root: &Path, agent: &str, run: &str) -> Result<(), Error> {
     let rules = responses::startup_rules(root, agent)?;
     save(
         &root
@@ -98,7 +98,7 @@ pub(crate) fn stage_startup(root: &Path, agent: &str, run: &str) -> Result<(), E
     )
 }
 
-pub(crate) async fn before_work(
+pub async fn before_work(
     root: &Path,
     agent: &str,
     source: crate::host_lifecycle::PolicySource<'_>,

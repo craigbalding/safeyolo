@@ -1674,7 +1674,7 @@ pub(crate) fn expired_host_entries(document: &Value, now_ms: f64) -> Result<Expi
     Ok(expired)
 }
 
-pub(crate) use safeyolo_python_json::temporal::{expiry_has_offset, parse_expiry};
+pub use safeyolo_python_json::temporal::{expiry_has_offset, parse_expiry};
 
 /// Resolve typed TOML datetimes before converting to JSON. An authored table
 /// resembling serde's private datetime marker must remain an invalid expiry.

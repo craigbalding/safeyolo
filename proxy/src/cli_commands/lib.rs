@@ -78,7 +78,7 @@ pub async fn run_host(config: &Path, arguments: &[String]) -> Result<i32, Error>
             if rest.is_empty() || rest == ["--help"] {
                 println!("{}", safeyolo_coord_runtime::agent_watch::HELP);
             } else {
-                let agent = safeyolo_proxy::host_commands::resolve_agent(&rest[0])?;
+                let agent = safeyolo_host_lifecycle::host_commands::resolve_agent(&rest[0])?;
                 coord_operator::watch_agent(
                     &safeyolo_proxy::host_platform::config_path(),
                     agent,

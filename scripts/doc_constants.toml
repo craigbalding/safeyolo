@@ -443,56 +443,56 @@ must_contain = "sends unknown credentials for approval"
 
 [[assertion]]
 name = "vm-incident-context-bytes"
-source = "proxy/src/vm_incidents.rs"
+source = "proxy/src/vm_incidents_core.rs"
 pattern = 'context_bytes: (?P<value>[0-9_]+)'
 docs = ["docs/settings.md"]
 must_contain = "context_bytes = {value}"
 
 [[assertion]]
 name = "vm-incident-incident-bytes"
-source = "proxy/src/vm_incidents.rs"
+source = "proxy/src/vm_incidents_core.rs"
 pattern = 'incident_bytes: (?P<value>[0-9_]+)'
 docs = ["docs/settings.md"]
 must_contain = "incident_bytes = {value}"
 
 [[assertion]]
 name = "vm-incident-retain-count"
-source = "proxy/src/vm_incidents.rs"
+source = "proxy/src/vm_incidents_core.rs"
 pattern = 'retain_count: (?P<value>[0-9_]+)'
 docs = ["docs/settings.md"]
 must_contain = "retain_count = {value}"
 
 [[assertion]]
 name = "vm-incident-retain-seconds"
-source = "proxy/src/vm_incidents.rs"
+source = "proxy/src/vm_incidents_core.rs"
 pattern = 'retain_seconds: (?P<value>[0-9_]+)'
 docs = ["docs/settings.md"]
 must_contain = "retain_seconds = {value}"
 
 [[assertion]]
 name = "vm-incident-retain-bytes"
-source = "proxy/src/vm_incidents.rs"
+source = "proxy/src/vm_incidents_core.rs"
 pattern = 'retain_bytes: (?P<value>[0-9_]+)'
 docs = ["docs/settings.md"]
 must_contain = "retain_bytes = {value}"
 
 [[assertion]]
 name = "vm-incident-probe-seconds"
-source = "proxy/src/vm_incidents.rs"
+source = "proxy/src/vm_incidents_core.rs"
 pattern = 'probe_seconds: (?P<value>[0-9_]+)'
 docs = ["docs/settings.md"]
 must_contain = "probe_seconds = {value}"
 
 [[assertion]]
 name = "vm-incident-progress-timeout-seconds"
-source = "proxy/src/vm_incidents.rs"
+source = "proxy/src/vm_incidents_core.rs"
 pattern = 'progress_timeout_seconds: (?P<value>[0-9_]+)'
 docs = ["docs/settings.md"]
 must_contain = "progress_timeout_seconds = {value}"
 
 [[assertion]]
 name = "vm-incident-capture-seconds"
-source = "proxy/src/vm_incidents.rs"
+source = "proxy/src/vm_incidents_core.rs"
 pattern = 'capture_seconds: (?P<value>[0-9_]+)'
 docs = ["docs/settings.md"]
 must_contain = "capture_seconds = {value}"
@@ -500,7 +500,7 @@ must_contain = "capture_seconds = {value}"
 
 [[assertion]]
 name = "vmcore-reserved-memory-default"
-source = "proxy/src/kernel_vmcore.rs"
-pattern = 'DEFAULT_MEMORY_MB: i64 = (?P<mib>\d+)'
+source = "proxy/src/host_agents.rs"
+pattern = 'DEFAULT_VMCORE_MEMORY_MB: i64 = (?P<mib>\d+)'
 docs = ["docs/guest-oci.md"]
 must_contain = "Selection reserves {mib} MiB of guest RAM"

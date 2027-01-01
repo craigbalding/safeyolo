@@ -18,6 +18,7 @@ indexmap.workspace = true
 safeyolo-audit-log.workspace = true
 unicode-normalization.workspace = true
 safeyolo-admin-api.workspace = true
+safeyolo-host-lifecycle.workspace = true
 safeyolo-coord-runtime.workspace = true
 libc.workspace = true
 num-bigint.workspace = true

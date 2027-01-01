@@ -860,7 +860,7 @@ async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
     }
     if config.is_some() {
         pending("agent runtimes");
-        match safeyolo_proxy::host_lifecycle::operate("list", None).await {
+        match safeyolo_host_lifecycle::host_lifecycle::operate("list", None).await {
             Ok(value) => {
                 local::sandboxes(&mut checks, root, &value, &command);
                 let uncertain = value["agents"].as_array().is_none_or(|agents| {

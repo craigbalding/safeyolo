@@ -50,13 +50,13 @@ async fn main() -> Result<(), Error> {
     };
     let mut config = read_config()?;
     startup.record("configuration");
-    safeyolo_proxy::host_commands::prepare_proxy(&mut config).await?;
+    safeyolo_host_lifecycle::host_commands::prepare_proxy(&mut config).await?;
     startup.record("derived_listeners");
     let native_root = config.native_config_dir.clone();
     let mut proxy = safeyolo_http_proxy::start_proxy(config).await?;
     startup.record("runtime_and_listeners");
     if let Some(root) = native_root {
-        safeyolo_proxy::host_commands::record_proxy(&root)?;
+        safeyolo_host_lifecycle::host_commands::record_proxy(&root)?;
     }
     startup.record("process_record");
     loop {

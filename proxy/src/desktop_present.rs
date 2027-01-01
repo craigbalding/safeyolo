@@ -3,7 +3,6 @@
 use std::{collections::BTreeMap, io::Write, os::unix::fs::PermissionsExt, sync::LazyLock};
 
 use regex::Regex;
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
@@ -22,120 +21,9 @@ pub enum Error {
     Preview(crate::Error),
 }
 
-/// Only guest browser navigation and preview lifetime are agent-selectable.
-#[derive(schemars::JsonSchema, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(default, deny_unknown_fields)]
-#[schemars(extend("x-scope" = "Requesting worker run only", "x-lifetime" = "Finite ttl_seconds; independent preview sources survive expiry/revocation", "x-effects" = "Start or reuse a gated desktop and optionally navigate the guest browser. Browser opening and disclosed content cannot be undone.", "x-dependencies" = "Existing desktop.present operator approval and configured presentation prerequisites", "x-gaps" = "Readiness is observed through the existing operator-action owner, not by parsing parameters."))]
-pub struct Parameters {
-    pub browser_url: Option<String>,
-    pub ttl_seconds: u32,
-}
-
-impl Default for Parameters {
-    fn default() -> Self {
-        Self {
-            browser_url: None,
-            ttl_seconds: 900,
-        }
-    }
-}
-
-impl Parameters {
-    pub(crate) fn validate(&self) -> Result<(), &'static str> {
-        if !(1..=86400).contains(&self.ttl_seconds) {
-            return Err("ttl_seconds must be an integer from 1 to 86400");
-        }
-        if let Some(url) = &self.browser_url {
-            if url == "about:blank" {
-                return Ok(());
-            }
-            let parsed = url.parse::<hyper::Uri>();
-            if url.len() > 8192
-                || url.chars().any(|c| c.is_control() || c.is_whitespace())
-                || url.contains('\\')
-                || parsed.as_ref().is_err()
-                || parsed.as_ref().is_ok_and(|uri| {
-                    !matches!(uri.scheme_str(), Some("http" | "https"))
-                        || uri.host().is_none_or(str::is_empty)
-                        || uri.authority().is_some_and(|a| a.as_str().contains('@'))
-                })
-            {
-                return Err(
-                    "browser_url must be an absolute HTTP or HTTPS URL without credentials, or about:blank",
-                );
-            }
-        }
-        Ok(())
-    }
-}
-
-#[derive(schemars::JsonSchema, Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Route {
-    Local,
-    Tailnet,
-}
-
-/// Bind the selected exposure, listener and desktop settings. Display readiness
-/// is checked separately; a temporarily unavailable display does not change policy.
-pub(crate) fn configuration_revision() -> Result<String, Diagnostic> {
-    let settings = crate::native_config::host_settings().map_err(|_| {
-        diagnostic(
-            "host_settings_unavailable",
-            "The host desktop settings are unavailable.",
-        )
-    })?;
-    Ok(crate::approvals::pending::digest(&json!({
-        "action_id":crate::operator_actions::DESKTOP_PRESENT,
-        "semantics":2,"instance_id":instance_id()?,"desktop":settings.desktop,"share":settings.command_centre.share
-    })))
-}
-
-pub(crate) fn instance_id() -> Result<String, Diagnostic> {
-    crate::native_config::read(&host_platform::config_path())
-        .ok()
-        .and_then(|config| {
-            crate::command_centre::Host::from_config(&config)
-                .ok()
-                .flatten()
-        })
-        .and_then(|host| host.instance_id().ok())
-        .ok_or_else(|| {
-            diagnostic(
-                "instance_unavailable",
-                "The durable SafeYolo instance identity is unavailable.",
-            )
-        })
-}
-
-#[derive(Debug)]
-pub struct Diagnostic {
-    pub(crate) code: &'static str,
-    pub(crate) message: &'static str,
-    operator_details: Option<Value>,
-}
-
-impl Diagnostic {
-    pub(crate) fn json(&self) -> Value {
-        json!({"code":self.code,"message":self.message,"graph":"triage-desktop-preview"})
-    }
-
-    pub fn operator_json(&self) -> Value {
-        let mut value = self.json();
-        if let Some(details) = &self.operator_details {
-            value["operator_details"] = details.clone();
-        }
-        value
-    }
-}
-
-fn diagnostic(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic {
-        code,
-        message,
-        operator_details: None,
-    }
-}
+pub use safeyolo_proxy::desktop_present::{
+    Diagnostic, Parameters, Route, configuration_revision, diagnostic, instance_id, valid_agent_id,
+};
 
 fn executable(program: &str) -> bool {
     std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).any(|path| {
@@ -232,8 +120,6 @@ struct Presentation {
 
 static PRESENTATIONS: LazyLock<Mutex<BTreeMap<String, Presentation>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
-
-pub use safeyolo_audit_log::valid_agent_id;
 
 pub fn available() -> bool {
     cfg!(any(target_os = "linux", target_os = "macos"))

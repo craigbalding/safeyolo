@@ -56,7 +56,7 @@ impl Reviewer {
             }
     }
 
-    pub(crate) fn local_agent(&self) -> Option<Agent> {
+    pub fn local_agent(&self) -> Option<Agent> {
         self.instance_id.is_none().then(|| Agent {
             name: self.name.clone(),
             agent_id: self.agent_id.clone(),
@@ -743,7 +743,7 @@ impl IssuedAccess {
         Ok(())
     }
 
-    pub(crate) fn max_extension(
+    pub fn max_extension(
         &self,
         policy: &Policy,
         end: time::OffsetDateTime,
@@ -799,7 +799,7 @@ impl IssuedAccess {
         self.active_with_expiry(policy, self.expires_at.as_deref())
     }
 
-    pub(crate) fn active_with_expiry(&self, policy: &Policy, expiry: Option<&str>) -> bool {
+    pub fn active_with_expiry(&self, policy: &Policy, expiry: Option<&str>) -> bool {
         let mut effective = self.clone();
         effective.expires_at = expiry.map(str::to_owned);
         // The supplied generation is the authority. Saved edits take effect
@@ -880,7 +880,7 @@ impl IssuedAccess {
             )
     }
 
-    pub(crate) fn active_snapshot(&self, policy: &Policy) -> bool {
+    pub fn active_snapshot(&self, policy: &Policy) -> bool {
         if self.validate().is_err()
             || (!crate::operator_actions::diagnostic_lifetime::standing_action(&self.action)
                 && !self.is_standing_timed()
@@ -908,7 +908,7 @@ impl IssuedAccess {
 
     /// Source checks only. Assessments report peer trust and other runtime
     /// dependencies separately; this never opens a policy file or Coord store.
-    pub(crate) fn source_applicable(&self, policy: &Policy) -> bool {
+    pub fn source_applicable(&self, policy: &Policy) -> bool {
         if self.validate().is_err()
             || policy.evidence_agent_id(&self.beneficiary.agent)
                 != Some(self.beneficiary.agent_id.as_str())

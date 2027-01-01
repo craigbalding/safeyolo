@@ -418,7 +418,7 @@ async fn run() -> Result<(), Error> {
     };
     match owner {
         Owner::Instance => {
-            exit_status(safeyolo_proxy::instance::run(&root, &arguments[1..]).await?)
+            exit_status(safeyolo_host_lifecycle::instance::run(&root, &arguments[1..]).await?)
         }
         Owner::Guest => safeyolo_host::run_guest(&root, &arguments[1..]).await,
         Owner::Upgrade => safeyolo_host::upgrade_components(&root, &arguments[1..]).await,
@@ -427,7 +427,7 @@ async fn run() -> Result<(), Error> {
         }
         Owner::HostPackage => match &arguments[1..] {
             [operation, archive] if operation == "gunzip" => {
-                safeyolo_proxy::host_package::gunzip(Path::new(archive))
+                safeyolo_host_lifecycle::host_package::gunzip(Path::new(archive))
             }
             [operation, input, first_flag, first, second_flag, second] if operation == "gunzip" => {
                 let (archive, expected) = if first_flag == "--save" && second_flag == "--sha256" {
@@ -435,9 +435,9 @@ async fn run() -> Result<(), Error> {
                 } else if first_flag == "--sha256" && second_flag == "--save" {
                     (second, first)
                 } else {
-                    return Err(safeyolo_proxy::host_package::HELP.into());
+                    return Err(safeyolo_host_lifecycle::host_package::HELP.into());
                 };
-                safeyolo_proxy::host_package::save_gunzip(
+                safeyolo_host_lifecycle::host_package::save_gunzip(
                     Path::new(input),
                     Path::new(archive),
                     expected
@@ -445,7 +445,7 @@ async fn run() -> Result<(), Error> {
                         .ok_or("host archive SHA-256 must be text")?,
                 )
             }
-            _ => Err(safeyolo_proxy::host_package::HELP.into()),
+            _ => Err(safeyolo_host_lifecycle::host_package::HELP.into()),
         },
         Owner::Cli => {
             match command.handler {
@@ -504,8 +504,8 @@ async fn run() -> Result<(), Error> {
             };
             exit_status(code)
         }
-        Owner::Codex => safeyolo_proxy::codex_package::run(&text_args()?[1..]).await,
-        Owner::LinuxHost => safeyolo_proxy::linux_host::run(&root, &text_args()?[1..]),
+        Owner::Codex => safeyolo_host_lifecycle::codex_package::run(&text_args()?[1..]).await,
+        Owner::LinuxHost => safeyolo_host_lifecycle::linux_host::run(&root, &text_args()?[1..]),
         Owner::Tls => safeyolo_cli_commands::tls_commands::run(&config, &text_args()?[1..]).await,
         Owner::Jobs => {
             exit_status(safeyolo_proxy::jobs::command(&config, &text_args()?[1..]).await?)

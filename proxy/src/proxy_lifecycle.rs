@@ -60,14 +60,14 @@ pub trait ProxyLifecycle: Send + Sync {
     }
 }
 
-/// Core runtime lifecycle wiring for non-Coord subsystems (`signals`,
-/// `host_lifecycle::scheduled`, `jobs::scheduled`, `host_execution`, and
-/// `desktop_present`). `safeyolo-coord-runtime` wraps this implementation to
-/// add Coord work recovery, federation, and outbox delivery.
+/// Core runtime lifecycle wiring for non-Coord, non-host-lifecycle subsystems
+/// (`signals`, `jobs::scheduled`, and `host_execution`). `safeyolo-host-lifecycle`
+/// wraps this implementation to add scheduled worker lifecycle and desktop
+/// presentation cleanup, and `safeyolo-coord-runtime` wraps that to add Coord
+/// work recovery, federation, and outbox delivery.
 #[derive(Default)]
 pub struct RuntimeLifecycle {
     signal_follow: crate::signals::Follow,
-    lifecycle_follow: crate::host_lifecycle::scheduled::Follow,
     job_schedule_follow: crate::jobs::scheduled::Follow,
 }
 
@@ -97,9 +97,6 @@ impl ProxyLifecycle for RuntimeLifecycle {
 
     fn poll_scheduled(&mut self, state: RuntimeState) -> LifecycleFuture<'_> {
         Box::pin(async move {
-            if let Err(error) = self.lifecycle_follow.poll(state.clone()).await {
-                eprintln!("Worker lifecycle: {error}");
-            }
             if let Err(error) = self.job_schedule_follow.poll(state).await {
                 eprintln!("Job schedules: {error}");
             }
@@ -137,14 +134,10 @@ impl ProxyLifecycle for RuntimeLifecycle {
     }
 
     fn shutdown_presentations(&mut self) -> LifecycleFuture<'_> {
-        Box::pin(async move {
-            crate::desktop_present::shutdown().await;
-        })
+        Box::pin(async {})
     }
 
-    fn abort_presentations(&mut self) {
-        crate::desktop_present::abort();
-    }
+    fn abort_presentations(&mut self) {}
 }
 
 /// Construct the core non-Coord [`ProxyLifecycle`] implementation.

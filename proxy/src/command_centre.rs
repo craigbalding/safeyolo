@@ -220,14 +220,6 @@ impl Host {
         }
         crate::host_platform::in_instance(self.root.clone(), work).await
     }
-
-    pub async fn agents(&self, operation: &str, agent_id: Option<&str>) -> Result<Value, Error> {
-        // Keep the large agent lifecycle future out of the nested instance
-        // scopes. Polling an Admin start on a normal Tokio worker otherwise
-        // overflows its stack in unoptimized builds.
-        let lifecycle = Box::pin(crate::host_lifecycle::operate(operation, agent_id));
-        self.scope(lifecycle).await
-    }
 }
 
 pub(crate) struct Publication {

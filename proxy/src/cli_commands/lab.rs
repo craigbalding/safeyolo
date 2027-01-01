@@ -1,8 +1,7 @@
 //! Objective-first Lab entry, using the existing native guest and terminal owners.
 
-use safeyolo_proxy::{
-    Error, guest_commands, host_agents, host_commands, host_lifecycle, host_platform,
-};
+use safeyolo_host_lifecycle::{host_agents, host_commands, host_lifecycle};
+use safeyolo_proxy::{Error, guest_commands, host_platform};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -460,7 +459,7 @@ async fn run_inner(options: Options) -> Result<i32, Error> {
                     safeyolo_proxy::cli_spec::template("lab", "inputs_unavailable", &[]).into(),
                 );
             }
-            let workspace = safeyolo_proxy::host_boot::workspace(
+            let workspace = safeyolo_host_lifecycle::host_boot::workspace(
                 &options
                     .workspace
                     .clone()

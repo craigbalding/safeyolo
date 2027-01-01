@@ -75,7 +75,7 @@ impl Policy {
         }
         lookup(&authored["hosts"][host], fingerprint)
     }
-    pub(crate) fn service_credential(&self, agent: &str, service: &str) -> Option<String> {
+    pub fn service_credential(&self, agent: &str, service: &str) -> Option<String> {
         self.native.as_ref()?.authored["agents"][agent]["services"][service]["token"]
             .as_str()
             .filter(|name| !name.is_empty())

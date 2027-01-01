@@ -97,7 +97,7 @@ impl Store {
         Ok(admitted)
     }
 
-    pub(crate) fn request_history(&self, record: &Record) -> Result<Value> {
+    pub fn request_history(&self, record: &Record) -> Result<Value> {
         let connection = self.connect()?;
         let mut statement = connection
             .prepare("SELECT record FROM approvals WHERE authority_digest=?1 ORDER BY rowid")

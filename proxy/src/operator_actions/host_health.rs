@@ -5,7 +5,7 @@ pub const ACTION: &str = "host.health";
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Parameters {
+pub struct Parameters {
     #[serde(default = "default_ttl")]
     pub ttl_seconds: u32,
 }
@@ -26,7 +26,7 @@ impl Parameters {
     }
 }
 
-pub(crate) fn available() -> bool {
+pub fn available() -> bool {
     cfg!(target_os = "linux") && std::path::Path::new("/proc/stat").is_file()
 }
 

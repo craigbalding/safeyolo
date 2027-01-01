@@ -900,6 +900,7 @@ async fn real_docker_compose_enforcement_and_persistent_effects() {
             .format(&time::format_description::well_known::Rfc3339)
             .unwrap(),
         delegated: None,
+        work_binding: None,
     };
     let temporary = start_with_access(&temporary_root, &inputs, None, Some(&grant)).await;
     let granted_name = format!("{prefix}-granted-worker");

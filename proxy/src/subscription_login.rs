@@ -3,17 +3,13 @@
 
 use std::io::Read;
 
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::Value;
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use zeroize::Zeroizing;
 
 use crate::{
     Error,
     credentials::{Credential, Secret, wipe_json},
 };
-
-pub use crate::credentials::SubscriptionClient as Client;
 
 /// Inspect only the explicitly selected local file. Never expose its tokens,
 /// infer provider validity, or modify a source while building a login menu.
@@ -74,13 +70,6 @@ fn required<'a>(value: &'a Value, key: &str) -> Result<&'a str, Error> {
         .ok_or_else(|| "subscription login is missing a required token".into())
 }
 
-fn expiry(timestamp: i64) -> Result<String, Error> {
-    OffsetDateTime::from_unix_timestamp(timestamp)
-        .map_err(|_| "subscription login expiry is outside the supported range")?
-        .format(&Rfc3339)
-        .map_err(|_| "subscription login expiry is invalid".into())
-}
-
 fn codex(name: &str, document: &Value) -> Result<Credential, Error> {
     if document
         .get("auth_mode")
@@ -131,27 +120,7 @@ fn claude(name: &str, document: &Value) -> Result<Credential, Error> {
     Ok(record)
 }
 
-pub(crate) fn codex_access_expiry(access: &str) -> Result<String, Error> {
-    // The host selected this login. Decode the issuer's expiry for scheduling;
-    // decoding a claim is not credential or service authorization.
-    let payload = access
-        .split('.')
-        .nth(1)
-        .ok_or("Codex subscription access token has no expiry payload")?;
-    let decoded = Zeroizing::new(
-        URL_SAFE_NO_PAD
-            .decode(payload.trim_end_matches('='))
-            .map_err(|_| "Codex subscription access token payload is invalid")?,
-    );
-    let mut claims: Value = serde_json::from_slice(&decoded)
-        .map_err(|_| "Codex subscription access token payload is invalid")?;
-    let expires = claims["exp"]
-        .as_i64()
-        .ok_or_else(|| Error::from("Codex subscription access token has no valid expiry"))
-        .and_then(expiry);
-    wipe_json(&mut claims);
-    expires
-}
+pub use safeyolo_proxy::subscription_login::{Client, codex_access_expiry, expiry};
 
 #[cfg(test)]
 mod inspection_tests {

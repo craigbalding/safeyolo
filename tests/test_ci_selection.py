@@ -939,7 +939,7 @@ def test_remaining_focused_commands_run_only_selected_crates_and_propagate_failu
                                 capture_output=True, text=True, timeout=10)
         assert result.returncode == (23 if failure else 0), result.stderr
     assert calls.exists()
-    allowed = ({"safeyolo-proxy-runtime", "safeyolo-coord-runtime", "safeyolo-http-proxy"}
+    allowed = ({"safeyolo-proxy-runtime", "safeyolo-host-lifecycle", "safeyolo-coord-runtime", "safeyolo-http-proxy"}
                if flag == "runtime_private_tests" else {package})
     assert all(any(f"-p {pkg}" in line for pkg in allowed) for line in calls.read_text().splitlines())
     assert "--bin" not in calls.read_text() and "--test " not in calls.read_text()
@@ -1346,7 +1346,7 @@ def test_verifier_and_gateway_fixtures_select_their_required_jobs(history, paths
      {"circuit_tests", "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "coord_policy_tests",
       "project_tests", "project_launch_tests", "project_coord_tests", "delegated_expiry_tests", "runtime_private_tests", "component_tests",
       "gateway_refresh_tests", "circuit_unit_tests", "inspection_tests", "audit_tests", "archive_tests", "boot_tests",
-      "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests", "operator_cli_component_tests", "cli_commands_tests", "host_component_tests", "observations_tests", "traffic_view_tests", "credentials_tests", "tls_identity_tests", "host_platform_tests", "admin_api_tests", "http_proxy_tests", "coord_runtime_tests"}, ["focused-pr", "macos-pr"]),
+      "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests", "operator_cli_component_tests", "cli_commands_tests", "host_component_tests", "observations_tests", "traffic_view_tests", "credentials_tests", "tls_identity_tests", "host_platform_tests", "admin_api_tests", "http_proxy_tests", "coord_runtime_tests", "host_lifecycle_tests"}, ["focused-pr", "macos-pr"]),
     (["proxy/src/circuits/config.rs", "unclassified-input"], None, []),
 ])
 def test_circuit_inputs_use_affected_proxy_checks(history, paths, expected, producers, event):
@@ -3407,7 +3407,7 @@ def test_storage_process_test_reuses_the_proxy_or_builds_only_the_proxy(tmp_path
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("fixture", [
     "proxy/src/coord_rooms/federation/tests.rs", "proxy/src/http_proxy/http/circuit_audit_tests.rs",
-    "proxy/src/host_platform/tests.rs",
+    "proxy/src/host_platform/tests.rs", "proxy/src/http_proxy/vz_stop_tests.rs",
     "proxy/src/http_proxy/http/traffic/local_tests.rs", "proxy/src/http_proxy/http/traffic/tests.rs",
     "proxy/src/http_proxy/http/traffic/upgrade_stats_tests.rs",
 ])
@@ -3421,7 +3421,7 @@ def test_private_library_fixtures_keep_mixed_production_proof(history, event, fi
     git(root, "add", ".")
     git(root, "commit", "-qm", "private fixture and its production boundary")
     selected = run_native(root, base, event)
-    if fixture.startswith("proxy/src/http_proxy/"):
+    if fixture.startswith("proxy/src/http_proxy/") and fixture != "proxy/src/http_proxy/vz_stop_tests.rs":
         assert selected["http_proxy_tests"] == selected["component_tests"] == "true"
         if not production:
             assert selected == {"http_proxy_tests": "true", "component_tests": "true"}
@@ -3560,10 +3560,10 @@ def test_resolved_lock_changes_keep_only_affected_component_consumers(history, e
     affected = {name for name in before if before[name] != after[name]}
     selected = run_native(root, base, event)
     if dependency == "ecdsa":
-        assert affected == {"safeyolo-proxy", "safeyolo-proxy-runtime", "safeyolo-coord-runtime", "safeyolo-cli-commands", "safeyolo-host", "safeyolo-admin-api", "safeyolo-http-proxy"}
+        assert affected == {"safeyolo-proxy", "safeyolo-proxy-runtime", "safeyolo-coord-runtime", "safeyolo-host-lifecycle", "safeyolo-cli-commands", "safeyolo-host", "safeyolo-admin-api", "safeyolo-http-proxy"}
         assert selected == dict.fromkeys(("policy", "policy_tests", "policy_matching_tests",
                                           "circuit_tests", "proxy_dependency_tests", "macos",
-                                          "cli_commands_tests", "host_component_tests", "admin_api_tests", "http_proxy_tests", "coord_runtime_tests", "component_tests"), "true")
+                                          "cli_commands_tests", "host_component_tests", "admin_api_tests", "http_proxy_tests", "coord_runtime_tests", "host_lifecycle_tests", "component_tests"), "true")
         assert native_producers(selected, event) == ["policy-control", "focused-pr", "macos-pr"]
         assert not {"guest", "coord", "rust", "executor", "hyperlight"} & selected.keys()
     else:
@@ -4423,6 +4423,7 @@ def test_coord_accounting_selects_authorization_inputs_without_unrelated_rust(hi
     ("admin_api_tests", "admin API"),
     ("http_proxy_tests", "HTTP proxy"),
     ("coord_runtime_tests", "Coord runtime"),
+    ("host_lifecycle_tests", "host lifecycle"),
 ])
 def test_added_component_test_step_selects_its_own_crate(history, event, flag, name):
     root, _ = history
@@ -4947,7 +4948,7 @@ def test_private_runtime_step_selects_and_requires_policy_module_results(tmp_pat
     assert (result.returncode == 0) == (missing is None), result.stdout + result.stderr
     calls = [json.loads(line) for line in (tmp_path / "calls.jsonl").read_text().splitlines()]
     packages = [args[args.index("-p") + 1] for args in calls]
-    assert packages == ["safeyolo-proxy-runtime", "safeyolo-coord-runtime", "safeyolo-http-proxy"]
+    assert packages == ["safeyolo-proxy-runtime", "safeyolo-host-lifecycle", "safeyolo-coord-runtime", "safeyolo-http-proxy"]
     assert all("--lib" in args and "--test" not in args for args in calls)
     all_filters = {item for args in calls for item in args[args.index("--") + 1:]}
     assert {"policy::watch::", "service_catalog_tests::policy_watch::", "policy_adoption_tests::"} <= all_filters
@@ -4964,7 +4965,7 @@ def test_policy_runtime_module_workflow_change_keeps_its_selected_consumer(histo
     runtime = next(step for step in before["jobs"]["focused-pr-runtime-tests"]["steps"]
                    if step.get("name") == "Test focused runtime logic")
     http_policy_watch = (
-        '  scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \\\n'
+        '  scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --config profile.release.package.safeyolo-host-lifecycle.opt-level=0 --config profile.release.package.safeyolo-coord-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \\\n'
         '    -p safeyolo-http-proxy --lib -- service_catalog_tests::policy_watch:: \\\n'
         '    --nocapture | tee -a "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
     )
@@ -5133,7 +5134,8 @@ def remove_scheduled_runtime_recipe(job):
         '  if [ "$RUST_SOURCE" = true ] || [ "$RUNTIME_INTEGRATION_TESTS" = true ]; then\n'
         '    grep -Fq \'scheduled broker assertions reached: pending, rejected, active jobs and lifecycle\' "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
         '  fi\n',
-        ' \\\n    host_lifecycle::scheduled:: signals::responses::tests::startup_ \\\n    --nocapture',
+        ' \\\n    signals::responses::tests::startup_ \\\n    --nocapture',
+        ' \\\n    host_lifecycle::scheduled:: \\\n    --nocapture',
         ' jobs::scheduled::tests',
     )
     for addition in additions:
@@ -5280,7 +5282,7 @@ elif name == "cargo_with_space.sh":
     if args[0] == "test":
         coord_binary = target / "coord-scheduler-tests"
         coord_binary.write_text("fixture coord executable")
-        for target_name, path in (("safeyolo_proxy", binary), ("safeyolo_coord_runtime", coord_binary)):
+        for target_name, path in (("safeyolo_host_lifecycle", binary), ("safeyolo_coord_runtime", coord_binary)):
             print(json.dumps({"reason": "compiler-artifact", "target": {"name": target_name, "kind": ["lib"]},
                               "profile": {"test": True}, "executable": str(path)}))
 elif name == "rustc":

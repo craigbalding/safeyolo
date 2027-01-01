@@ -1651,7 +1651,7 @@ Selection: [policy-control](../.github/workflows/proxy-rust.yml) (conditional CI
 <a id="witness-proxy-src-host-execution-gateway-tests-rs"></a>
 ### [`proxy/src/host_execution/gateway/tests.rs`](../proxy/src/host_execution/gateway/tests.rs)
 
-Selection: manual native phase `host-execution` (named execution receipt; ignored cases remain incomplete); [gateway-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual).
+Selection: manual native phase `host-execution` (named execution receipt; ignored cases remain incomplete); [gateway-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual); [macos-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI).
 
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib host_execution::gateway::tests::first_host_binding_builds_a_policy_without_precreated_tables -- --exact`](../proxy/src/host_execution/gateway/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib host_execution::gateway::tests::first_trust_preparation_retains_one_private_key_and_original_public_request -- --exact`](../proxy/src/host_execution/gateway/tests.rs)
@@ -1681,7 +1681,7 @@ Selection: manual native phase `host-execution` (named execution receipt; ignore
 <a id="witness-proxy-src-host-execution-gateway-task-action-tests-rs"></a>
 ### [`proxy/src/host_execution/gateway/task_action_tests.rs`](../proxy/src/host_execution/gateway/task_action_tests.rs)
 
-Selection: manual native phase `host-execution` (named execution receipt; ignored cases remain incomplete); [gateway-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual).
+Selection: manual native phase `host-execution` (named execution receipt; ignored cases remain incomplete); [gateway-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual); [macos-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI).
 
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib host_execution::gateway::tests::configured_task_action::task_action_history_filters_before_selecting_the_bounded_tail -- --exact`](../proxy/src/host_execution/gateway/task_action_tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib host_execution::gateway::tests::configured_task_action::large_task_action_history_respects_the_adopted_input_limit -- --exact`](../proxy/src/host_execution/gateway/task_action_tests.rs)
@@ -3363,7 +3363,7 @@ Selection: [policy-control](../.github/workflows/proxy-rust.yml) (conditional CI
 <a id="witness-proxy-src-external-ingress-tests-rs"></a>
 ### [`proxy/src/external_ingress/tests.rs`](../proxy/src/external_ingress/tests.rs)
 
-Selection: [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual).
+Selection: [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual); [macos-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI).
 
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib external_ingress::tests::curl_http_connect_reuses_policy_credentials_budgets_and_scoped_store -- --exact`](../proxy/src/external_ingress/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib external_ingress::tests::occupied_bind_missing_replaced_target_remove_and_restart_preserve_owners -- --exact`](../proxy/src/external_ingress/tests.rs)
@@ -3375,7 +3375,7 @@ Selection: [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (co
 <a id="witness-proxy-src-http-proxy-http-policy-checks-execution-tests-rs"></a>
 ### [`proxy/src/http_proxy/http/policy_checks/execution_tests.rs`](../proxy/src/http_proxy/http/policy_checks/execution_tests.rs)
 
-Selection: manual native phase `named-checks` (named execution receipt; ignored cases remain incomplete); [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual).
+Selection: manual native phase `named-checks` (named execution receipt; ignored cases remain incomplete); [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual); [macos-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI).
 
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::named_invocation_enforces_adoption_input_and_pending_authority -- --exact`](../proxy/src/http_proxy/http/policy_checks/execution_tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_live_service_preserves_typed_results_cache_freshness_and_offline_preview -- --exact`](../proxy/src/http_proxy/http/policy_checks/execution_tests.rs)
@@ -3387,7 +3387,7 @@ Selection: manual native phase `named-checks` (named execution receipt; ignored 
 Selection: manual native phase `named-checks` (named execution receipt; ignored cases remain incomplete); ignored by default.
 
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_installed_job_check_binds_observed_execution_and_reuses_only_valid_evidence -- --exact --ignored`](../proxy/src/http_proxy/http/policy_checks/execution_tests.rs) — `#[ignore = "requires SAFEYOLO_POLICY_CHECK_PREPARED pointing to a prepared native instance"]`
-Selection: manual native phase `named-checks` (named execution receipt; ignored cases remain incomplete); [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual).
+Selection: manual native phase `named-checks` (named execution receipt; ignored cases remain incomplete); [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual); [macos-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI).
 
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_shutdown_joins_cancelled_check_transport_and_removes_its_listener -- --exact`](../proxy/src/http_proxy/http/policy_checks/execution_tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_service_check_keeps_scoped_credentials_and_saved_authority -- --exact`](../proxy/src/http_proxy/http/policy_checks/execution_tests.rs)
@@ -4056,7 +4056,7 @@ Selection: [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual).
 <a id="witness-proxy-src-http-proxy-http-flow-recording-tests-rs"></a>
 ### [`proxy/src/http_proxy/http/flow_recording/tests.rs`](../proxy/src/http_proxy/http/flow_recording/tests.rs)
 
-Selection: [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual).
+Selection: [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual); [macos-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI).
 
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::gateway_header_redaction_matches_existing_flow_recorder_contract -- --exact`](../proxy/src/http_proxy/http/flow_recording/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::record_builder_matches_fourteen_actual_source_projections -- --exact`](../proxy/src/http_proxy/http/flow_recording/tests.rs)
@@ -4069,7 +4069,7 @@ Selection: [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (co
 Selection: ignored by default.
 
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::production_container_source_dispatch_stays_reproducible -- --exact --ignored`](../proxy/src/http_proxy/http/flow_recording/tests.rs) — `#[ignore = "requires the retained Python 3.12 mitmproxy environment"]`
-Selection: [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual).
+Selection: [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual); [macos-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI).
 
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::circuit_response_exception_stops_later_hooks_but_keeps_wire_and_committed_state -- --exact`](../proxy/src/http_proxy/http/flow_recording/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::probe_reached_terminals_skip_once_without_capturing_evidence -- --exact`](../proxy/src/http_proxy/http/flow_recording/tests.rs)

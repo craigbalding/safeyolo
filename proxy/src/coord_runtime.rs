@@ -1,6 +1,10 @@
 //! Coordination, Agent API, Peer Support runtime, Project workflow, and Factory
 //! orchestration layered above `safeyolo-proxy-runtime`.
 
+pub(crate) use safeyolo_host_lifecycle::{
+    coord_supervisor, desktop_present, host_agents, host_boot, host_client_auth, host_commands,
+    host_launch, host_lifecycle, operator_actions, vm_incidents,
+};
 pub(crate) use safeyolo_proxy::*;
 
 pub mod agent_api;
@@ -25,10 +29,11 @@ pub mod project;
 
 use std::{any::Any, path::Path, path::PathBuf, sync::Arc};
 
+use safeyolo_host_lifecycle::HostProxyLifecycle;
 use safeyolo_proxy::{
     Config, Error, Runtime, RuntimeState,
     coord_support::{CoordFuture, CoordRuntimePort, JobDeliveryError},
-    proxy_lifecycle::{LifecycleFuture, ProxyLifecycle, RuntimeLifecycle},
+    proxy_lifecycle::{LifecycleFuture, ProxyLifecycle},
 };
 use serde_json::Value;
 
@@ -235,10 +240,10 @@ pub fn coord(config: &Config) -> Arc<dyn CoordRuntimePort> {
 }
 
 /// Production [`ProxyLifecycle`] layering Coord work recovery, federation, and
-/// outbox delivery above `safeyolo_proxy::proxy_lifecycle::RuntimeLifecycle`.
+/// outbox delivery above `safeyolo_host_lifecycle::HostProxyLifecycle`.
 #[derive(Default)]
 pub struct CoordProxyLifecycle {
-    inner: RuntimeLifecycle,
+    inner: HostProxyLifecycle,
     coord_delivery: Option<agent_api::coord::outbox::Delivery>,
     coord_federation: Option<agent_api::coord::federation::Running>,
 }
@@ -356,7 +361,7 @@ pub(crate) async fn start_proxy_with_local_coord(
         Arc::new(NoopHttp),
         coord,
         crate::default_lifecycle(),
-        safeyolo_proxy::approvals::outcome_port::default_outcomes(),
+        safeyolo_host_lifecycle::default_outcomes(),
     )
     .await?;
     Ok(test_proxy::Proxy::from_inner(inner))

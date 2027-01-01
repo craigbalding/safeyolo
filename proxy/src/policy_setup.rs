@@ -71,7 +71,7 @@ fn table<'a>(
 
 /// A custom policy (including a deliberately supplied policy) is already a
 /// choice. Do not infer missing decisions from a wildcard in adopted policy.
-pub(crate) fn fresh(config: &Path) -> Result<bool, Error> {
+pub fn fresh(config: &Path) -> Result<bool, Error> {
     let selected = crate::native_config::read(config)?;
     let path = selected.policy_file.ok_or("policy file is unavailable")?;
     Ok(fs::read_to_string(path)? == include_str!("../config/native/policy.toml"))

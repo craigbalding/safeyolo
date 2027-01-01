@@ -380,7 +380,7 @@ fn resolve_path(value: &mut Value, root: &Path, field: &str) -> Result<(), Error
 
 /// Resolve existing symlinks without requiring the designated directory to
 /// exist. Missing components still obey parent-directory path semantics.
-pub(crate) fn resolve_protected_directory(path: &Path) -> Result<PathBuf, Error> {
+pub fn resolve_protected_directory(path: &Path) -> Result<PathBuf, Error> {
     fn resolve(path: &Path, symlinks: &mut usize) -> std::io::Result<PathBuf> {
         use std::{fs, path::Component};
         let mut resolved = if path.is_absolute() {
@@ -435,7 +435,7 @@ pub(crate) fn resolve_protected_directory(path: &Path) -> Result<PathBuf, Error>
 
 /// Publish only the operator's selected extra-mount protection. The listener
 /// lock serializes this edit with the existing native configuration writer.
-pub(crate) async fn protect_directory(path: &Path, protect: bool) -> Result<Vec<PathBuf>, Error> {
+pub async fn protect_directory(path: &Path, protect: bool) -> Result<Vec<PathBuf>, Error> {
     use std::fs;
     let lock = crate::host_platform::config_dir().join("data/native-listeners.lock");
     let _lock =
@@ -465,7 +465,7 @@ pub(crate) async fn protect_directory(path: &Path, protect: bool) -> Result<Vec<
     Ok(directories)
 }
 
-pub(crate) async fn set_agent_launcher(
+pub async fn set_agent_launcher(
     launcher: Option<&str>,
     session: Option<&str>,
 ) -> Result<AgentLauncher, Error> {
