@@ -2,7 +2,6 @@
 //! Linux host preparation, and host CLI command runtime layered above
 //! `safeyolo-proxy-runtime`.
 
-pub(crate) use safeyolo_jobs_signals::{policy_setup, signals};
 pub(crate) use safeyolo_proxy::*;
 
 mod client_observations;
@@ -42,11 +41,17 @@ mod macos_mounts;
 mod macos_share_warning;
 #[doc(hidden)]
 pub mod operator_actions;
+pub mod policy_setup;
 pub mod subscription_login;
 #[doc(hidden)]
 pub mod vm_incidents;
 
-use std::{path::Path, sync::Arc};
+use std::{
+    future::Future,
+    path::Path,
+    pin::Pin,
+    sync::{Arc, OnceLock},
+};
 
 use safeyolo_proxy::{
     Error, Runtime, RuntimeState,
@@ -292,6 +297,174 @@ impl ApprovalOutcomePort for HostApprovalOutcomes {
 /// operator-action and desktop presentation handlers.
 pub fn default_outcomes() -> Arc<dyn ApprovalOutcomePort> {
     Arc::new(HostApprovalOutcomes)
+}
+
+/// Boxed future returned by the installed `signals::before_work` hook.
+pub type SignalsBeforeWorkFuture<'a> = Pin<Box<dyn Future<Output = Result<(), Error>> + Send + 'a>>;
+
+/// Boxed future returned by the installed `policy_feeds::prepare_first_use` hook.
+pub type PrepareFirstUseFeedFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<Value, Error>> + Send + 'a>>;
+
+/// Runtime hooks supplied by the composition root so `safeyolo-host-lifecycle`
+/// can invoke `safeyolo-jobs-signals` startup maintenance and first-use feed
+/// preparation without depending on it.
+#[derive(Clone, Copy)]
+pub struct SignalsAndFeedHooks {
+    pub stage_startup: fn(&Path, &str, &str) -> Result<(), Error>,
+    pub before_work: for<'a> fn(
+        &'a Path,
+        &'a str,
+        host_lifecycle::PolicySource<'a>,
+    ) -> SignalsBeforeWorkFuture<'a>,
+    pub first_use_source: fn(&Path, &str) -> Result<Value, Error>,
+    pub prepare_first_use: for<'a> fn(&'a Path, &'a str, &'a str) -> PrepareFirstUseFeedFuture<'a>,
+}
+
+static SIGNALS_AND_FEED_HOOKS: OnceLock<SignalsAndFeedHooks> = OnceLock::new();
+
+/// Install the signals and policy-feed hooks once; subsequent calls are no-ops.
+pub fn install_signals_and_feed_hooks(hooks: SignalsAndFeedHooks) {
+    let _ = SIGNALS_AND_FEED_HOOKS.set(hooks);
+}
+
+pub(crate) mod signals {
+    use std::path::Path;
+
+    use serde_json::json;
+
+    use super::{Error, SIGNALS_AND_FEED_HOOKS, host_lifecycle};
+
+    fn write_empty_startup_maintenance(
+        root: &Path,
+        agent: &str,
+        run_id: &str,
+    ) -> Result<(), Error> {
+        let path = root
+            .join("agents")
+            .join(agent)
+            .join("config-share/startup-maintenance.json");
+        std::fs::create_dir_all(
+            path.parent()
+                .ok_or("signal state has no parent directory")?,
+        )?;
+        super::guest_commands::write_json(
+            &path,
+            &json!({"run_id": run_id, "rules": [], "allowed": true}),
+        )
+    }
+
+    pub(crate) fn stage_startup(root: &Path, agent: &str, run_id: &str) -> Result<(), Error> {
+        if let Some(hooks) = SIGNALS_AND_FEED_HOOKS.get() {
+            return (hooks.stage_startup)(root, agent, run_id);
+        }
+        if root.join("signals.toml").try_exists()? {
+            return Err("signals hooks are not installed".into());
+        }
+        write_empty_startup_maintenance(root, agent, run_id)
+    }
+
+    pub(crate) async fn before_work(
+        root: &Path,
+        agent: &str,
+        source: host_lifecycle::PolicySource<'_>,
+    ) -> Result<(), Error> {
+        if let Some(hooks) = SIGNALS_AND_FEED_HOOKS.get() {
+            return (hooks.before_work)(root, agent, source).await;
+        }
+        if root.join("signals.toml").try_exists()? {
+            return Err("signals hooks are not installed".into());
+        }
+        Ok(())
+    }
+}
+
+pub(crate) mod policy_feeds {
+    use std::path::Path;
+
+    use serde_json::Value;
+
+    use super::{Error, SIGNALS_AND_FEED_HOOKS};
+
+    pub(crate) fn first_use_source(root: &Path, name: &str) -> Result<Value, Error> {
+        let hooks = SIGNALS_AND_FEED_HOOKS
+            .get()
+            .ok_or("policy feed acquisition hooks are not installed")?;
+        (hooks.first_use_source)(root, name)
+    }
+
+    pub(crate) async fn prepare_first_use(
+        root: &Path,
+        name: &str,
+        expected: &str,
+    ) -> Result<Value, Error> {
+        let hooks = SIGNALS_AND_FEED_HOOKS
+            .get()
+            .ok_or("policy feed acquisition hooks are not installed")?;
+        (hooks.prepare_first_use)(root, name, expected).await
+    }
+}
+
+#[cfg(test)]
+mod signals_and_feed_hooks_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn uninstalled_signals_hooks_fail_closed_when_signals_toml_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("signals.toml"), "").unwrap();
+
+        let stage_err = signals::stage_startup(dir.path(), "alice", "run-1").unwrap_err();
+        assert!(
+            stage_err.to_string().contains("signals hooks"),
+            "unexpected stage_startup error: {stage_err}"
+        );
+
+        let before_err =
+            signals::before_work(dir.path(), "alice", host_lifecycle::PolicySource::Saved)
+                .await
+                .unwrap_err();
+        assert!(
+            before_err.to_string().contains("signals hooks"),
+            "unexpected before_work error: {before_err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn uninstalled_policy_feed_hooks_always_fail_closed() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let source_err = policy_feeds::first_use_source(dir.path(), "hagezi").unwrap_err();
+        assert!(
+            source_err
+                .to_string()
+                .contains("policy feed acquisition hooks"),
+            "unexpected first_use_source error: {source_err}"
+        );
+
+        let prepare_err = policy_feeds::prepare_first_use(dir.path(), "hagezi", "sha256:00")
+            .await
+            .unwrap_err();
+        assert!(
+            prepare_err
+                .to_string()
+                .contains("policy feed acquisition hooks"),
+            "unexpected prepare_first_use error: {prepare_err}"
+        );
+    }
+
+    #[test]
+    fn stage_startup_without_signals_toml_writes_allowed_maintenance_gate() {
+        let dir = tempfile::tempdir().unwrap();
+        signals::stage_startup(dir.path(), "alice", "run-42").unwrap();
+        let path = dir
+            .path()
+            .join("agents/alice/config-share/startup-maintenance.json");
+        let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["run_id"], "run-42");
+        assert_eq!(saved["rules"], serde_json::json!([]));
+        assert_eq!(saved["allowed"], true);
+    }
 }
 
 #[cfg(test)]

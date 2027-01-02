@@ -50,6 +50,7 @@ async fn main() -> Result<(), Error> {
     };
     let mut config = read_config()?;
     startup.record("configuration");
+    safeyolo_proxy_app::install_hooks();
     safeyolo_host_lifecycle::host_commands::prepare_proxy(&mut config).await?;
     startup.record("derived_listeners");
     let native_root = config.native_config_dir.clone();

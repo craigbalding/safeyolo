@@ -143,7 +143,8 @@ pub async fn command(root: &Path, args: &[String]) -> Result<(), Error> {
 }
 
 /// Describe the selected source without exposing its private endpoint.
-pub(crate) fn first_use_source(root: &Path, name: &str) -> Result<Value, Error> {
+#[doc(hidden)]
+pub fn first_use_source(root: &Path, name: &str) -> Result<Value, Error> {
     source_name(name)?;
     let example = match name {
         "hagezi" => Some(include_str!("../config/policy-feeds/hagezi.toml")),
@@ -176,11 +177,8 @@ pub(crate) fn first_use_source(root: &Path, name: &str) -> Result<Value, Error> 
 
 /// Add a bundled source without replacing unrelated private feed definitions.
 /// Acquisition and validation remain owned by the normal refresh path.
-pub(crate) async fn prepare_first_use(
-    root: &Path,
-    name: &str,
-    expected: &str,
-) -> Result<Value, Error> {
+#[doc(hidden)]
+pub async fn prepare_first_use(root: &Path, name: &str, expected: &str) -> Result<Value, Error> {
     source_name(name)?;
     {
         let _lock = crate::approvals::lock_policy(&root.join("policy.toml"))?;
