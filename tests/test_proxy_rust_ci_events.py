@@ -51,6 +51,7 @@ MAC_TEST_CONFIG = (
     "--config profile.release.package.safeyolo-host-lifecycle.opt-level=0 "
     "--config profile.release.package.safeyolo-coord-runtime.opt-level=0 "
     "--config profile.release.package.safeyolo-http-proxy.opt-level=0 "
+    "--config profile.release.package.safeyolo-proxy-app.opt-level=0 "
     "--config profile.release.package.safeyolo-admin-api.opt-level=0 "
     "--config profile.release.package.safeyolo-host.opt-level=0 "
     "--config profile.release.package.safeyolo-cli-commands.opt-level=0"
@@ -1450,6 +1451,7 @@ def test_overnight_compile_and_execution_keep_the_same_profile_and_failures(tmp_
         "--config", "profile.release.package.safeyolo-host-lifecycle.opt-level=0",
         "--config", "profile.release.package.safeyolo-coord-runtime.opt-level=0",
         "--config", "profile.release.package.safeyolo-http-proxy.opt-level=0",
+        "--config", "profile.release.package.safeyolo-proxy-app.opt-level=0",
         "--config", "profile.release.package.safeyolo-admin-api.opt-level=0",
         "--config", "profile.release.package.safeyolo-host.opt-level=0",
         "--config", "profile.release.package.safeyolo-cli-commands.opt-level=0",
@@ -1967,7 +1969,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
         "shared_linux_process", "shared_linux_coord",
         "project_source", "project_tests", "project_launch_tests", "project_coord_tests", "guest_verifier", "gateway_tests",
         "proxy_dependency_tests", "delegated_expiry_tests", "runtime_private_tests", "scheduler_accounting", "runtime_integration_tests", "runtime_test_targets", "component_tests", "gateway_refresh_tests",
-        "inspection_tests", "audit_tests", "archive_tests", "boot_tests", "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests", "cli_commands_tests", "host_component_tests", "observations_tests", "traffic_view_tests", "credentials_tests", "tls_identity_tests", "host_platform_tests", "admin_api_tests", "http_proxy_tests", "coord_runtime_tests", "host_lifecycle_tests", "jobs_signals_tests",
+        "inspection_tests", "audit_tests", "archive_tests", "boot_tests", "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests", "cli_commands_tests", "host_component_tests", "observations_tests", "traffic_view_tests", "credentials_tests", "tls_identity_tests", "host_platform_tests", "admin_api_tests", "http_proxy_tests", "coord_runtime_tests", "host_lifecycle_tests", "jobs_signals_tests", "proxy_app_tests",
         "reuse_linux", "reuse_macos", "reuse_macos_coord", "reuse_hyperlight", "pending_ubuntu", "pending_macos",
         "reuse_policy", "reuse_project", "reuse_process_linux", "reuse_process_macos",
         "pending_policy", "pending_project", "pending_process_linux", "pending_process_macos",
@@ -2243,11 +2245,11 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("tests/reference/safeyolo/platform/linux.py", {"linux": "true"}, "available"),
     ("tests/reference/safeyolo/platform/darwin.py", {"macos": "true"}, "available"),
     ("proxy/src/host_platform.rs", {"rust": "true", "linux": "true", "macos": "true", "runtime_private_tests": "true"}, "available"),
-    ("proxy/src/host_boot/lib.rs", {"rust": "true", "linux": "true", "macos": "true", "component_tests": "true", "admin_api_tests": "true", "http_proxy_tests": "true", "coord_runtime_tests": "true", "host_lifecycle_tests": "true", "jobs_signals_tests": "true", "boot_tests": "true", "cli_commands_tests": "true", "host_component_tests": "true"}, "available"),
+    ("proxy/src/host_boot/lib.rs", {"rust": "true", "linux": "true", "macos": "true", "component_tests": "true", "admin_api_tests": "true", "http_proxy_tests": "true", "coord_runtime_tests": "true", "host_lifecycle_tests": "true", "jobs_signals_tests": "true", "proxy_app_tests": "true", "boot_tests": "true", "cli_commands_tests": "true", "host_component_tests": "true"}, "available"),
     ("proxy/component-tests/boot.rs", {"component_tests": "true", "boot_tests": "true"}, "available"),
     ("proxy/src/flow_store/query.rs", {"storage_components_only": "true", "storage_callers": "true"}, "available"),
     ("proxy/component-tests/request-trace/tests.rs", {"storage_components_only": "true", "storage_callers": "false"}, "available"),
-    (("proxy/src/trace/lib.rs", "proxy/src/http_support.rs"), {"rust": "true", "runtime_private_tests": "true", "component_tests": "true", "admin_api_tests": "true", "http_proxy_tests": "true", "coord_runtime_tests": "true", "host_lifecycle_tests": "true", "jobs_signals_tests": "true", "trace_tests": "true", "cli_commands_tests": "true", "host_component_tests": "true"}, "available"),
+    (("proxy/src/trace/lib.rs", "proxy/src/http_support.rs"), {"rust": "true", "runtime_private_tests": "true", "component_tests": "true", "admin_api_tests": "true", "http_proxy_tests": "true", "coord_runtime_tests": "true", "host_lifecycle_tests": "true", "jobs_signals_tests": "true", "proxy_app_tests": "true", "trace_tests": "true", "cli_commands_tests": "true", "host_component_tests": "true"}, "available"),
     ("host-executor/src/package.rs", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     ("proxy/tests/fixtures/host_execution/package.json", {"rust": "true", "executor": "true"}, "available"),
     ("scripts/build_host_executor.py", {"executor": "true"}, "available"),
@@ -2287,12 +2289,12 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("guest/command/check-ci.sh", {"guest": "true", "guest_command_tests": "true"}, "available"),
     ("proxy/examples/verify_guest_oci.rs", {"guest_verifier": "true"}, "available"),
     (("proxy/examples/verify_guest_oci.rs", "proxy/src/policy/budgets.rs"),
-     {"guest_verifier": "true", "policy": "true", "policy_source": "true", "policy_tests": "true", "policy_unit_tests": "true", "cli_commands_tests": "true", "host_component_tests": "true", "component_tests": "true", "admin_api_tests": "true", "http_proxy_tests": "true", "coord_runtime_tests": "true", "host_lifecycle_tests": "true", "jobs_signals_tests": "true"}, "available"),
+     {"guest_verifier": "true", "policy": "true", "policy_source": "true", "policy_tests": "true", "policy_unit_tests": "true", "cli_commands_tests": "true", "host_component_tests": "true", "component_tests": "true", "admin_api_tests": "true", "http_proxy_tests": "true", "coord_runtime_tests": "true", "host_lifecycle_tests": "true", "jobs_signals_tests": "true", "proxy_app_tests": "true"}, "available"),
     ("proxy/src/host_execution/gateway/tests.rs", {"gateway_tests": "true"}, "available"),
     (("proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway/task_action_tests.rs"),
      {"gateway_tests": "true"}, "available"),
     (("proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway.rs"),
-     {"rust": "true", "gateway_tests": "true", "runtime_private_tests": "true", "component_tests": "true", "jobs_signals_tests": "true", "host_lifecycle_tests": "true", "coord_runtime_tests": "true", "admin_api_tests": "true", "http_proxy_tests": "true", "cli_commands_tests": "true", "host_component_tests": "true"}, "available"),
+     {"rust": "true", "gateway_tests": "true", "runtime_private_tests": "true", "component_tests": "true", "jobs_signals_tests": "true", "host_lifecycle_tests": "true", "coord_runtime_tests": "true", "admin_api_tests": "true", "http_proxy_tests": "true", "proxy_app_tests": "true", "cli_commands_tests": "true", "host_component_tests": "true"}, "available"),
     ("proxy/src/host_platform.rs", {}, "missing"),
     ("proxy/src/host_platform.rs", {}, "failing"),
 ], ids=["linux-only", "mac-only", "shared-native", "boot-component", "private-boot-tests", "flow-component", "private-trace-tests", "component-with-caller", "shared-executor",

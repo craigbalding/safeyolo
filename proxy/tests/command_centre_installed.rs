@@ -1,7 +1,7 @@
 //! Installed host Command Centre boundary: durable identity, real host inventory,
 //! authenticated lifecycle routes, and the configured live event socket.
 
-use safeyolo_http_proxy::start_proxy;
+use safeyolo_proxy_app::start_proxy;
 use std::{
     net::{Ipv4Addr, TcpListener as StdTcpListener},
     os::unix::fs::PermissionsExt,

@@ -1,7 +1,7 @@
 //! Faults at the real local Admin/Agent owners; no installed backend replay.
 use super::*;
-use safeyolo_http_proxy::start_proxy;
 use safeyolo_proxy::Config;
+use safeyolo_proxy_app::start_proxy;
 use std::{
     ffi::CString,
     io::Read,

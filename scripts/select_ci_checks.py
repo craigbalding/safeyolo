@@ -519,6 +519,7 @@ FOCUSED_COMPONENTS = {
     "coord_runtime_tests": ("safeyolo-coord-runtime", "proxy/src/coord_runtime/"),
     "host_lifecycle_tests": ("safeyolo-host-lifecycle", "proxy/src/host_lifecycle_runtime/"),
     "jobs_signals_tests": ("safeyolo-jobs-signals", "proxy/src/jobs_signals_runtime/"),
+    "proxy_app_tests": ("safeyolo-proxy-app", "proxy/src/proxy_app/"),
 }
 
 # These files are compiled only by their owning component's test targets.
@@ -709,7 +710,7 @@ def focused_native_checks(paths: list[str], head: str) -> dict[str, bool]:
         "proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway/task_action_tests.rs",
         "proxy/src/project/reconciliation.rs", "proxy/src/project/contributions.rs",
     }
-    if production_changed.intersection({"safeyolo-observations", "safeyolo-traffic-view", "safeyolo-credentials", "safeyolo-tls-identity", "safeyolo-host-platform", "safeyolo-admin-api", "safeyolo-http-proxy", "safeyolo-coord-runtime", "safeyolo-host-lifecycle", "safeyolo-jobs-signals"}) or any(path in RUNTIME_PRIVATE_TEST_INPUTS or path == "proxy/src/policy/contracts.rs" or
+    if production_changed.intersection({"safeyolo-observations", "safeyolo-traffic-view", "safeyolo-credentials", "safeyolo-tls-identity", "safeyolo-host-platform", "safeyolo-admin-api", "safeyolo-http-proxy", "safeyolo-proxy-app", "safeyolo-coord-runtime", "safeyolo-host-lifecycle", "safeyolo-jobs-signals"}) or any(path in RUNTIME_PRIVATE_TEST_INPUTS or path == "proxy/src/policy/contracts.rs" or
            (path.startswith("proxy/src/") and path not in separately_tested_paths
             and not private_component_test(path)
             and not path.startswith((*component_paths, "proxy/src/bin/")))
@@ -2009,14 +2010,14 @@ def focused_runtime_steps() -> list[dict]:
                'retention-days': 7}}])
     names = {"inspection_tests": "inspection", "audit_tests": "audit", "archive_tests": "guest archive",
              "boot_tests": "boot", "flow_tests": "flow store", "trace_tests": "request trace", "client_tests": "Coord client",
-             "dispatch_component_tests": "Dispatch", "observations_tests": "observations", "traffic_view_tests": "traffic view", "credentials_tests": "credentials", "tls_identity_tests": "TLS identity", "host_platform_tests": "host platform", "admin_api_tests": "admin API", "http_proxy_tests": "HTTP proxy", "coord_runtime_tests": "Coord runtime", "host_lifecycle_tests": "host lifecycle", "jobs_signals_tests": "jobs and signals"}
+             "dispatch_component_tests": "Dispatch", "observations_tests": "observations", "traffic_view_tests": "traffic view", "credentials_tests": "credentials", "tls_identity_tests": "TLS identity", "host_platform_tests": "host platform", "admin_api_tests": "admin API", "http_proxy_tests": "HTTP proxy", "coord_runtime_tests": "Coord runtime", "host_lifecycle_tests": "host lifecycle", "jobs_signals_tests": "jobs and signals", "proxy_app_tests": "proxy app"}
     for flag, name in names.items():
         guard = f"needs.native-changes.outputs.{flag} == 'true'"
         if flag == "client_tests":
             guard += " && needs.native-changes.outputs.coord_tests != 'true'"
         test_target = " --lib" if flag == "dispatch_component_tests" else ""
         steps.append({"name": f"Test the affected {name} component", "if": guard,
-                      "run": "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p " + FOCUSED_COMPONENTS[flag][0] + {"observations_tests": " --no-deps", "traffic_view_tests": " --no-deps", "credentials_tests": " --no-deps", "tls_identity_tests": " --no-deps", "host_platform_tests": " --no-deps", "admin_api_tests": " --no-deps", "http_proxy_tests": " --no-deps", "coord_runtime_tests": " --no-deps", "host_lifecycle_tests": " --no-deps", "jobs_signals_tests": " --no-deps"}.get(flag, "") + " --all-targets -- -D warnings\n"
+                      "run": "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p " + FOCUSED_COMPONENTS[flag][0] + {"observations_tests": " --no-deps", "traffic_view_tests": " --no-deps", "credentials_tests": " --no-deps", "tls_identity_tests": " --no-deps", "host_platform_tests": " --no-deps", "admin_api_tests": " --no-deps", "http_proxy_tests": " --no-deps", "coord_runtime_tests": " --no-deps", "host_lifecycle_tests": " --no-deps", "jobs_signals_tests": " --no-deps", "proxy_app_tests": " --no-deps"}.get(flag, "") + " --all-targets -- -D warnings\n"
                              "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p " + FOCUSED_COMPONENTS[flag][0] + test_target + "\n"})
     for name, flag, packages, guard in (
         ("operator CLI", "operator_cli_component_tests", "safeyolo-operator-cli -p safeyolo-operator-output", ""),
@@ -2596,6 +2597,7 @@ def check_changed_lock_roots(before: dict, after: dict, base: str, head: str, pa
         "safeyolo-coord-runtime": "proxy/src/coord_runtime/Cargo.toml",
         "safeyolo-host-lifecycle": "proxy/src/host_lifecycle_runtime/Cargo.toml",
         "safeyolo-jobs-signals": "proxy/src/jobs_signals_runtime/Cargo.toml",
+        "safeyolo-proxy-app": "proxy/src/proxy_app/Cargo.toml",
         "safeyolo-cli-commands": "proxy/src/cli_commands/Cargo.toml",
     }
     for name in before.keys() ^ after.keys():
@@ -2804,12 +2806,12 @@ def classify_native_inputs(paths: list[str], base: str, head: str, event: str) -
             changed_dependencies = changed_proxy_dependencies(base, head, event, paths)
         except (ValueError, KeyError, TypeError) as error:
             raise ValueError(f"invalid Cargo dependency comparison: {error}") from error
-        for flag in ("cli_commands_tests", "host_component_tests", "observations_tests", "traffic_view_tests", "credentials_tests", "tls_identity_tests", "host_platform_tests", "admin_api_tests", "http_proxy_tests", "coord_runtime_tests", "host_lifecycle_tests", "jobs_signals_tests"):
+        for flag in ("cli_commands_tests", "host_component_tests", "observations_tests", "traffic_view_tests", "credentials_tests", "tls_identity_tests", "host_platform_tests", "admin_api_tests", "http_proxy_tests", "coord_runtime_tests", "host_lifecycle_tests", "jobs_signals_tests", "proxy_app_tests"):
             if FOCUSED_COMPONENTS[flag][0] in changed_dependencies:
                 workflow_checks.update({flag: True, "component_tests": True})
         if (not changed_dependencies or (
             "safeyolo-proxy-runtime" in changed_dependencies
-            and set(changed_dependencies) <= {"safeyolo-proxy", "safeyolo-proxy-runtime", "safeyolo-coord-runtime", "safeyolo-host-lifecycle", "safeyolo-jobs-signals", "safeyolo-cli-commands", "safeyolo-host", "safeyolo-observations", "safeyolo-traffic-view", "safeyolo-credentials", "safeyolo-tls-identity", "safeyolo-host-platform", "safeyolo-admin-api", "safeyolo-http-proxy"}
+            and set(changed_dependencies) <= {"safeyolo-proxy", "safeyolo-proxy-runtime", "safeyolo-coord-runtime", "safeyolo-host-lifecycle", "safeyolo-jobs-signals", "safeyolo-cli-commands", "safeyolo-host", "safeyolo-observations", "safeyolo-traffic-view", "safeyolo-credentials", "safeyolo-tls-identity", "safeyolo-host-platform", "safeyolo-admin-api", "safeyolo-http-proxy", "safeyolo-proxy-app"}
         )):
             native_paths.remove("proxy/Cargo.lock")
             if changed_dependencies:

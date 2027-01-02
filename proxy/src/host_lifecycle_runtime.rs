@@ -46,9 +46,8 @@ pub mod subscription_login;
 #[doc(hidden)]
 pub mod vm_incidents;
 
-use std::{path::Path, path::PathBuf, sync::Arc};
+use std::{path::Path, sync::Arc};
 
-use safeyolo_jobs_signals::{JobsSignalsApprovalOutcomes, JobsSignalsLifecycle};
 use safeyolo_proxy::{
     Error, Runtime, RuntimeState,
     approvals::{
@@ -56,6 +55,7 @@ use safeyolo_proxy::{
         network_action::Decision,
         outcome_port::{
             ApprovalOutcomePort, DelegationReviewer, OperatorActionKind, RoomParticipantView,
+            RuntimeApprovalOutcomes,
         },
         pending::Record,
     },
@@ -74,72 +74,20 @@ pub fn recover_guest_probe(
     host_lifecycle::recover_guest_probe(root, name, timeout)
 }
 
-/// Production [`ProxyLifecycle`] layering scheduled worker lifecycle and
-/// desktop presentation cleanup above `safeyolo_jobs_signals::JobsSignalsLifecycle`.
-/// `safeyolo-coord-runtime` wraps this implementation to add Coord work
-/// recovery, federation, and outbox delivery.
+/// Production [`ProxyLifecycle`] owning scheduled worker lifecycle and desktop
+/// presentation cleanup.
 #[derive(Default)]
 pub struct HostProxyLifecycle {
-    inner: JobsSignalsLifecycle,
     lifecycle_follow: host_lifecycle::scheduled::Follow,
 }
 
 impl ProxyLifecycle for HostProxyLifecycle {
-    fn recover_work(&self, state: &RuntimeState) {
-        self.inner.recover_work(state);
-    }
-
-    fn start_background(&mut self, state: &RuntimeState) -> Result<(), Error> {
-        self.inner.start_background(state)
-    }
-
-    fn reconcile_catalogues(&self, state: &RuntimeState) -> Result<bool, Error> {
-        self.inner.reconcile_catalogues(state)
-    }
-
-    fn poll_feeds(&mut self, root: PathBuf) -> LifecycleFuture<'_> {
-        self.inner.poll_feeds(root)
-    }
-
-    fn reset_feed_refresh(&mut self) {
-        self.inner.reset_feed_refresh();
-    }
-
-    fn poll_signals(
-        &mut self,
-        root: PathBuf,
-        state: RuntimeState,
-        ingress_status: Value,
-    ) -> LifecycleFuture<'_> {
-        self.inner.poll_signals(root, state, ingress_status)
-    }
-
     fn poll_scheduled(&mut self, state: RuntimeState) -> LifecycleFuture<'_> {
         Box::pin(async move {
-            if let Err(error) = self.lifecycle_follow.poll(state.clone()).await {
+            if let Err(error) = self.lifecycle_follow.poll(state).await {
                 eprintln!("Worker lifecycle: {error}");
             }
-            self.inner.poll_scheduled(state).await;
         })
-    }
-
-    fn reset_signal_follow(&mut self) {
-        self.inner.reset_signal_follow();
-    }
-
-    fn stop_federation(&mut self) {
-        self.inner.stop_federation();
-    }
-
-    fn cleanup_job_templates(
-        &mut self,
-        native_config_path: Option<PathBuf>,
-    ) -> LifecycleFuture<'_> {
-        self.inner.cleanup_job_templates(native_config_path)
-    }
-
-    fn stop_coord_delivery(&mut self) -> LifecycleFuture<'_> {
-        self.inner.stop_coord_delivery()
     }
 
     fn shutdown_presentations(&mut self) -> LifecycleFuture<'_> {
@@ -159,32 +107,32 @@ pub fn default_lifecycle() -> Box<dyn ProxyLifecycle> {
 }
 
 /// Production [`ApprovalOutcomePort`] layering operator-action and desktop
-/// presentation inspection/execution above `JobsSignalsApprovalOutcomes`.
+/// presentation inspection/execution above `RuntimeApprovalOutcomes`.
 pub struct HostApprovalOutcomes;
 
 impl ApprovalOutcomePort for HostApprovalOutcomes {
     fn host_operation_revision(&self, policy: &Policy, action: &Value) -> Option<String> {
-        JobsSignalsApprovalOutcomes.host_operation_revision(policy, action)
+        RuntimeApprovalOutcomes.host_operation_revision(policy, action)
     }
 
     fn signal_response_revision(&self, policy: &Policy, action: &Value) -> Option<String> {
-        JobsSignalsApprovalOutcomes.signal_response_revision(policy, action)
+        RuntimeApprovalOutcomes.signal_response_revision(policy, action)
     }
 
     fn coord_collaboration_revision(&self, policy: &Policy, action: &Value) -> Option<String> {
-        JobsSignalsApprovalOutcomes.coord_collaboration_revision(policy, action)
+        RuntimeApprovalOutcomes.coord_collaboration_revision(policy, action)
     }
 
     fn coord_access_room_basis(&self, policy: &Policy, room_id: &str) -> Option<Value> {
-        JobsSignalsApprovalOutcomes.coord_access_room_basis(policy, room_id)
+        RuntimeApprovalOutcomes.coord_access_room_basis(policy, room_id)
     }
 
     fn classify_operator_action(&self, action_id: &Value) -> OperatorActionKind {
-        JobsSignalsApprovalOutcomes.classify_operator_action(action_id)
+        RuntimeApprovalOutcomes.classify_operator_action(action_id)
     }
 
     fn diagnostic_lifetime_authority(&self, action: &Value) -> Value {
-        JobsSignalsApprovalOutcomes.diagnostic_lifetime_authority(action)
+        RuntimeApprovalOutcomes.diagnostic_lifetime_authority(action)
     }
 
     fn operator_action_remaining_calls(
@@ -192,11 +140,11 @@ impl ApprovalOutcomePort for HostApprovalOutcomes {
         action: &Value,
         diagnostic_calls: u32,
     ) -> Option<u32> {
-        JobsSignalsApprovalOutcomes.operator_action_remaining_calls(action, diagnostic_calls)
+        RuntimeApprovalOutcomes.operator_action_remaining_calls(action, diagnostic_calls)
     }
 
     fn operator_action_agent_result(&self, result: &Value) -> Value {
-        JobsSignalsApprovalOutcomes.operator_action_agent_result(result)
+        RuntimeApprovalOutcomes.operator_action_agent_result(result)
     }
 
     fn operator_action_preview(
@@ -213,11 +161,11 @@ impl ApprovalOutcomePort for HostApprovalOutcomes {
         policy: &Policy,
         room_id: &str,
     ) -> Option<Vec<RoomParticipantView>> {
-        JobsSignalsApprovalOutcomes.coord_room_participants(policy, room_id)
+        RuntimeApprovalOutcomes.coord_room_participants(policy, room_id)
     }
 
     fn peer_support_instance_id(&self, identity_root: &Path) -> Option<String> {
-        JobsSignalsApprovalOutcomes.peer_support_instance_id(identity_root)
+        RuntimeApprovalOutcomes.peer_support_instance_id(identity_root)
     }
 
     fn operator_action_configuration_current(&self, state: &RuntimeState, action: &Value) -> bool {
@@ -230,11 +178,11 @@ impl ApprovalOutcomePort for HostApprovalOutcomes {
         policy: &Policy,
         action: &Value,
     ) -> bool {
-        JobsSignalsApprovalOutcomes.host_operation_principal_current(runtime, policy, action)
+        RuntimeApprovalOutcomes.host_operation_principal_current(runtime, policy, action)
     }
 
     fn coord_access_issued_effective(&self, policy: &Policy, grant: &IssuedAccess) -> bool {
-        JobsSignalsApprovalOutcomes.coord_access_issued_effective(policy, grant)
+        RuntimeApprovalOutcomes.coord_access_issued_effective(policy, grant)
     }
 
     fn desktop_presentation_source_state(
@@ -254,7 +202,7 @@ impl ApprovalOutcomePort for HostApprovalOutcomes {
         policy: &Policy,
         room_id: &str,
     ) -> ApprovalResult<Vec<String>> {
-        JobsSignalsApprovalOutcomes.coord_collaboration_active_participants(policy, room_id)
+        RuntimeApprovalOutcomes.coord_collaboration_active_participants(policy, room_id)
     }
 
     fn resolve_signal_response(
@@ -265,7 +213,7 @@ impl ApprovalOutcomePort for HostApprovalOutcomes {
         decision: Decision,
         delegated: bool,
     ) -> ApprovalResult<(u16, Value)> {
-        JobsSignalsApprovalOutcomes.resolve_signal_response(state, writer, id, decision, delegated)
+        RuntimeApprovalOutcomes.resolve_signal_response(state, writer, id, decision, delegated)
     }
 
     fn resolve_operator_action(
@@ -298,11 +246,11 @@ impl ApprovalOutcomePort for HostApprovalOutcomes {
         policy: &Policy,
         action: &Value,
     ) -> ApprovalResult<()> {
-        JobsSignalsApprovalOutcomes.verify_host_operation_principal(state, policy, action)
+        RuntimeApprovalOutcomes.verify_host_operation_principal(state, policy, action)
     }
 
     fn prepare_coord_collaboration(&self, policy: &Policy, record: &Record) -> ApprovalResult<()> {
-        JobsSignalsApprovalOutcomes.prepare_coord_collaboration(policy, record)
+        RuntimeApprovalOutcomes.prepare_coord_collaboration(policy, record)
     }
 
     fn prepare_coord_membership(
@@ -312,7 +260,7 @@ impl ApprovalOutcomePort for HostApprovalOutcomes {
         record: &Record,
         issued: &IssuedAccess,
     ) -> ApprovalResult<IssuedAccess> {
-        JobsSignalsApprovalOutcomes.prepare_coord_membership(policy, saved, record, issued)
+        RuntimeApprovalOutcomes.prepare_coord_membership(policy, saved, record, issued)
     }
 
     fn revoke_collaboration_identity(
@@ -320,15 +268,15 @@ impl ApprovalOutcomePort for HostApprovalOutcomes {
         data_dir: &Path,
         agent_id: &str,
     ) -> std::result::Result<(), Error> {
-        JobsSignalsApprovalOutcomes.revoke_collaboration_identity(data_dir, agent_id)
+        RuntimeApprovalOutcomes.revoke_collaboration_identity(data_dir, agent_id)
     }
 
     fn mark_operator_action_interrupted(&self, result: &mut Value) {
-        JobsSignalsApprovalOutcomes.mark_operator_action_interrupted(result);
+        RuntimeApprovalOutcomes.mark_operator_action_interrupted(result);
     }
 
     fn project_retains_review(&self, policy: &Policy, record: &Record) -> bool {
-        JobsSignalsApprovalOutcomes.project_retains_review(policy, record)
+        RuntimeApprovalOutcomes.project_retains_review(policy, record)
     }
 
     fn operator_action_configuration_revision_current(
@@ -336,7 +284,7 @@ impl ApprovalOutcomePort for HostApprovalOutcomes {
         policy: &Policy,
         action: &Value,
     ) -> ApprovalResult<bool> {
-        JobsSignalsApprovalOutcomes.operator_action_configuration_revision_current(policy, action)
+        RuntimeApprovalOutcomes.operator_action_configuration_revision_current(policy, action)
     }
 }
 

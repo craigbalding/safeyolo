@@ -2,7 +2,7 @@
 //! The bearer and policy values are synthetic; responses are observed over the
 //! bound admin TCP listener and the event stream is a real WebSocket upgrade.
 
-use safeyolo_http_proxy::start_proxy;
+use safeyolo_proxy_app::start_proxy;
 use std::{
     net::Ipv4Addr,
     os::unix::fs::PermissionsExt,

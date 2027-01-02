@@ -54,7 +54,7 @@ zeroize.workspace = true
 [dev-dependencies]
 safeyolo-proxy-runtime = { workspace = true, features = ["runtime-tests"] }
 safeyolo-admin-api.workspace = true
-safeyolo-http-proxy.workspace = true
+safeyolo-proxy-app.workspace = true
 safeyolo-traffic-view = { workspace = true, features = ["runtime-tests"] }
 safeyolo-observations = { workspace = true, features = ["runtime-tests"] }
 flate2.workspace = true

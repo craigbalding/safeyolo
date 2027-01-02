@@ -2,12 +2,12 @@
 //! an owned disposable daemon, authenticated HTTPS endpoint and private inputs.
 //! This test does not provision a daemon or establish nested sandbox isolation.
 
-use safeyolo_http_proxy::start_proxy;
 use safeyolo_proxy::{
     Config, Proxy,
     credentials::{Credential, Secret},
     grants::{Grant, GrantScope},
 };
+use safeyolo_proxy_app::start_proxy;
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},

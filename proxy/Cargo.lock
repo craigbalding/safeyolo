@@ -2723,8 +2723,8 @@ dependencies = [
  "safeyolo-coord-runtime",
  "safeyolo-host",
  "safeyolo-host-lifecycle",
- "safeyolo-http-proxy",
  "safeyolo-operator-output",
+ "safeyolo-proxy-app",
  "safeyolo-proxy-runtime",
  "serde",
  "serde_json",
@@ -2812,11 +2812,11 @@ dependencies = [
  "safeyolo-host-executor",
  "safeyolo-host-lifecycle",
  "safeyolo-host-platform",
- "safeyolo-http-proxy",
  "safeyolo-jobs-signals",
  "safeyolo-observations",
  "safeyolo-policy",
  "safeyolo-project",
+ "safeyolo-proxy-app",
  "safeyolo-proxy-runtime",
  "safeyolo-python-json",
  "safeyolo-records",
@@ -2953,7 +2953,7 @@ dependencies = [
  "safeyolo-coord-runtime",
  "safeyolo-guest-archive",
  "safeyolo-host-lifecycle",
- "safeyolo-http-proxy",
+ "safeyolo-proxy-app",
  "safeyolo-proxy-runtime",
  "safeyolo-request-trace",
  "serde",
@@ -3130,8 +3130,8 @@ dependencies = [
  "rustls",
  "safeyolo-coord-client",
  "safeyolo-host-executor",
- "safeyolo-http-proxy",
  "safeyolo-observations",
+ "safeyolo-proxy-app",
  "safeyolo-proxy-runtime",
  "safeyolo-traffic-view",
  "serde",
@@ -3255,9 +3255,9 @@ dependencies = [
  "safeyolo-guest-archive",
  "safeyolo-host",
  "safeyolo-host-lifecycle",
- "safeyolo-http-proxy",
  "safeyolo-jobs-signals",
  "safeyolo-operator-output",
+ "safeyolo-proxy-app",
  "safeyolo-proxy-runtime",
  "safeyolo-request-trace",
  "serde_json",
@@ -3271,6 +3271,19 @@ dependencies = [
  "tungstenite",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "safeyolo-proxy-app"
+version = "0.1.0"
+dependencies = [
+ "safeyolo-admin-api",
+ "safeyolo-coord-runtime",
+ "safeyolo-host-lifecycle",
+ "safeyolo-http-proxy",
+ "safeyolo-jobs-signals",
+ "safeyolo-proxy-runtime",
+ "serde_json",
 ]
 
 [[package]]
@@ -3318,7 +3331,6 @@ dependencies = [
  "safeyolo-host-executor",
  "safeyolo-host-lifecycle",
  "safeyolo-host-platform",
- "safeyolo-http-proxy",
  "safeyolo-inspection",
  "safeyolo-jobs-signals",
  "safeyolo-observations",
@@ -3326,6 +3338,7 @@ dependencies = [
  "safeyolo-operator-output",
  "safeyolo-policy",
  "safeyolo-project",
+ "safeyolo-proxy-app",
  "safeyolo-python-json",
  "safeyolo-records",
  "safeyolo-request-trace",

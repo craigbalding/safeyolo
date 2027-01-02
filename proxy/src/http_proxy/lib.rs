@@ -10,16 +10,35 @@ pub mod provider_stream;
 #[doc(hidden)]
 pub mod request_headers;
 
-/// Start the proxy with the HTTP data plane, authenticated admin routes, and domain ports.
-pub async fn start_proxy(config: Config) -> Result<safeyolo_proxy::Proxy, Error> {
+/// Return the HTTP data-plane request handler for composition in `safeyolo-proxy-app`.
+pub fn handler() -> std::sync::Arc<dyn http_support::HttpHandler> {
+    http::handler()
+}
+
+/// Temporary test-only proxy starter avoiding a dev-dependency cycle with
+/// `safeyolo-proxy-app` until `http_proxy`'s full-stack tests move out in Wave 4.
+#[cfg(test)]
+pub(crate) async fn start_proxy(config: Config) -> Result<safeyolo_proxy::Proxy, Error> {
     let coord = safeyolo_coord_runtime::coord(&config);
+    let lifecycle = Box::new(safeyolo_proxy::proxy_lifecycle::CompositeLifecycle::new(
+        vec![
+            safeyolo_coord_runtime::default_lifecycle(),
+            safeyolo_host_lifecycle::default_lifecycle(),
+            safeyolo_jobs_signals::default_lifecycle(),
+        ],
+    ));
+    let outcomes = Arc::new(
+        safeyolo_proxy::approvals::outcome_port::CompositeApprovalOutcomes::new()
+            .with_signals(safeyolo_jobs_signals::default_outcomes())
+            .with_operator_actions(safeyolo_host_lifecycle::default_outcomes()),
+    );
     safeyolo_proxy::Proxy::start_with_ports(
         config,
         safeyolo_admin_api::route,
         http::handler(),
         coord,
-        safeyolo_coord_runtime::default_lifecycle(),
-        safeyolo_host_lifecycle::default_outcomes(),
+        lifecycle,
+        outcomes,
         safeyolo_jobs_signals::default_jobs(),
     )
     .await

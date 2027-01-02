@@ -413,6 +413,223 @@ impl ApprovalOutcomePort for RuntimeApprovalOutcomes {
     }
 }
 
+/// Flat [`ApprovalOutcomePort`] composite routing each domain hook to its
+/// explicit owner slot, falling back to `base` (defaulting to
+/// [`RuntimeApprovalOutcomes`]) when a slot is unset.
+pub struct CompositeApprovalOutcomes {
+    base: Arc<dyn ApprovalOutcomePort>,
+    signals: Option<Arc<dyn ApprovalOutcomePort>>,
+    operator_actions: Option<Arc<dyn ApprovalOutcomePort>>,
+}
+
+impl Default for CompositeApprovalOutcomes {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CompositeApprovalOutcomes {
+    pub fn new() -> Self {
+        Self {
+            base: Arc::new(RuntimeApprovalOutcomes),
+            signals: None,
+            operator_actions: None,
+        }
+    }
+
+    pub fn with_signals(mut self, signals: Arc<dyn ApprovalOutcomePort>) -> Self {
+        self.signals = Some(signals);
+        self
+    }
+
+    pub fn with_operator_actions(mut self, operator_actions: Arc<dyn ApprovalOutcomePort>) -> Self {
+        self.operator_actions = Some(operator_actions);
+        self
+    }
+
+    fn signals_port(&self) -> &dyn ApprovalOutcomePort {
+        self.signals.as_deref().unwrap_or(&*self.base)
+    }
+
+    fn operator_actions_port(&self) -> &dyn ApprovalOutcomePort {
+        self.operator_actions.as_deref().unwrap_or(&*self.base)
+    }
+}
+
+impl ApprovalOutcomePort for CompositeApprovalOutcomes {
+    fn host_operation_revision(&self, policy: &Policy, action: &Value) -> Option<String> {
+        self.base.host_operation_revision(policy, action)
+    }
+
+    fn signal_response_revision(&self, policy: &Policy, action: &Value) -> Option<String> {
+        self.signals_port().signal_response_revision(policy, action)
+    }
+
+    fn coord_collaboration_revision(&self, policy: &Policy, action: &Value) -> Option<String> {
+        self.base.coord_collaboration_revision(policy, action)
+    }
+
+    fn coord_access_room_basis(&self, policy: &Policy, room_id: &str) -> Option<Value> {
+        self.base.coord_access_room_basis(policy, room_id)
+    }
+
+    fn classify_operator_action(&self, action_id: &Value) -> OperatorActionKind {
+        self.base.classify_operator_action(action_id)
+    }
+
+    fn diagnostic_lifetime_authority(&self, action: &Value) -> Value {
+        self.base.diagnostic_lifetime_authority(action)
+    }
+
+    fn operator_action_remaining_calls(
+        &self,
+        action: &Value,
+        diagnostic_calls: u32,
+    ) -> Option<u32> {
+        self.base
+            .operator_action_remaining_calls(action, diagnostic_calls)
+    }
+
+    fn operator_action_agent_result(&self, result: &Value) -> Value {
+        self.base.operator_action_agent_result(result)
+    }
+
+    fn operator_action_preview(
+        &self,
+        state: &RuntimeState,
+        record: &Record,
+        operator_detail: bool,
+    ) -> Option<Value> {
+        self.operator_actions_port()
+            .operator_action_preview(state, record, operator_detail)
+    }
+
+    fn coord_room_participants(
+        &self,
+        policy: &Policy,
+        room_id: &str,
+    ) -> Option<Vec<RoomParticipantView>> {
+        self.base.coord_room_participants(policy, room_id)
+    }
+
+    fn peer_support_instance_id(&self, identity_root: &Path) -> Option<String> {
+        self.base.peer_support_instance_id(identity_root)
+    }
+
+    fn operator_action_configuration_current(&self, state: &RuntimeState, action: &Value) -> bool {
+        self.operator_actions_port()
+            .operator_action_configuration_current(state, action)
+    }
+
+    fn host_operation_principal_current(
+        &self,
+        runtime: &Runtime,
+        policy: &Policy,
+        action: &Value,
+    ) -> bool {
+        self.base
+            .host_operation_principal_current(runtime, policy, action)
+    }
+
+    fn coord_access_issued_effective(&self, policy: &Policy, grant: &IssuedAccess) -> bool {
+        self.base.coord_access_issued_effective(policy, grant)
+    }
+
+    fn desktop_presentation_source_state(
+        &self,
+        state: &RuntimeState,
+        action: &Value,
+        approval_id: &str,
+    ) -> Option<(bool, Option<String>)> {
+        self.operator_actions_port()
+            .desktop_presentation_source_state(state, action, approval_id)
+    }
+
+    fn coord_collaboration_active_participants(
+        &self,
+        policy: &Policy,
+        room_id: &str,
+    ) -> Result<Vec<String>> {
+        self.base
+            .coord_collaboration_active_participants(policy, room_id)
+    }
+
+    fn resolve_signal_response(
+        &self,
+        state: &RuntimeState,
+        writer: &Writer,
+        id: &str,
+        decision: Decision,
+        delegated: bool,
+    ) -> Result<(u16, Value)> {
+        self.signals_port()
+            .resolve_signal_response(state, writer, id, decision, delegated)
+    }
+
+    fn resolve_operator_action(
+        &self,
+        state: &RuntimeState,
+        writer: &Writer,
+        id: &str,
+        decision: Decision,
+        option: Option<&str>,
+        reviewer: Option<&DelegationReviewer>,
+    ) -> Result<(u16, Value)> {
+        self.operator_actions_port()
+            .resolve_operator_action(state, writer, id, decision, option, reviewer)
+    }
+
+    fn verify_host_operation_principal(
+        &self,
+        state: &RuntimeState,
+        policy: &Policy,
+        action: &Value,
+    ) -> Result<()> {
+        self.base
+            .verify_host_operation_principal(state, policy, action)
+    }
+
+    fn prepare_coord_collaboration(&self, policy: &Policy, record: &Record) -> Result<()> {
+        self.base.prepare_coord_collaboration(policy, record)
+    }
+
+    fn prepare_coord_membership(
+        &self,
+        policy: &Policy,
+        saved: &Policy,
+        record: &Record,
+        issued: &IssuedAccess,
+    ) -> Result<IssuedAccess> {
+        self.base
+            .prepare_coord_membership(policy, saved, record, issued)
+    }
+
+    fn revoke_collaboration_identity(
+        &self,
+        data_dir: &Path,
+        agent_id: &str,
+    ) -> std::result::Result<(), crate::Error> {
+        self.base.revoke_collaboration_identity(data_dir, agent_id)
+    }
+
+    fn mark_operator_action_interrupted(&self, result: &mut Value) {
+        self.base.mark_operator_action_interrupted(result);
+    }
+
+    fn project_retains_review(&self, policy: &Policy, record: &Record) -> bool {
+        self.base.project_retains_review(policy, record)
+    }
+
+    fn operator_action_configuration_revision_current(
+        &self,
+        policy: &Policy,
+        action: &Value,
+    ) -> Result<bool> {
+        self.base
+            .operator_action_configuration_revision_current(policy, action)
+    }
+}
+
 /// Construct the default production [`ApprovalOutcomePort`] implementation.
 pub fn default_outcomes() -> Arc<dyn ApprovalOutcomePort> {
     Arc::new(RuntimeApprovalOutcomes)
@@ -843,5 +1060,305 @@ mod tests {
         assert_eq!(back_remote.principal_id, "principal-remote");
         assert_eq!(back_remote.display_name, "Alice Remote");
         assert_eq!(back_remote.epoch, 42);
+    }
+
+    #[tokio::test]
+    async fn composite_approval_outcomes_routes_explicit_slots_and_fails_closed() {
+        struct OperatorActionStub {
+            previews: AtomicUsize,
+            configs: AtomicUsize,
+            sources: AtomicUsize,
+            resolves: AtomicUsize,
+        }
+
+        impl ApprovalOutcomePort for OperatorActionStub {
+            fn host_operation_revision(&self, _policy: &Policy, _action: &Value) -> Option<String> {
+                panic!("host_operation_revision must not route to operator_actions slot")
+            }
+            fn signal_response_revision(
+                &self,
+                _policy: &Policy,
+                _action: &Value,
+            ) -> Option<String> {
+                panic!("signal_response_revision must not route to operator_actions slot")
+            }
+            fn coord_collaboration_revision(
+                &self,
+                _policy: &Policy,
+                _action: &Value,
+            ) -> Option<String> {
+                panic!("coord_collaboration_revision must not route to operator_actions slot")
+            }
+            fn coord_access_room_basis(&self, _policy: &Policy, _room_id: &str) -> Option<Value> {
+                panic!("coord_access_room_basis must not route to operator_actions slot")
+            }
+            fn classify_operator_action(&self, _action_id: &Value) -> OperatorActionKind {
+                panic!("classify_operator_action must not route to operator_actions slot")
+            }
+            fn diagnostic_lifetime_authority(&self, _action: &Value) -> Value {
+                panic!("diagnostic_lifetime_authority must not route to operator_actions slot")
+            }
+            fn operator_action_remaining_calls(
+                &self,
+                _action: &Value,
+                _diagnostic_calls: u32,
+            ) -> Option<u32> {
+                panic!("operator_action_remaining_calls must not route to operator_actions slot")
+            }
+            fn operator_action_agent_result(&self, _result: &Value) -> Value {
+                panic!("operator_action_agent_result must not route to operator_actions slot")
+            }
+            fn operator_action_preview(
+                &self,
+                _state: &RuntimeState,
+                _record: &Record,
+                _operator_detail: bool,
+            ) -> Option<Value> {
+                self.previews.fetch_add(1, Ordering::SeqCst);
+                Some(json!({"preview": "stub"}))
+            }
+            fn coord_room_participants(
+                &self,
+                _policy: &Policy,
+                _room_id: &str,
+            ) -> Option<Vec<RoomParticipantView>> {
+                panic!("coord_room_participants must not route to operator_actions slot")
+            }
+            fn peer_support_instance_id(&self, _identity_root: &Path) -> Option<String> {
+                panic!("peer_support_instance_id must not route to operator_actions slot")
+            }
+            fn operator_action_configuration_current(
+                &self,
+                _state: &RuntimeState,
+                _action: &Value,
+            ) -> bool {
+                self.configs.fetch_add(1, Ordering::SeqCst);
+                true
+            }
+            fn host_operation_principal_current(
+                &self,
+                _runtime: &Runtime,
+                _policy: &Policy,
+                _action: &Value,
+            ) -> bool {
+                panic!("host_operation_principal_current must not route to operator_actions slot")
+            }
+            fn coord_access_issued_effective(
+                &self,
+                _policy: &Policy,
+                _grant: &IssuedAccess,
+            ) -> bool {
+                panic!("coord_access_issued_effective must not route to operator_actions slot")
+            }
+            fn desktop_presentation_source_state(
+                &self,
+                _state: &RuntimeState,
+                _action: &Value,
+                _approval_id: &str,
+            ) -> Option<(bool, Option<String>)> {
+                self.sources.fetch_add(1, Ordering::SeqCst);
+                Some((true, Some("live".into())))
+            }
+            fn coord_collaboration_active_participants(
+                &self,
+                _policy: &Policy,
+                _room_id: &str,
+            ) -> Result<Vec<String>> {
+                panic!(
+                    "coord_collaboration_active_participants must not route to operator_actions slot"
+                )
+            }
+            fn resolve_signal_response(
+                &self,
+                _state: &RuntimeState,
+                _writer: &Writer,
+                _id: &str,
+                _decision: Decision,
+                _delegated: bool,
+            ) -> Result<(u16, Value)> {
+                panic!("resolve_signal_response must not route to operator_actions slot")
+            }
+            fn resolve_operator_action(
+                &self,
+                _state: &RuntimeState,
+                _writer: &Writer,
+                id: &str,
+                _decision: Decision,
+                _option: Option<&str>,
+                _reviewer: Option<&DelegationReviewer>,
+            ) -> Result<(u16, Value)> {
+                self.resolves.fetch_add(1, Ordering::SeqCst);
+                Ok((200, json!({"approval_id": id, "operator_stub": true})))
+            }
+            fn verify_host_operation_principal(
+                &self,
+                _state: &RuntimeState,
+                _policy: &Policy,
+                _action: &Value,
+            ) -> Result<()> {
+                panic!("verify_host_operation_principal must not route to operator_actions slot")
+            }
+            fn prepare_coord_collaboration(
+                &self,
+                _policy: &Policy,
+                _record: &Record,
+            ) -> Result<()> {
+                panic!("prepare_coord_collaboration must not route to operator_actions slot")
+            }
+            fn prepare_coord_membership(
+                &self,
+                _policy: &Policy,
+                _saved: &Policy,
+                _record: &Record,
+                _issued: &IssuedAccess,
+            ) -> Result<IssuedAccess> {
+                panic!("prepare_coord_membership must not route to operator_actions slot")
+            }
+            fn revoke_collaboration_identity(
+                &self,
+                _data_dir: &Path,
+                _agent_id: &str,
+            ) -> std::result::Result<(), crate::Error> {
+                panic!("revoke_collaboration_identity must not route to operator_actions slot")
+            }
+            fn mark_operator_action_interrupted(&self, _result: &mut Value) {
+                panic!("mark_operator_action_interrupted must not route to operator_actions slot")
+            }
+            fn project_retains_review(&self, _policy: &Policy, _record: &Record) -> bool {
+                panic!("project_retains_review must not route to operator_actions slot")
+            }
+            fn operator_action_configuration_revision_current(
+                &self,
+                _policy: &Policy,
+                _action: &Value,
+            ) -> Result<bool> {
+                panic!(
+                    "operator_action_configuration_revision_current must not route to operator_actions slot"
+                )
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let policy_path = dir.path().join("policy.toml");
+        std::fs::write(&policy_path, "[agents]\n").unwrap();
+        let policy = Policy::from_native_path(&policy_path).unwrap();
+        let mut config: crate::Config = serde_json::from_value(json!({
+            "native_product": true,
+            "policy_file": policy_path,
+            "data_dir": dir.path().join("data"),
+            "listeners": [],
+            "admin_port": 0,
+            "readiness_file": dir.path().join("ready"),
+            "audit_log_path": dir.path().join("audit.jsonl"),
+            "flow_store_enabled": false,
+            "circuit_breaker_enabled": false,
+        }))
+        .unwrap();
+        config.native_config_dir = Some(dir.path().to_owned());
+        let proxy = crate::Proxy::start_with_ports(
+            config,
+            crate::test_handlers::admin_router,
+            crate::test_handlers::http_handler(),
+            crate::coord_support::noop_coord(),
+            Box::new(crate::proxy_lifecycle::NoopProxyLifecycle),
+            default_outcomes(),
+            crate::jobs::default_jobs(),
+        )
+        .await
+        .unwrap();
+        let state = proxy.runtime_for_test();
+        let runtime = state.read().unwrap().clone();
+        let writer = runtime.audit().clone();
+        let record = writer
+            .approvals()
+            .submit_with(
+                crate::approvals::pending::Authority {
+                    action: json!({"kind": "operator_action", "action_id": "desktop.present"}),
+                    revision: "rev-1".into(),
+                    method: "POST".into(),
+                    scheme: "https".into(),
+                    port: None,
+                    resource_digest: "digest-1".into(),
+                    options: vec![crate::approvals::pending::OptionScope {
+                        id: "once".into(),
+                        effect: "Once".into(),
+                        session_id: None,
+                        parameters: json!({}),
+                    }],
+                    expires_at: None,
+                    credential_bindings: std::collections::BTreeMap::new(),
+                },
+                "req-comp",
+                &policy,
+                &RuntimeApprovalOutcomes,
+            )
+            .unwrap();
+
+        // Unset slots fall back fail-closed to RuntimeApprovalOutcomes.
+        let bare = CompositeApprovalOutcomes::new();
+        assert_eq!(bare.signal_response_revision(&policy, &json!({})), None);
+        assert!(
+            bare.resolve_signal_response(&state, &writer, "id", Decision::Approve, false)
+                .is_err()
+        );
+        assert_eq!(bare.operator_action_preview(&state, &record, false), None);
+        assert!(!bare.operator_action_configuration_current(&state, &json!({})));
+        assert_eq!(
+            bare.desktop_presentation_source_state(&state, &json!({}), "id"),
+            None
+        );
+        assert!(
+            bare.resolve_operator_action(&state, &writer, "id", Decision::Approve, None, None)
+                .is_err()
+        );
+
+        // Explicit slots receive only their owned methods; base methods stay on RuntimeApprovalOutcomes.
+        let signals = Arc::new(CountingOutcomes::new());
+        let operator_actions = Arc::new(OperatorActionStub {
+            previews: AtomicUsize::new(0),
+            configs: AtomicUsize::new(0),
+            sources: AtomicUsize::new(0),
+            resolves: AtomicUsize::new(0),
+        });
+        let composite = CompositeApprovalOutcomes::new()
+            .with_signals(signals.clone())
+            .with_operator_actions(operator_actions.clone());
+
+        assert_eq!(
+            composite.signal_response_revision(&policy, &json!({})),
+            Some("signal-rev-stub".into())
+        );
+        let sig_res = composite
+            .resolve_signal_response(&state, &writer, "sig-1", Decision::Approve, false)
+            .unwrap();
+        assert_eq!(sig_res.0, 200);
+        assert_eq!(signals.signal_revisions.load(Ordering::SeqCst), 1);
+        assert_eq!(signals.signal_resolves.load(Ordering::SeqCst), 1);
+
+        assert_eq!(
+            composite.operator_action_preview(&state, &record, false),
+            Some(json!({"preview": "stub"}))
+        );
+        assert!(composite.operator_action_configuration_current(&state, &json!({})));
+        assert_eq!(
+            composite.desktop_presentation_source_state(&state, &json!({}), "id"),
+            Some((true, Some("live".into())))
+        );
+        let op_res = composite
+            .resolve_operator_action(&state, &writer, "op-1", Decision::Approve, None, None)
+            .unwrap();
+        assert_eq!(op_res.0, 200);
+        assert_eq!(operator_actions.previews.load(Ordering::SeqCst), 1);
+        assert_eq!(operator_actions.configs.load(Ordering::SeqCst), 1);
+        assert_eq!(operator_actions.sources.load(Ordering::SeqCst), 1);
+        assert_eq!(operator_actions.resolves.load(Ordering::SeqCst), 1);
+
+        // Non-slot method routes to RuntimeApprovalOutcomes (not operator_actions stub, which would panic).
+        assert_eq!(
+            composite.classify_operator_action(&json!("desktop.present")),
+            OperatorActionKind::DesktopPresent
+        );
+
+        proxy.shutdown().await;
     }
 }

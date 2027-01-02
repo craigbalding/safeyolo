@@ -44,7 +44,7 @@ russh.workspace = true
 
 [dev-dependencies]
 safeyolo-proxy-runtime = { workspace = true, features = ["runtime-tests"] }
-safeyolo-http-proxy.workspace = true
+safeyolo-proxy-app.workspace = true
 safeyolo-traffic-view = { workspace = true, features = ["runtime-tests"] }
 safeyolo-observations = { workspace = true, features = ["runtime-tests"] }
 tokio = { workspace = true, features = ["test-util"] }

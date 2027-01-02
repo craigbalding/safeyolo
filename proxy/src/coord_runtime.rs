@@ -28,9 +28,8 @@ pub mod peer_support;
 #[path = "coord_runtime/project_runtime.rs"]
 pub mod project;
 
-use std::{any::Any, path::Path, path::PathBuf, sync::Arc};
+use std::{any::Any, path::Path, sync::Arc};
 
-use safeyolo_host_lifecycle::HostProxyLifecycle;
 use safeyolo_proxy::{
     Config, Error, Runtime, RuntimeState,
     coord_support::{CoordFuture, CoordRuntimePort, JobDeliveryError},
@@ -240,11 +239,10 @@ pub fn coord(config: &Config) -> Arc<dyn CoordRuntimePort> {
     Arc::new(CoordRuntimeHandle::new(config))
 }
 
-/// Production [`ProxyLifecycle`] layering Coord work recovery, federation, and
-/// outbox delivery above `safeyolo_host_lifecycle::HostProxyLifecycle`.
+/// Production [`ProxyLifecycle`] owning Coord work recovery, federation, and
+/// outbox delivery.
 #[derive(Default)]
 pub struct CoordProxyLifecycle {
-    inner: HostProxyLifecycle,
     coord_delivery: Option<agent_api::coord::outbox::Delivery>,
     coord_federation: Option<agent_api::coord::federation::Running>,
 }
@@ -266,44 +264,8 @@ impl ProxyLifecycle for CoordProxyLifecycle {
         Ok(())
     }
 
-    fn reconcile_catalogues(&self, state: &RuntimeState) -> Result<bool, Error> {
-        self.inner.reconcile_catalogues(state)
-    }
-
-    fn poll_feeds(&mut self, root: PathBuf) -> LifecycleFuture<'_> {
-        self.inner.poll_feeds(root)
-    }
-
-    fn reset_feed_refresh(&mut self) {
-        self.inner.reset_feed_refresh();
-    }
-
-    fn poll_signals(
-        &mut self,
-        root: PathBuf,
-        state: RuntimeState,
-        ingress_status: Value,
-    ) -> LifecycleFuture<'_> {
-        self.inner.poll_signals(root, state, ingress_status)
-    }
-
-    fn poll_scheduled(&mut self, state: RuntimeState) -> LifecycleFuture<'_> {
-        self.inner.poll_scheduled(state)
-    }
-
-    fn reset_signal_follow(&mut self) {
-        self.inner.reset_signal_follow();
-    }
-
     fn stop_federation(&mut self) {
         self.coord_federation.take();
-    }
-
-    fn cleanup_job_templates(
-        &mut self,
-        native_config_path: Option<PathBuf>,
-    ) -> LifecycleFuture<'_> {
-        self.inner.cleanup_job_templates(native_config_path)
     }
 
     fn stop_coord_delivery(&mut self) -> LifecycleFuture<'_> {
@@ -314,29 +276,20 @@ impl ProxyLifecycle for CoordProxyLifecycle {
         })
     }
 
-    fn shutdown_presentations(&mut self) -> LifecycleFuture<'_> {
-        self.inner.shutdown_presentations()
-    }
-
-    fn abort_presentations(&mut self) {
-        self.inner.abort_presentations();
-    }
-
     #[cfg(all(test, target_os = "linux"))]
     fn has_coord_delivery(&self) -> bool {
         self.coord_delivery.is_some()
     }
 }
 
-/// Construct the full production [`ProxyLifecycle`] including Coord background
-/// recovery, federation, and outbox delivery.
+/// Construct the Coord [`ProxyLifecycle`] implementation.
 pub fn default_lifecycle() -> Box<dyn ProxyLifecycle> {
     Box::new(CoordProxyLifecycle::default())
 }
 
 #[cfg(test)]
 pub(crate) async fn start_proxy(config: Config) -> Result<safeyolo_proxy::Proxy, Error> {
-    safeyolo_http_proxy::start_proxy(config).await
+    safeyolo_proxy_app::start_proxy(config).await
 }
 
 #[cfg(test)]
@@ -364,13 +317,25 @@ pub(crate) async fn start_proxy_with_local_coord(
         }
     }
     let coord = crate::coord(&config);
+    let lifecycle = Box::new(safeyolo_proxy::proxy_lifecycle::CompositeLifecycle::new(
+        vec![
+            crate::default_lifecycle(),
+            safeyolo_host_lifecycle::default_lifecycle(),
+            safeyolo_jobs_signals::default_lifecycle(),
+        ],
+    ));
+    let outcomes = Arc::new(
+        safeyolo_proxy::approvals::outcome_port::CompositeApprovalOutcomes::new()
+            .with_signals(safeyolo_jobs_signals::default_outcomes())
+            .with_operator_actions(safeyolo_host_lifecycle::default_outcomes()),
+    );
     let inner = safeyolo_proxy::Proxy::start_with_ports(
         config,
         safeyolo_admin_api::route,
         Arc::new(NoopHttp),
         coord,
-        crate::default_lifecycle(),
-        safeyolo_host_lifecycle::default_outcomes(),
+        lifecycle,
+        outcomes,
         safeyolo_jobs_signals::default_jobs(),
     )
     .await?;

@@ -1,7 +1,7 @@
 //! Real KV push, local policy activation and existing approval/effect owners.
-use safeyolo_http_proxy::start_proxy;
 use safeyolo_jobs_signals::signals::{Evidence, Subject, Update};
 use safeyolo_proxy::{Proxy, coord_rooms, native_config};
+use safeyolo_proxy_app::start_proxy;
 use serde_json::{Value, json};
 use std::{
     fs,
