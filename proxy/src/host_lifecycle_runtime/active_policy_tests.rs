@@ -58,7 +58,7 @@ async fn start_proxy(config: Config) -> Result<Proxy, Error> {
         safeyolo_proxy::coord_support::noop_coord(),
         crate::default_lifecycle(),
         crate::default_outcomes(),
-        safeyolo_jobs_signals::default_jobs(),
+        safeyolo_proxy::jobs::default_jobs(),
     )
     .await
 }

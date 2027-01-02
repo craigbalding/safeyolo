@@ -3011,7 +3011,6 @@ dependencies = [
  "safeyolo-guest-archive",
  "safeyolo-host-executor",
  "safeyolo-host-platform",
- "safeyolo-jobs-signals",
  "safeyolo-observations",
  "safeyolo-policy",
  "safeyolo-proxy-runtime",

@@ -563,9 +563,11 @@ async fn builtin(
         (Handler::PolicyCapabilities, []) => safeyolo_proxy::policy::capabilities::print(
             safeyolo_proxy::operator_output::json_requested(),
         ),
-        (Handler::PolicySetup, rest) => safeyolo_jobs_signals::policy_setup::command(config, rest)
-            .await
-            .map(|_| ()),
+        (Handler::PolicySetup, rest) => {
+            safeyolo_host_lifecycle::policy_setup::command(config, rest)
+                .await
+                .map(|_| ())
+        }
         (Handler::PolicyCheck, [path]) => check(Path::new(path), &policy_directory(config)?),
         (Handler::PolicyAssess, args) => {
             let mut positional = Vec::new();
@@ -837,6 +839,7 @@ fn main() {
 #[tokio::main]
 async fn operator_main() {
     safeyolo_operator_output::install();
+    safeyolo_proxy_app::install_hooks();
     if let Err(error) = run().await {
         if error
             .downcast_ref::<std::io::Error>()

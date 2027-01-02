@@ -1,5 +1,5 @@
 //! Disposable jobs, host-execution target gateway/setup, signals reconciliation,
-//! managed policy-feed acquisition, and policy setup layered strictly above
+//! and managed policy-feed acquisition layered strictly above
 //! `safeyolo-proxy-runtime`.
 
 pub(crate) use safeyolo_proxy::*;
@@ -7,7 +7,6 @@ pub(crate) use safeyolo_proxy::*;
 pub mod host_execution;
 pub mod jobs;
 pub mod policy_feeds;
-pub mod policy_setup;
 pub mod signals;
 
 use std::{
