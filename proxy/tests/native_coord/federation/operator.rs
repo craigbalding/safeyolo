@@ -2,7 +2,7 @@
 //! Controlled run records do not establish an installed guest/model journey.
 use super::support::{apply, instance, proposal, revoke, trust_broker};
 use super::*;
-use safeyolo_http_proxy::start_proxy;
+use safeyolo_proxy_app::start_proxy;
 
 async fn delegation(root: &Path, mut proposal: Value) -> Value {
     let file = root.join("deciding.json");

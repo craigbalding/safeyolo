@@ -1,7 +1,7 @@
 //! Real AgentAPI approval responses must agree with the operator's audit view.
 
-use safeyolo_http_proxy::start_proxy;
 use safeyolo_proxy::{AgentListener, Config};
+use safeyolo_proxy_app::start_proxy;
 use serde_json::{Value, json};
 use std::{fs, path::Path, time::Duration};
 use tokio::{

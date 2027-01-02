@@ -1,6 +1,6 @@
-//! Full-proxy in-process runtime tests using the real `safeyolo-http-proxy`
-//! and `safeyolo-admin-api` handlers without re-compiling those crates inside
-//! `safeyolo-proxy-runtime --lib --test`.
+//! Full-proxy in-process runtime tests using the real `safeyolo-proxy-app`
+//! composition root (HTTP data plane and `safeyolo-admin-api` routes) without
+//! re-compiling those crates inside `safeyolo-proxy-runtime --lib --test`.
 
 #![allow(unused_imports)]
 
@@ -19,7 +19,7 @@ pub(crate) use std::{
 pub(crate) use tokio::{net::UnixStream, sync::watch};
 
 pub(crate) async fn start_proxy(config: Config) -> Result<safeyolo_proxy::Proxy, Error> {
-    safeyolo_http_proxy::start_proxy(config).await
+    safeyolo_proxy_app::start_proxy(config).await
 }
 
 #[path = "../http-proxy.rs"]

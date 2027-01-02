@@ -1,4 +1,4 @@
-use safeyolo_http_proxy::start_proxy;
+use safeyolo_proxy_app::start_proxy;
 use std::{
     convert::Infallible,
     path::Path,

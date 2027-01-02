@@ -1,0 +1,21 @@
+[package]
+name = "safeyolo-proxy-app"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+license-file = "../../../LICENSE"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+safeyolo-proxy-runtime.workspace = true
+safeyolo-http-proxy.workspace = true
+safeyolo-admin-api.workspace = true
+safeyolo-coord-runtime.workspace = true
+safeyolo-host-lifecycle.workspace = true
+safeyolo-jobs-signals.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

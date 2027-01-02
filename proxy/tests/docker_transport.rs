@@ -1,8 +1,8 @@
 //! Real proxy-wire tests. The small origin controls protocol failures; it is
 //! not a Docker daemon and does not establish Docker/Compose lifecycle support.
-use safeyolo_http_proxy::start_proxy;
 use safeyolo_proxy::credentials::{Credential, Secret};
 use safeyolo_proxy::{Config, Proxy, http_content::BUFFERED_BODY_THRESHOLD};
+use safeyolo_proxy_app::start_proxy;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path, time::Duration};
 use tokio::{

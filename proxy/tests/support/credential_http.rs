@@ -1,4 +1,4 @@
-use safeyolo_http_proxy::start_proxy;
+use safeyolo_proxy_app::start_proxy;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Empty, Full};
 use hyper::{Request, Uri, body::Incoming, service::service_fn};

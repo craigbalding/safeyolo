@@ -46,6 +46,7 @@ FLAGS = dict.fromkeys(
         "coord_runtime_tests",
         "host_lifecycle_tests",
         "jobs_signals_tests",
+        "proxy_app_tests",
         "operator_cli_component_tests",
         "guest",
         "guest_command_tests",

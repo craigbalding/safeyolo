@@ -71,9 +71,7 @@ pub fn default_jobs() -> Arc<dyn JobRuntimePort> {
 
 /// Production [`ProxyLifecycle`] owning host-execution catalogue reconciliation,
 /// managed policy-feed refresh, signals reconciliation, scheduled job polling,
-/// and Hyperlight job template cleanup. `safeyolo-host-lifecycle` wraps this
-/// implementation to add scheduled worker lifecycle and desktop presentation
-/// cleanup.
+/// and Hyperlight job template cleanup.
 #[derive(Default)]
 pub struct JobsSignalsLifecycle {
     feed_refresh: policy_feeds::Refresh,
@@ -82,12 +80,6 @@ pub struct JobsSignalsLifecycle {
 }
 
 impl ProxyLifecycle for JobsSignalsLifecycle {
-    fn recover_work(&self, _state: &RuntimeState) {}
-
-    fn start_background(&mut self, _state: &RuntimeState) -> Result<(), Error> {
-        Ok(())
-    }
-
     fn reconcile_catalogues(&self, state: &RuntimeState) -> Result<bool, Error> {
         host_execution::reconcile_catalogues(state)
     }
@@ -129,8 +121,6 @@ impl ProxyLifecycle for JobsSignalsLifecycle {
         self.signal_follow = signals::Follow::default();
     }
 
-    fn stop_federation(&mut self) {}
-
     fn cleanup_job_templates(
         &mut self,
         native_config_path: Option<PathBuf>,
@@ -148,16 +138,6 @@ impl ProxyLifecycle for JobsSignalsLifecycle {
             }
         })
     }
-
-    fn stop_coord_delivery(&mut self) -> LifecycleFuture<'_> {
-        Box::pin(async {})
-    }
-
-    fn shutdown_presentations(&mut self) -> LifecycleFuture<'_> {
-        Box::pin(async {})
-    }
-
-    fn abort_presentations(&mut self) {}
 }
 
 /// Construct the jobs/signals [`ProxyLifecycle`] implementation.
@@ -340,7 +320,7 @@ pub fn default_outcomes() -> Arc<dyn ApprovalOutcomePort> {
 
 #[cfg(test)]
 pub(crate) async fn start_proxy(config: Config) -> Result<safeyolo_proxy::Proxy, Error> {
-    safeyolo_http_proxy::start_proxy(config).await
+    safeyolo_proxy_app::start_proxy(config).await
 }
 
 #[cfg(test)]

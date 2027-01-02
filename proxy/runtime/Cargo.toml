@@ -82,7 +82,7 @@ zeroize.workspace = true
 zstd.workspace = true
 
 [dev-dependencies]
-safeyolo-http-proxy.workspace = true
+safeyolo-proxy-app.workspace = true
 safeyolo-admin-api.workspace = true
 safeyolo-host-lifecycle.workspace = true
 safeyolo-jobs-signals = { workspace = true, features = ["runtime-tests"] }

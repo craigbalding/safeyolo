@@ -1,7 +1,7 @@
 //! Imported operator credentials cross the real UDS, CONNECT and verified TLS.
 use super::*;
-use safeyolo_http_proxy::start_proxy;
 use safeyolo_proxy::credentials;
+use safeyolo_proxy_app::start_proxy;
 
 #[cfg(target_os = "linux")]
 #[path = "../support/runsc_cmdline.rs"]

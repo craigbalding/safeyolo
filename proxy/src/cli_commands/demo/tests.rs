@@ -1,5 +1,5 @@
 use super::*;
-use safeyolo_http_proxy::start_proxy;
+use safeyolo_proxy_app::start_proxy;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
 fn instance() -> tempfile::TempDir {
